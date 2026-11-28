@@ -1,11 +1,11 @@
 ---
 name: paracell
-description: "Prepare and dispatch development-ticket-backed work outside a Paracell cell, or perform explicit Paracell lifecycle and configuration operations. Use outside a cell for system-changing development tasks in a project with paracell.yaml. Do not trigger for a mere mention of Paracell, or for explanation, investigation, review, planning, or status requests that do not require a system change."
+description: "Prepare and dispatch development-ticket-backed work outside a Paracell cell, or perform explicit Paracell lifecycle and configuration operations. Use outside a cell for system-changing development tasks in a project with paracell.yaml. Do not trigger for a mere mention of Paracell, or for explanation, investigation, review, planning, or status requests that do not require a system change. Unattended queueing of an approved ticket belongs to paracell-queue."
 ---
 
 # Paracell
 
-Use this skill outside a cell to prepare and dispatch system-changing work in a project configured by `paracell.yaml`, with a development ticket as the single source of truth. Use the ticket provider available for the project; do not assume tickets are GitHub issues. Inside a cell, use the separate `paracell-implement` skill for ticket implementation. Do not create a ticket or cell while a blocking contradiction remains.
+Use this skill outside a cell to prepare and dispatch system-changing work in a project configured by `paracell.yaml`, with a development ticket as the single source of truth. Use the ticket provider available for the project; do not assume tickets are GitHub issues. Inside a cell, use the separate `paracell-implement` skill for ticket implementation. An unattended agent that queues an already approved ticket without a person uses the separate `paracell-queue` skill instead of this one. Do not create a ticket or cell while a blocking contradiction remains.
 
 ## Apply the Eligibility Gate First
 

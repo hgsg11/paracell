@@ -1,0 +1,4 @@
+interface:
+  display_name: "Paracell Queue"
+  short_description: "Queue approved development tickets without a person in the loop"
+  default_prompt: "Use $paracell-queue to queue this approved development ticket without asking questions."
