@@ -178,7 +178,7 @@ claude plugin marketplace add hgsg11/paracell
 claude plugin install paracell@paracell
 ```
 
-skill は `/paracell:paracell`、`/paracell:paracell-queue`、`/paracell:paracell-implement` として使えます。更新は `claude plugin update paracell@paracell` で取り込めます。GitHub の SSH 鍵がない環境では `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` を設定してください。
+skill は `/paracell:paracell`、`/paracell:paracell-queue`、`/paracell:paracell-implement` として使えます。対象リポジトリに `.claude/ticket-to-pr/` があり [ticket-to-pr-lite](https://github.com/hgsg11/plugin-aidlc-ref-dev)（0.3.0 以降、`delivery: commit`）が入っていれば、`paracell-implement` は Cell の中の実装と検証をそれに任せます。更新は `claude plugin update paracell@paracell` で取り込めます。GitHub の SSH 鍵がない環境では `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` を設定してください。
 
 ## クイックスタート
 

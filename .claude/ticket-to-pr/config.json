@@ -1,0 +1,10 @@
+{
+  "fix": [{ "name": "format", "run": "gofmt -w {files}", "glob": "*.go" }],
+  "verify": [
+    { "name": "build", "run": "go build ./..." },
+    { "name": "vet", "run": "go vet ./..." },
+    { "name": "test", "run": "go test ./..." }
+  ],
+  "baseBranch": "main",
+  "branchName": "ticket/{id}-{slug}"
+}
