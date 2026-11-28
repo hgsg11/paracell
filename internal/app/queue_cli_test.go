@@ -36,7 +36,7 @@ func TestQueueコマンドはmodifyとcreateを繰り返し解析できる(t *te
 	}
 }
 
-func TestPlannedとDequeueコマンドを解析できる(t *testing.T) {
+func TestPlannedとDequeueとSyncコマンドを解析できる(t *testing.T) {
 	planned, err := ParseCommand([]string{"planned"})
 	if err != nil || planned.Kind != CommandPlanned || planned.PathPrefix != "" {
 		t.Fatalf("planned = %#v, %v", planned, err)
@@ -49,15 +49,19 @@ func TestPlannedとDequeueコマンドを解析できる(t *testing.T) {
 	if err != nil || dequeue.Kind != CommandDequeue || dequeue.Issue != "173" {
 		t.Fatalf("dequeue = %#v, %v", dequeue, err)
 	}
-	for _, args := range [][]string{{"planned", "a", "b"}, {"dequeue"}, {"dequeue", ""}, {"dequeue", "1", "2"}} {
+	sync, err := ParseCommand([]string{"sync"})
+	if err != nil || sync.Kind != CommandSync {
+		t.Fatalf("sync = %#v, %v", sync, err)
+	}
+	for _, args := range [][]string{{"planned", "a", "b"}, {"dequeue"}, {"dequeue", ""}, {"dequeue", "1", "2"}, {"sync", "now"}} {
 		if _, err := ParseCommand(args); err == nil {
 			t.Fatalf("ParseCommand(%v) accepted", args)
 		}
 	}
 }
 
-// TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す runs the commands
-// that do not fork: the first entry is already running as a Cell.
+// TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す runs the queue
+// commands, none of which forks: the first entry is already running as a Cell.
 func TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す(t *testing.T) {
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
@@ -90,6 +94,15 @@ func TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す(t *t
 	if err != nil || output != "waiting 2 for 1\n" {
 		t.Fatalf("queue output = %q, err = %v", output, err)
 	}
+	output, err = captureStdout(func() error {
+		return Run(context.Background(), []string{"queue", "4", "--template", "default", "--create", "c.go"}, dir)
+	})
+	if err != nil || output != "ready 4 (paracell sync starts it)\n" {
+		t.Fatalf("queue ready output = %q, err = %v", output, err)
+	}
+	if err := Run(context.Background(), []string{"dequeue", "4"}, dir); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := captureStdout(func() error {
 		return Run(context.Background(), []string{"queue", "3", "--template", "default", "--modify", "missing.go", "--create", "a.go"}, dir)
 	}); err == nil || !strings.Contains(err.Error(), `modify "missing.go"`) || !strings.Contains(err.Error(), `create "a.go"`) {
@@ -112,7 +125,13 @@ func TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す(t *t
 		t.Fatal(err)
 	}
 	set, err := store.LoadCells(context.Background())
-	if err != nil || len(set.Queue.Entries) != 1 || set.Queue.Entries[0].Issue != "1" {
-		t.Fatalf("queue = %#v, %v", set.Queue, err)
+	if err != nil || len(set.Queue.Entries) != 1 || set.Queue.Entries[0].Issue != "1" || len(set.Groups) != 1 {
+		t.Fatalf("queue = %#v, groups = %#v, %v", set.Queue, set.Groups, err)
+	}
+
+	// Only 1 is left and it is running, so sync has nothing to do.
+	output, err = captureStdout(func() error { return Run(context.Background(), []string{"sync"}, dir) })
+	if err != nil || output != "nothing to sync\n" {
+		t.Fatalf("sync output = %q, err = %v", output, err)
 	}
 }

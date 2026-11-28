@@ -53,7 +53,25 @@ func (p queueTestPorts) enqueue(t *testing.T, input EnqueueCellInput) EnqueueCel
 }
 
 func (p queueTestPorts) enqueueUseCase() EnqueueCellUseCase {
-	return EnqueueCellUseCase{Config: p, Cells: p, Files: p.files, IDs: p.ids, Fork: p.fork()}
+	return EnqueueCellUseCase{Config: p, Cells: p, Files: p.files, IDs: p.ids}
+}
+
+// sync runs paracell sync without a review provider, so it only starts entries.
+func (p queueTestPorts) sync(t *testing.T) SyncCellsOutput {
+	t.Helper()
+	output, err := (SyncCellsUseCase{Config: p, Cells: p, Fork: p.fork()}).Execute(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return output
+}
+
+func (p queueTestPorts) startedIssues() []string {
+	var issues []string
+	for _, group := range p.cells.Groups {
+		issues = append(issues, group.Issue)
+	}
+	return issues
 }
 
 func (p queueTestPorts) groupForIssue(issue string) (domain.CellGroup, bool) {
@@ -73,34 +91,42 @@ func (p queueTestPorts) queuedIssues() []string {
 	return issues
 }
 
-func TestEnqueueCellはぶつからなければすぐにCellを作りQueueEntryIDを持たせる(t *testing.T) {
+func TestEnqueueCellはぶつからなければすぐ開始できると返しCellは作らない(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 	output := ports.enqueue(t, EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}, Create: []string{"b.go"}})
-	if !output.Started || len(output.BlockedBy) != 0 {
+	if output.Entry.ID == "" || len(output.BlockedBy) != 0 {
 		t.Fatalf("output = %#v", output)
 	}
+	if len(ports.cells.Groups) != 0 {
+		t.Fatalf("queue forked: %#v", ports.cells.Groups)
+	}
+	synced := ports.sync(t)
 	group, ok := ports.groupForIssue("1")
-	if !ok || group.QueueEntryID != output.Entry.ID || output.Entry.ID == "" || group.Creation.Status != domain.CreationReady {
+	if !ok || group.QueueEntryID != output.Entry.ID || group.Creation.Status != domain.CreationReady {
 		t.Fatalf("group = %#v, entry = %#v", group, output.Entry)
+	}
+	if len(synced.Started) != 1 || synced.Started[0].Issue != "1" {
+		t.Fatalf("started = %#v", synced.Started)
 	}
 	if len(ports.cells.Queue.Entries) != 1 {
 		t.Fatalf("a running entry must stay in the queue: %#v", ports.cells.Queue)
 	}
 }
 
-func TestEnqueueCellは重なる先行エントリがあれば待って相手を返す(t *testing.T) {
+func TestEnqueueCellは重なる先行エントリがあれば待つ相手を返す(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 	ports.enqueue(t, EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
 	output := ports.enqueue(t, EnqueueCellInput{Issue: "2", Template: "feat", Modify: []string{"a.go"}})
-	if output.Started || !reflect.DeepEqual(output.BlockedBy, []string{"1"}) {
+	if !reflect.DeepEqual(output.BlockedBy, []string{"1"}) {
 		t.Fatalf("output = %#v", output)
 	}
-	if _, ok := ports.groupForIssue("2"); ok {
-		t.Fatal("a waiting entry created a Cell")
-	}
 	disjoint := ports.enqueue(t, EnqueueCellInput{Issue: "3", Template: "feat", Create: []string{"c.go"}})
-	if !disjoint.Started {
-		t.Fatalf("disjoint entry did not start: %#v", disjoint)
+	if len(disjoint.BlockedBy) != 0 {
+		t.Fatalf("disjoint entry waits: %#v", disjoint)
+	}
+	ports.sync(t)
+	if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1", "3"}) {
+		t.Fatalf("cells = %#v", got)
 	}
 }
 
@@ -143,7 +169,7 @@ func TestEnqueueCellは同じissueのエントリやCellがあれば拒否する
 	}
 }
 
-func TestMarkCellMergedとAbandonedはエントリを消し待ちをSequence順に開始する(t *testing.T) {
+func TestMarkCellMergedとAbandonedはエントリを消すだけで次はSyncがSequence順に開始する(t *testing.T) {
 	for _, mark := range []string{"merged", "abandon"} {
 		t.Run(mark, func(t *testing.T) {
 			ports := newQueueTestPorts("a.go", "b.go")
@@ -151,11 +177,12 @@ func TestMarkCellMergedとAbandonedはエントリを消し待ちをSequence順�
 			ports.enqueue(t, EnqueueCellInput{Issue: "2", Template: "feat", Modify: []string{"b.go"}})
 			ports.enqueue(t, EnqueueCellInput{Issue: "3", Template: "feat", Modify: []string{"a.go"}})
 			ports.enqueue(t, EnqueueCellInput{Issue: "4", Template: "feat", Modify: []string{"a.go"}})
+			ports.sync(t)
 			var err error
 			if mark == "merged" {
-				_, err = (MarkCellMergedUseCase{Cells: ports, Fork: ports.fork()}).Execute(context.Background(), MarkCellMergedInput{Cell: "1"})
+				_, err = (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "1"})
 			} else {
-				_, err = (MarkCellAbandonedUseCase{Cells: ports, Fork: ports.fork()}).Execute(context.Background(), MarkCellAbandonedInput{Cell: "1"})
+				_, err = (MarkCellAbandonedUseCase{Cells: ports}).Execute(context.Background(), MarkCellAbandonedInput{Cell: "1"})
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -163,13 +190,16 @@ func TestMarkCellMergedとAbandonedはエントリを消し待ちをSequence順�
 			if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"2", "3", "4"}) {
 				t.Fatalf("queue = %#v", got)
 			}
-			var started []string
-			for _, group := range ports.cells.Groups {
-				started = append(started, group.Issue)
+			if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1"}) {
+				t.Fatalf("%s forked: %#v", mark, got)
 			}
+			synced := ports.sync(t)
 			// 4 still waits for 3, which started just now.
-			if !reflect.DeepEqual(started, []string{"1", "2", "3"}) {
-				t.Fatalf("cells = %#v", started)
+			if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1", "2", "3"}) {
+				t.Fatalf("cells = %#v", got)
+			}
+			if len(synced.Started) != 2 || synced.Started[0].Issue != "2" || synced.Started[1].Issue != "3" {
+				t.Fatalf("started = %#v", synced.Started)
 			}
 		})
 	}
@@ -179,7 +209,7 @@ func TestMarkCellMergedはForkで作ったCellでも動きを変えない(t *tes
 	ports := newQueueTestPorts("a.go")
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-x", "9", "feat"})
 	ports.enqueue(t, EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
-	if _, err := (MarkCellMergedUseCase{Cells: ports, Fork: ports.fork()}).Execute(context.Background(), MarkCellMergedInput{Cell: "9"}); err != nil {
+	if _, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "9"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"1"}) {
@@ -187,12 +217,14 @@ func TestMarkCellMergedはForkで作ったCellでも動きを変えない(t *tes
 	}
 }
 
-func TestDequeueCellは待ちのエントリを消し実行中はエラーにする(t *testing.T) {
+func TestDequeueCellは待ちのエントリを消すだけで実行中はエラーにする(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 	ports.enqueue(t, EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.sync(t)
 	ports.enqueue(t, EnqueueCellInput{Issue: "2", Template: "feat", Modify: []string{"a.go"}})
 	ports.enqueue(t, EnqueueCellInput{Issue: "3", Template: "feat", Modify: []string{"a.go"}})
-	dequeue := DequeueCellUseCase{Cells: ports, Fork: ports.fork()}
+	ports.enqueue(t, EnqueueCellInput{Issue: "4", Template: "feat", Create: []string{"d.go"}})
+	dequeue := DequeueCellUseCase{Cells: ports}
 	if _, err := dequeue.Execute(context.Background(), DequeueCellInput{Issue: "1"}); err == nil || !strings.Contains(err.Error(), "paracell merged") {
 		t.Fatalf("running entry: error = %v", err)
 	}
@@ -203,29 +235,58 @@ func TestDequeueCellは待ちのエントリを消し実行中はエラーにす
 	if err != nil || removed.Issue != "2" {
 		t.Fatalf("removed = %#v, err = %v", removed, err)
 	}
-	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"1", "3"}) {
+	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"1", "3", "4"}) {
 		t.Fatalf("queue = %#v", got)
 	}
-	if _, ok := ports.groupForIssue("3"); ok {
-		t.Fatal("3 started although 1 is still running")
+	// 4 does not wait for anyone, but only sync starts it.
+	if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1"}) {
+		t.Fatalf("dequeue forked: %#v", got)
 	}
 }
 
-func TestQueueStarterはForkが失敗したエントリを実行中として残す(t *testing.T) {
+func TestSyncはForkが失敗したエントリを報告しCellGroupがあれば実行中として残す(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.enqueue(t, EnqueueCellInput{Issue: "2", Template: "feat", Create: []string{"b.go"}})
 	ports.createSourceErr = errors.New("create source")
-	_, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	output, err := (SyncCellsUseCase{Config: ports, Cells: ports, Fork: ports.fork()}).Execute(context.Background())
 	if !errors.Is(err, ports.createSourceErr) {
 		t.Fatalf("error = %v", err)
+	}
+	if len(output.Failed) != 2 || output.Failed[0].Entry.Issue != "1" || output.Failed[1].Entry.Issue != "2" || len(output.Started) != 0 {
+		t.Fatalf("output = %#v", output)
 	}
 	group, ok := ports.groupForIssue("1")
 	if !ok || group.Creation.Status != domain.CreationFailed || group.QueueEntryID == "" {
 		t.Fatalf("group = %#v", group)
 	}
 	ports.createSourceErr = nil
-	output := ports.enqueue(t, EnqueueCellInput{Issue: "2", Template: "feat", Modify: []string{"a.go"}})
-	if output.Started || !reflect.DeepEqual(output.BlockedBy, []string{"1"}) {
-		t.Fatalf("output = %#v", output)
+	waiting := ports.enqueue(t, EnqueueCellInput{Issue: "3", Template: "feat", Modify: []string{"a.go"}})
+	if !reflect.DeepEqual(waiting.BlockedBy, []string{"1"}) {
+		t.Fatalf("output = %#v", waiting)
+	}
+	if synced := ports.sync(t); len(synced.Started) != 0 {
+		t.Fatalf("a failed Cell released its successors: %#v", synced)
+	}
+}
+
+func TestSyncは開始前に失敗したエントリを次の実行でやり直す(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.configErr = errors.New("config is broken")
+	output, err := (SyncCellsUseCase{Config: ports, Cells: ports, Fork: ports.fork()}).Execute(context.Background())
+	if !errors.Is(err, ports.configErr) || len(output.Failed) != 1 {
+		t.Fatalf("output = %#v, err = %v", output, err)
+	}
+	if _, ok := ports.groupForIssue("1"); ok {
+		t.Fatal("a fork failing before the CellGroup created one")
+	}
+	ports.configErr = nil
+	if synced := ports.sync(t); len(synced.Started) != 1 || synced.Started[0].Issue != "1" {
+		t.Fatalf("output = %#v", synced)
+	}
+	if synced := ports.sync(t); len(synced.Started) != 0 {
+		t.Fatalf("second sync started again: %#v", synced)
 	}
 }
 

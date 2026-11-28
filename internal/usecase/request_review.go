@@ -29,8 +29,6 @@ type RequestReviewUseCase struct {
 	Cells         CellPort
 	ReviewFactory ReviewProviderFactory
 	IDs           IDGenerator
-	// Fork starts the queued Cells released when the review ends.
-	Fork ForkCellUseCase
 	// Interval is the time between two polls; zero means DefaultReviewPollInterval.
 	Interval time.Duration
 	// Sleep waits between two polls; nil waits on a timer.
@@ -167,8 +165,9 @@ func (u RequestReviewUseCase) pushReview(ctx context.Context, port ReviewPort, r
 	return nil
 }
 
-// wait polls the provider until the review ends or new reviews or comments
-// arrive. It merges the pull requests once every open one is approved.
+// wait polls the provider until the review ends, every open pull request is
+// approved, or new reviews or comments arrive. It never merges: a person merges
+// with paracell merge or on the provider.
 func (u RequestReviewUseCase) wait(ctx context.Context, port ReviewPort, groupID string) (string, error) {
 	u.report("レビューを待っている")
 	for {
@@ -213,26 +212,26 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, groupID
 	case domain.ReviewMixed:
 		return fmt.Sprintf("PR %s の一部が merge され、残りが close された。自動では決めない。人が paracell merged %s か paracell abandon %s を選ぶのを待つ", formatPullRequestNumbers(pullRequests), name, name), true, nil
 	}
-	if domain.IsReviewApproved(statuses) {
-		if err := mergeOpenPullRequests(ctx, port, pullRequests, reports, MergeCommit); err != nil {
-			return "", true, fmt.Errorf("PR %s はすべて Approve されたが merge に失敗した。原因を直して commit し、paracell review を実行する: %w", formatPullRequestNumbers(pullRequests), err)
-		}
-		return u.finish(ctx, name, (*domain.CommanderCell).MarkMerged, fmt.Sprintf("PR %s はすべて Approve されたので merge した。Cell を merged にした。これ以上することはない", formatPullRequestNumbers(pullRequests)))
-	}
+	approved := domain.IsReviewApproved(statuses)
 	summary, latest := summarizeEvents(review, pullRequests, reports)
-	if summary == "" {
+	if summary == "" && !approved {
 		return "", false, nil
 	}
-	if err := u.acknowledge(ctx, review.ID, latest); err != nil {
-		return "", true, err
+	if summary != "" {
+		if err := u.acknowledge(ctx, review.ID, latest); err != nil {
+			return "", true, err
+		}
+	}
+	if approved {
+		return fmt.Sprintf("PR %s はすべて Approve された。人の merge 待ち（人が paracell merge %s か GitHub で merge する）。これ以上することはない", formatPullRequestNumbers(pullRequests), name), true, nil
 	}
 	return summary + "。gh で読んで対応し、直したら paracell implement → 修正 → commit → paracell review。PR にはコメントを書かない（対応内容は commit メッセージに書く）", true, nil
 }
 
 // finish moves the Cell to merged or abandoned with its Review and QueueEntry
-// removed, and starts the queued Cells it released.
+// removed. The queued Cells it released are started by paracell sync.
 func (u RequestReviewUseCase) finish(ctx context.Context, cell string, change func(*domain.CommanderCell) error, message string) (string, bool, error) {
-	if _, err := finishCommander(ctx, u.Cells, u.Fork, cell, change); err != nil {
+	if _, err := finishCommander(ctx, u.Cells, cell, change); err != nil {
 		return "", true, err
 	}
 	return message, true, nil
