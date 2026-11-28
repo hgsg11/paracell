@@ -32,7 +32,25 @@ func (u CheckReviewsUseCase) Execute(ctx context.Context) (map[string]domain.Rev
 	if err != nil {
 		return nil, err
 	}
-	outcomes := make(map[string]domain.ReviewOutcome, len(set.Reviews))
+	checked, err := checkReviews(ctx, port, set)
+	outcomes := make(map[string]domain.ReviewOutcome, len(checked))
+	for _, check := range checked {
+		outcomes[check.Group.Name().Value] = check.Outcome
+	}
+	return outcomes, err
+}
+
+// reviewCheck is where the pull requests of one Cell with a Review stand.
+type reviewCheck struct {
+	Group   domain.CellGroup
+	Outcome domain.ReviewOutcome
+}
+
+// checkReviews asks the provider about every Review in the set, in state
+// order. A Cell whose pull requests cannot be read is left out and reported in
+// the joined error, so the others are still checked.
+func checkReviews(ctx context.Context, port ReviewPort, set CellSet) ([]reviewCheck, error) {
+	var checked []reviewCheck
 	var checkErr error
 	for _, review := range set.Reviews {
 		group, ok := set.group(review.CellGroupID)
@@ -50,7 +68,7 @@ func (u CheckReviewsUseCase) Execute(ctx context.Context) (map[string]domain.Rev
 			checkErr = errors.Join(checkErr, fmt.Errorf("cell %s: %w", name, err))
 			continue
 		}
-		outcomes[name] = domain.DecideReviewOutcome(pullRequestStatuses(reports))
+		checked = append(checked, reviewCheck{Group: group, Outcome: domain.DecideReviewOutcome(pullRequestStatuses(reports))})
 	}
-	return outcomes, checkErr
+	return checked, checkErr
 }

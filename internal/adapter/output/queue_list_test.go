@@ -30,17 +30,15 @@ func TestFormatPlannedPathsはkindとpathとissueとnoteを出す(t *testing.T) 
 	}
 }
 
-func TestFormatEnqueueResultは開始か待つ相手を出す(t *testing.T) {
+func TestFormatEnqueueResultはすぐ開始できるか待つ相手を出す(t *testing.T) {
 	for _, c := range []struct {
-		started   bool
 		blockedBy []string
 		want      string
 	}{
-		{true, nil, "started 3\n"},
-		{false, []string{"1", "2"}, "waiting 3 for 1, 2\n"},
-		{false, nil, "queued 3\n"},
+		{nil, "ready 3 (paracell sync starts it)\n"},
+		{[]string{"1", "2"}, "waiting 3 for 1, 2\n"},
 	} {
-		if got := FormatEnqueueResult("3", c.started, c.blockedBy); got != c.want {
+		if got := FormatEnqueueResult("3", c.blockedBy); got != c.want {
 			t.Fatalf("output = %q, want %q", got, c.want)
 		}
 	}

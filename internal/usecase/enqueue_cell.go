@@ -18,11 +18,10 @@ type EnqueueCellInput struct {
 	Create   []string
 }
 
-// EnqueueCellOutput tells whether the entry started at once and, when it did
-// not, the issues of the entries it waits for.
+// EnqueueCellOutput tells the issues of the entries the new one waits for.
+// Without any, the next paracell sync starts it.
 type EnqueueCellOutput struct {
 	Entry     domain.QueueEntry
-	Started   bool
 	BlockedBy []string
 }
 
@@ -31,12 +30,10 @@ type EnqueueCellUseCase struct {
 	Cells  CellPort
 	Files  WorkspaceFilePort
 	IDs    IDGenerator
-	// Fork starts the entries that do not wait for anyone.
-	Fork ForkCellUseCase
 }
 
-// Execute validates the declaration, adds it to the Queue, and starts every
-// entry that no longer waits, the new one included.
+// Execute validates the declaration and adds it to the Queue. It does not
+// start the entry; paracell sync does.
 func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput) (EnqueueCellOutput, error) {
 	if input.Issue == "" {
 		return EnqueueCellOutput{}, fmt.Errorf("issue is required")
@@ -80,33 +77,24 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 		return EnqueueCellOutput{}, err
 	}
 	entryID := u.IDs.NewID()
-	var entry domain.QueueEntry
+	var output EnqueueCellOutput
 	if err := u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
 		if err := domain.EnsureCommanderCellUniqueService(latest.Groups, input.Issue, name); err != nil {
 			return CellSet{}, err
 		}
-		entry, err = latest.Queue.Enqueue(entryID, input.Issue, plan, request, existing)
+		entry, err := latest.Queue.Enqueue(entryID, input.Issue, plan, request, existing)
 		if err != nil {
 			return CellSet{}, err
+		}
+		output = EnqueueCellOutput{Entry: entry}
+		for _, blocker := range latest.Queue.Blockers(entry.ID) {
+			output.BlockedBy = append(output.BlockedBy, blocker.Issue)
 		}
 		return latest, nil
 	}); err != nil {
 		return EnqueueCellOutput{}, err
 	}
-	_, startErr := (queueStarter{Cells: u.Cells, Fork: u.Fork}).StartReleased(ctx)
-	output := EnqueueCellOutput{Entry: entry}
-	set, err := u.Cells.LoadCells(ctx)
-	if err != nil {
-		return output, errors.Join(startErr, err)
-	}
-	if _, running := domain.FindQueueEntryCellGroupService(set.Groups, entry.ID); running {
-		output.Started = true
-	} else {
-		for _, blocker := range set.Queue.Blockers(entry.ID) {
-			output.BlockedBy = append(output.BlockedBy, blocker.Issue)
-		}
-	}
-	return output, startErr
+	return output, nil
 }
 
 func newChangePlan(modify []string, create []string) (domain.ChangePlan, error) {

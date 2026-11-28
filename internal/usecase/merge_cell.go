@@ -19,13 +19,11 @@ type MergeCellUseCase struct {
 	Config        ConfigPort
 	Cells         CellPort
 	ReviewFactory ReviewProviderFactory
-	// Fork starts the queued Cells released by this one.
-	Fork ForkCellUseCase
 }
 
 // Execute merges every pull request of the Cell that is not merged yet. Once
-// all are merged, the Cell becomes merged, its Review and QueueEntry are
-// removed, and the queued Cells it released start. Running it again after a
+// all are merged, the Cell becomes merged and its Review and QueueEntry are
+// removed; the queued Cells it released are started by paracell sync. Running it again after a
 // partial failure merges only the rest. A failed merge leaves the state as it was.
 // It fails with ErrNoReview when the Cell has no Review.
 func (u MergeCellUseCase) Execute(ctx context.Context, input MergeCellInput) (domain.CommanderCell, error) {
@@ -60,5 +58,5 @@ func (u MergeCellUseCase) Execute(ctx context.Context, input MergeCellInput) (do
 	if err := mergeOpenPullRequests(ctx, port, pullRequests, reports, method); err != nil {
 		return domain.CommanderCell{}, err
 	}
-	return finishCommander(ctx, u.Cells, u.Fork, group.ID, (*domain.CommanderCell).MarkMerged)
+	return finishCommander(ctx, u.Cells, group.ID, (*domain.CommanderCell).MarkMerged)
 }

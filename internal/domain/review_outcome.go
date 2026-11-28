@@ -64,8 +64,8 @@ func DecideReviewOutcome(statuses []PullRequestStatus) ReviewOutcome {
 	}
 }
 
-// IsReviewApproved reports whether the open pull requests can be merged on
-// their reviews: at least one is open, every open one is approved, and none is
+// IsReviewApproved reports whether the review waits only for a person to merge:
+// at least one pull request is open, every open one is approved, and none is
 // closed. Who approved is not checked.
 func IsReviewApproved(statuses []PullRequestStatus) bool {
 	open := 0

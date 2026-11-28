@@ -76,16 +76,17 @@ CommanderCell は、AI agent の稼働状況（`pending` / `ready`）とは別�
 
 ### PR とレビュー
 
-`providers.review: github` のとき、Cell の Claude はコードを書いて commit するだけです。push・PR の作成・レビューを待つこと・merge・キューの後ろの開始は paracell が行います。`gh` の認証は先に済ませておいてください。
+`providers.review: github` のとき、Cell の Claude はコードを書いて commit するだけです。push・PR の作成・レビューを待つことは paracell が行います。merge は人が行い、PR の状態の反映とキューの後ろの開始は `paracell sync` が行います。`gh` の認証は先に済ませておいてください。
 
 ```text
 Claude: 実装 → commit → paracell review --title T --body-file F（バックグラウンドで実行してターンを終える）
 paracell: push → PR を作成 → Review を保存 → in_review → 次のイベントまで待つ
    ├─ 新しいレビュー・コメント → 内容の要約を出して終了 → Claude が起こされる
    │     Claude: paracell implement → 直す → commit → paracell review（2 回目以降は引数なし）
-   ├─ 全部の PR に Approve が付き Request changes が残っていない → merge → merged → キューの後ろを開始
-   ├─ 全部の PR が merge された → merged にする → Review を消す → キューの後ろを開始 → 終了
+   ├─ 全部の PR に Approve が付き Request changes が残っていない → merge せず「人の merge 待ち」を返して終了
+   ├─ 全部の PR が merge された → merged にする → Review を消す → 終了
    └─ 全部の PR が close された → abandoned にする → 同上
+（キューの後ろの開始は、次の paracell sync が行う）
 ```
 
 - 1 回目の `paracell review` は `--title` と `--body-file` が必要です。変更（base にない commit）のある target ごとに PR を作り、本文の末尾に `Closes #<issue>` を付けます。2 回目以降は引数なしで、push して待ちます（引数を渡すとエラー）
@@ -93,23 +94,26 @@ paracell: push → PR を作成 → Review を保存 → in_review → 次のイ
 - 待っている間 Claude は動かず、トークンを使いません。paracell は 45 秒ごとに GitHub に問い合わせます。待つ時間に上限はありません
 - 届けたレビュー・コメントは二度届けません。Claude が直している間に来たものは、次の `paracell review` ですぐ返ります
 - Claude は PR にコメントを書きません（自分のコメントで自分を起こしてしまうため）。対応内容は commit メッセージに書きます
-- merge は人が判断し、実行は paracell です。`paracell merge <cell>`（`--squash` / `--rebase` も可。既定は merge commit）は、まだ merge されていない PR だけを merge し、全部が merge 済みになったら `merged` にして Review を消し、キューの後ろを開始します。何度実行しても結果は同じです。merge が失敗したら（必須のチェックが落ちているなど）エラーを返し、何も変えません
-- GitHub の画面で merge・close した場合も、待っている `paracell review` が検知して `merged` / `abandoned` にします
+- merge は人が判断して行います。待っている `paracell review` は、全部の PR が Approve されても merge しません。`paracell merge <cell>`（`--squash` / `--rebase` も可。既定は merge commit）は、まだ merge されていない PR だけを merge し、全部が merge 済みになったら `merged` にして Review を消します。何度実行しても結果は同じです。merge が失敗したら（必須のチェックが落ちているなど）エラーを返し、何も変えません
+- GitHub の画面で merge・close した場合は、待っている `paracell review` か、次の `paracell sync` が検知して `merged` / `abandoned` にします
 - 一部の PR が merge され、残りが close された場合は自動では決めません。`paracell ls` と TUI に警告が出るので、`paracell merged <cell>` か `paracell abandon <cell>` を選んでください。どちらでも Review は消えます
 - `paracell ls` は `PR` 列にレビュー中の PR 番号を出します
 
 ### キュー: 同じファイルを触る Cell を順番に動かす
 
-並べて動かす Cell どうしが同じファイルを変えると、あとで git のコンフリクトになります。`paracell queue` は、変更予定のファイルを宣言して Cell をキューに入れ、ほかの未完了の Cell とぶつからなければすぐに作り、ぶつかれば先行する Cell が merge 済み・中止になるまで待たせます。
+並べて動かす Cell どうしが同じファイルを変えると、あとで git のコンフリクトになります。`paracell queue` は、変更予定のファイルを宣言して Cell をキューに入れます。Cell を作る（fork する）のは `paracell sync` だけで、ほかの未完了の Cell とぶつからないエントリを作り、ぶつかるエントリは先行する Cell が merge 済み・中止になるまで待たせます。
 
 ```sh
 # 既存のファイルを変える（削除も --modify）
 paracell queue 201 --template self --modify internal/app/cli.go
+# => ready 201 (paracell sync starts it)
 # 新しいファイルを作る。201 と internal/app/cli.go が重なるので待つ
 paracell queue 202 --template self --modify internal/app/cli.go --create internal/app/queue.go
 # => waiting 202 for 201
+paracell sync                   # 201 を開始する
 paracell planned internal/      # 未完了のエントリが宣言しているパスを引く
-paracell merged 201             # 201 のエントリが消え、202 が開始される
+paracell merged 201             # 201 のエントリが消える（GitHub で merge したなら sync が反映する）
+paracell sync                   # 202 を開始する
 ```
 
 | ルール | 内容 |
@@ -119,13 +123,27 @@ paracell merged 201             # 201 のエントリが消え、202 が開始�
 | modify の検証 | ディスクにある、または未完了のエントリが create と宣言している。どちらでもなければエラー |
 | create の検証 | ディスクにも、未完了のエントリの create にもない。あればエラー |
 | 検証のタイミング | キューに入れる時だけ。違反はまとめて 1 つのエラーで返す。存在しない template・prefix、同じ issue のエントリや Cell もここでエラーになる |
-| 開始 | 先行する Cell を `merged` / `abandon`（TUI の `m` `m` / `a` `a` も）にすると、そのエントリを消し、もう誰ともぶつからない待ちのエントリを入れた順に開始する |
+| 開始 | `paracell sync` が、もう誰ともぶつからない待ちのエントリを入れた順に開始する。先行する Cell を `merged` / `abandon`（TUI の `m` `m` / `a` `a` も）にするとそのエントリが消え、次の `sync` で後ろが開始される |
 | 取り消し | 待ちのエントリは `paracell dequeue <issue>` で消せる。実行中（Cell になった）エントリは `merged` / `abandon` で終える |
 | 対象外 | `fork` で直接作った Cell はキューの判定に入らない。`fork` の動きは変わらない |
 
-- 開始の fork が失敗した Cell は `failed` で残り、エントリは実行中のまま後ろを待たせます。`paracell abandon` してから入れ直してください
+- 開始の fork が途中で失敗した Cell は `failed` で残り、エントリは実行中のまま後ろを待たせます。`paracell abandon` してから入れ直してください。Cell を作る前に失敗したエントリは待ちのまま残り、次の `sync` がやり直します
 - 宣言を直すときは `dequeue` して入れ直します
 - `paracell ls` と TUI は、待ちのエントリと待っている相手も表示します
+
+#### `paracell sync`
+
+`paracell sync` は、キューのエントリを fork する唯一のコマンドです。手元で使うときは、`queue` の後や PR を merge・close した後に人が実行してください（常駐させて定期実行する使い方も想定しています）。
+
+1. `providers.review` があれば、Review のある Cell ごとに PR の状態を取得する
+   - 全部の PR が merge 済み → `merged` にする。全部が merge されずに close → `abandoned` にする。どちらも Review とエントリを消す
+   - open が残る・Approve 済み・merge と close の混在 → 何もしない（混在は人の判断待ちとして出力する）
+2. ブロッカーのない待ちのエントリを、入れた順に fork する
+3. 結果を 1 行ずつ出す: `merged <cell>`、`abandoned <cell>`、`undecided <cell>: ...`、`started <issue>`、`failed <issue>: <理由>`（何もなければ `nothing to sync`）
+
+- `sync` は merge しません
+- 何度実行しても同じ結果になります。先に `paracell review` の待機や `merged` / `abandon` が終えた Cell には何もしません
+- 1 つの Cell の PR が取得できなくても、ほかの Cell とエントリの開始は続け、失敗は出力とエラーで報告します
 
 > **アップデート時の注意**: 以前の版は進み具合の代わりに `done`（true / false）を保存していました。古い記録は変換しないため、アップデート前に既存の Cell を `paracell clean` で片付けてください。
 
@@ -331,7 +349,7 @@ Paracellが作成するDocker resource名は、networkが`paracell-<project>-<ce
 - issue 番号入力後 `enter`: fork
 - `q`: 閉じる
 
-進み具合は `impl`（実装中）、`review`（レビュー中）、`merged`（merge 済み）、`abandon`（中止）と表示します。merge 済み・中止の Cell で `m` や `a` を押すとエラーを表示します。`m` `m` / `a` `a` は `paracell merged` / `paracell abandon` と同じく、キューのエントリを消して待ちのエントリを開始します。
+進み具合は `impl`（実装中）、`review`（レビュー中）、`merged`（merge 済み）、`abandon`（中止）と表示します。merge 済み・中止の Cell で `m` や `a` を押すとエラーを表示します。`m` `m` / `a` `a` は `paracell merged` / `paracell abandon` と同じく、キューのエントリを消します（待ちのエントリは次の `paracell sync` が開始します）。
 
 レビュー中の Cell は行の末尾に PR 番号（`#180`）を表示します。PR の一部が merge、残りが close された Cell は `!#180,#181` と表示し、選ぶと `paracell merged` か `paracell abandon` を選ぶよう案内します。
 
@@ -402,6 +420,7 @@ paracell fork <issue> --template <template> [--prefix <prefix>] [--command <comm
 paracell queue <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>] [--modify <path>]... [--create <path>]...
 paracell planned [prefix]
 paracell dequeue <issue>
+paracell sync
 paracell annotate <cell> --note <note>
 paracell view
 paracell ls
@@ -420,9 +439,10 @@ paracell --version
 
 - `init`: `paracell.yaml`（なければ）と `.paracell/state.db` を用意し、`.claude/settings.json` に Claude Code の `pending` / `ready` hook と、Cell の Claude が確認なしで実行できるよう `permissions.allow` の `Bash(paracell review:*)` / `Bash(paracell implement:*)` を入れる（既存の内容は残し、あれば足さない）
 - `fork`: issue 用の cell を作る。`--command` で template に渡す初期命令、`--note` で表示用の短い説明を指定できる。option の順序は任意
-- `queue`: 変更予定のファイルを宣言して cell をキューに入れる。ぶつからなければすぐに開始し（`started <issue>`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。fork と同じ option に加えて、`--modify` / `--create` を 1 つ以上、何度でも書ける
+- `queue`: 変更予定のファイルを宣言して cell をキューに入れる（開始はしない）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell sync starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。fork と同じ option に加えて、`--modify` / `--create` を 1 つ以上、何度でも書ける
 - `planned`: 未完了のエントリが宣言しているパスを `KIND`・`PATH`・`ISSUE`・`NOTE` で一覧する。`prefix` を渡すとパスの前方一致で絞り込む
-- `dequeue`: 待ちのエントリを取り消し、待ちが解けたエントリを開始する。実行中のエントリにはエラーになる
+- `dequeue`: 待ちのエントリを取り消す。実行中のエントリにはエラーになる
+- `sync`: PR の状態を Cell の進み具合に反映し、ブロッカーのない待ちのエントリを開始する（[`paracell sync`](#paracell-sync)）。キューのエントリを fork するのはこのコマンドだけ
 - `annotate`: CommanderCell ID、CellGroup ID、Issue、Name のいずれかで指定し、CellGroup の note を設定・上書きする
 - `view`: TUI で cell を操作する
 - `ls`: cell一覧と作成状態、work status、進み具合（`PROGRESS`）、レビュー中の PR 番号（`PR`）を出す。PR の一部が merge、残りが close された cell には警告を出す。failed cellでは失敗工程と直近errorも1行で表示する。キューで待っているエントリがあれば、続けて `WAITING`・`NOTE`・`BLOCKED_BY` の表を出す
@@ -430,7 +450,7 @@ paracell --version
 - `pending` / `ready`: `PARACELL_CELL` の status を変える
 - `review` / `implement`: `PARACELL_CELL` の進み具合を、実装中からレビュー中に、レビュー中から実装中に変える。`providers.review: github` なら `review` は push・PR の作成・レビュー待ちまで行う（[PR とレビュー](#pr-とレビュー)）
 - `merge`: 指定した cell のまだ merge されていない PR を merge し、merge 済みにする。Cell の外から使う
-- `merged` / `abandon`: 指定した cell を merge 済み / 中止にする（PR は merge しない）。Review があれば消す。Cell の外からも使える。戻せない。キューから始まった cell なら、同じトランザクションでエントリを消し、待ちが解けたエントリを開始する
+- `merged` / `abandon`: 指定した cell を merge 済み / 中止にする（PR は merge しない）。Review があれば消す。Cell の外からも使える。戻せない。キューから始まった cell なら、同じトランザクションでエントリを消す（待ちが解けたエントリは次の `sync` が開始する）
 - `exit`: tmux client を detach し、`paracell` を実行した元のシェルとディレクトリに戻る
 
 note は前後・改行・tab・連続空白を単一 space に正規化した後、Unicode で1〜20文字である必要があります。`paracell ls`、tmux、TUI は note を cell 名より優先し、note 未設定時は cell 名を表示します。note は CellGroup 全体の表示専用情報であり、cell の指定には CommanderCell ID、CellGroup ID、Issue、Name を使います。branch、worktree、container、network、session 名も変わりません。
@@ -456,7 +476,7 @@ note は前後・改行・tab・連続空白を単一 space に正規化した�
 - `providers.notifications: tmux`: `paracell ready` 後に tmux message を出す
 - `providers.notifications: terminal-notifier`: macOS デスクトップに Ready 通知を出す
 - `providers.notifications: none` または省略: 通知なし
-- `providers.review: github`: PR の作成・レビュー待ち・merge を `gh` で行う
+- `providers.review: github`: PR の作成・レビュー待ち・`paracell merge` を `gh` で行い、`paracell sync` が PR の状態を反映する
 - `providers.review: none` または省略: `paracell review` はレビュー中にするだけ。PR は Claude か人が作り、merge 済みは人が付ける
 tmux command では `{{.issue}}`、`{{.name}}`、`{{.Command}}` を使えます。`{{.Command}}` は `fork --command` で指定した初期命令へ展開されます。TUI から fork した場合は空文字列です。
 

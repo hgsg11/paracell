@@ -34,13 +34,11 @@ func FormatPlannedPaths(paths []query.PlannedPathView) string {
 	return b.String()
 }
 
-// FormatEnqueueResult tells whether the queued Cell started or whom it waits for.
-func FormatEnqueueResult(issue string, started bool, blockedBy []string) string {
-	if started {
-		return fmt.Sprintf("started %s\n", issue)
-	}
+// FormatEnqueueResult tells whether the queued Cell can start at once or whom
+// it waits for. paracell sync starts it either way.
+func FormatEnqueueResult(issue string, blockedBy []string) string {
 	if len(blockedBy) == 0 {
-		return fmt.Sprintf("queued %s\n", issue)
+		return fmt.Sprintf("ready %s (paracell sync starts it)\n", issue)
 	}
 	return fmt.Sprintf("waiting %s for %s\n", issue, strings.Join(blockedBy, ", "))
 }

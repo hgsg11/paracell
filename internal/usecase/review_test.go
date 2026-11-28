@@ -19,6 +19,8 @@ type fakeReview struct {
 	next     int
 	calls    []string
 	mergeErr error
+	// fetchErr fails PullRequest for the listed numbers.
+	fetchErr map[string]error
 }
 
 func newFakeReview() *fakeReview {
@@ -51,6 +53,9 @@ func (f *fakeReview) OpenPullRequest(_ context.Context, source domain.SourceReso
 // PullRequest returns the scripted report of the current poll, and keeps
 // returning the last one once the script runs out.
 func (f *fakeReview) PullRequest(_ context.Context, _ domain.SourceResource, number string) (PullRequestReport, error) {
+	if err := f.fetchErr[number]; err != nil {
+		return PullRequestReport{}, err
+	}
 	script := f.reports[number]
 	if len(script) == 0 {
 		return PullRequestReport{Status: domain.PullRequestStatus{State: domain.PullRequestOpen, Approval: domain.ApprovalNone}}, nil
@@ -97,7 +102,7 @@ func newReviewPorts(t *testing.T) (*fakePorts, *fakeReview) {
 func newRequestReview(ports *fakePorts, review *fakeReview) (RequestReviewUseCase, *int) {
 	sleeps := 0
 	return RequestReviewUseCase{
-		Config: ports, Cells: ports, ReviewFactory: review, IDs: &sequenceIDGenerator{}, Fork: newForkCellUseCase(ports),
+		Config: ports, Cells: ports, ReviewFactory: review, IDs: &sequenceIDGenerator{},
 		Sleep: func(context.Context, time.Duration) error {
 			sleeps++
 			if sleeps > 20 {
@@ -225,43 +230,52 @@ func TestRequestReviewの引数と未CommitとTargetの検証(t *testing.T) {
 	}
 }
 
-func TestRequestReviewは全部Approveされたらmergeしキューを進める(t *testing.T) {
+func TestRequestReviewは全部Approveされてもmergeせず人のmerge待ちを返す(t *testing.T) {
 	ports, review := newReviewPorts(t)
 	ports.cells.Groups[0].QueueEntryID = "entry-1"
 	review.changes[apiWorktree] = SourceChanges{Committed: true}
 	review.changes[webWorktree] = SourceChanges{Committed: true}
+	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
 	review.reports["180"] = []PullRequestReport{openReport(domain.ApprovalApproved)}
-	review.reports["181"] = []PullRequestReport{openReport(domain.ApprovalNone), openReport(domain.ApprovalApproved)}
+	review.reports["181"] = []PullRequestReport{openReport(domain.ApprovalNone), openReport(domain.ApprovalApproved, ReviewEvent{Kind: ReviewEventReview, Verdict: VerdictApproved, At: at})}
 	uc, sleeps := newRequestReview(ports, review)
 
 	message, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *sleeps != 1 || !strings.Contains(message, "Approve されたので merge した") {
+	if *sleeps != 1 || !strings.Contains(message, "Approve された") || !strings.Contains(message, "人の merge 待ち") || !strings.Contains(message, "paracell merge 175") {
 		t.Fatalf("sleeps = %d, message = %q", *sleeps, message)
 	}
-	if got := review.calls[len(review.calls)-2:]; got[0] != "merge 180 merge" || got[1] != "merge 181 merge" {
-		t.Fatalf("calls = %q", review.calls)
+	for _, call := range review.calls {
+		if strings.HasPrefix(call, "merge") {
+			t.Fatalf("the waiter merged: %q", review.calls)
+		}
 	}
-	if ports.cells.Commanders[0].Progress != domain.Merged || len(ports.cells.Reviews) != 0 {
+	if ports.cells.Commanders[0].Progress != domain.InReview || len(ports.cells.Reviews) != 1 || !ports.cells.Reviews[0].HandledUntil.Equal(at) {
 		t.Fatalf("state = %#v", ports.cells)
 	}
 }
 
-func TestRequestReviewはmergeに失敗したら理由を出して状態を変えない(t *testing.T) {
-	ports, review := newReviewPorts(t)
-	review.changes[apiWorktree] = SourceChanges{Committed: true}
-	review.reports["180"] = []PullRequestReport{openReport(domain.ApprovalApproved)}
-	review.mergeErr = errors.New("required status check is failing")
-	uc, _ := newRequestReview(ports, review)
-
-	_, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
-	if err == nil || !strings.Contains(err.Error(), "required status check is failing") {
-		t.Fatalf("error = %v", err)
-	}
-	if ports.cells.Commanders[0].Progress != domain.InReview || len(ports.cells.Reviews) != 1 {
-		t.Fatalf("state changed: %#v", ports.cells)
+func TestRequestReviewはmergedやcloseを検知してもforkしない(t *testing.T) {
+	for _, state := range []domain.PullRequestState{domain.PullRequestMerged, domain.PullRequestClosed} {
+		t.Run(string(state), func(t *testing.T) {
+			ports, review := newReviewPorts(t)
+			ports.cells.Groups[0].QueueEntryID = "entry-1"
+			ports.cells.Queue = queueWithWaiting(t, "entry-1", "175", "entry-2", "176")
+			review.changes[apiWorktree] = SourceChanges{Committed: true}
+			review.reports["180"] = []PullRequestReport{stateReport(state)}
+			uc, _ := newRequestReview(ports, review)
+			if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")}); err != nil {
+				t.Fatal(err)
+			}
+			if !ports.cells.Commanders[0].Progress.IsTerminal() || len(ports.cells.Groups) != 1 {
+				t.Fatalf("state = %#v", ports.cells)
+			}
+			if len(ports.cells.Queue.Entries) != 1 || ports.cells.Queue.Entries[0].Issue != "176" {
+				t.Fatalf("queue = %#v", ports.cells.Queue)
+			}
+		})
 	}
 }
 
@@ -287,7 +301,7 @@ func TestRequestReviewはcloseされたらabandonedにし混在なら決めず�
 		t.Fatalf("outcomes = %v, err = %v", outcomes, err)
 	}
 	// A person decides: merged removes the Review too.
-	if _, err := (MarkCellMergedUseCase{Cells: ports, Fork: newForkCellUseCase(ports)}).Execute(context.Background(), MarkCellMergedInput{Cell: "175"}); err != nil {
+	if _, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "175"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(ports.cells.Reviews) != 0 {
@@ -319,14 +333,15 @@ func TestRequestReviewはReview設定がなければレビュー中にするだ�
 	}
 }
 
-func TestMergeCellはmerge済みのPRをmergeせず残りをmergeしてmergedにする(t *testing.T) {
+func TestMergeCellはmerge済みのPRをmergeせず残りをmergeしてmergedにしforkしない(t *testing.T) {
 	ports, review := newReviewPorts(t)
 	ports.cells.Groups[0].QueueEntryID = "entry-1"
+	ports.cells.Queue = queueWithWaiting(t, "entry-1", "175", "entry-2", "176")
 	ports.cells.Commanders[0].Progress = domain.InReview
 	ports.cells.Reviews = []domain.Review{mustReview(t, "group-cell-1", "180", "181")}
 	review.reports["180"] = []PullRequestReport{stateReport(domain.PullRequestMerged)}
 	review.reports["181"] = []PullRequestReport{openReport(domain.ApprovalNone)}
-	uc := MergeCellUseCase{Config: ports, Cells: ports, ReviewFactory: review, Fork: newForkCellUseCase(ports)}
+	uc := MergeCellUseCase{Config: ports, Cells: ports, ReviewFactory: review}
 
 	cell, err := uc.Execute(context.Background(), MergeCellInput{Cell: "175", Method: MergeSquash})
 	if err != nil {
@@ -338,6 +353,10 @@ func TestMergeCellはmerge済みのPRをmergeせず残りをmergeしてmergedに
 	if cell.Progress != domain.Merged || len(ports.cells.Reviews) != 0 {
 		t.Fatalf("cell = %#v, reviews = %#v", cell, ports.cells.Reviews)
 	}
+	// 176 is released, but only paracell sync forks it.
+	if len(ports.cells.Groups) != 1 || len(ports.cells.Queue.Entries) != 1 || ports.cells.Queue.Entries[0].Issue != "176" {
+		t.Fatalf("groups = %#v, queue = %#v", ports.cells.Groups, ports.cells.Queue)
+	}
 	if _, err := uc.Execute(context.Background(), MergeCellInput{Cell: "175"}); !errors.Is(err, ErrNoReview) {
 		t.Fatalf("merge without review: %v", err)
 	}
@@ -348,7 +367,7 @@ func TestMergeCellは失敗したら状態を変えない(t *testing.T) {
 	ports.cells.Commanders[0].Progress = domain.InReview
 	ports.cells.Reviews = []domain.Review{mustReview(t, "group-cell-1", "180")}
 	review.mergeErr = errors.New("not mergeable")
-	uc := MergeCellUseCase{Config: ports, Cells: ports, ReviewFactory: review, Fork: newForkCellUseCase(ports)}
+	uc := MergeCellUseCase{Config: ports, Cells: ports, ReviewFactory: review}
 	if _, err := uc.Execute(context.Background(), MergeCellInput{Cell: "175"}); err == nil {
 		t.Fatal("no error")
 	}
