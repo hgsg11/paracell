@@ -21,10 +21,28 @@ Before reading the ticket, find out where you are and what the cell contains. Us
 ## Workflow
 
 1. Confirm the current cell context and identify the supplied ticket. Read the full ticket through its provider integration. Paracell's current CLI may expose the identifier using the legacy `issue` argument or `{{.issue}}` variable; treat it as an arbitrary string identifier, not necessarily a number.
-2. Read the repository instructions and inspect the relevant code before editing. Implement only the ticket's scope; ask a focused question only when an unresolved requirement materially blocks safe implementation.
-3. Run the relevant tests and checks, review the diff for unrelated changes, and report any verification that could not be completed.
-4. Unless the user requests a different delivery, hand the work to review as described in "Deliver Through Review" below.
-5. Report the PR and verification results. Do not claim completion after tests alone when the requested/default delivery includes a PR. If repository access or push is blocked, preserve local work and report the blocker.
+2. Decide who implements, as described in "Implement with ticket-to-pr-lite" below. When ticket-to-pr-lite implements, skip steps 3 and 4 and continue from its result.
+3. Read the repository instructions and inspect the relevant code before editing. Implement only the ticket's scope; ask a focused question only when an unresolved requirement materially blocks safe implementation.
+4. Run the relevant tests and checks, review the diff for unrelated changes, and report any verification that could not be completed.
+5. Unless the user requests a different delivery, hand the work to review as described in "Deliver Through Review" below.
+6. Report the PR and verification results. Do not claim completion after tests alone when the requested/default delivery includes a PR. If repository access or push is blocked, preserve local work and report the blocker.
+
+## Implement with ticket-to-pr-lite
+
+Hand implementation and verification to ticket-to-pr-lite only when all of these hold for the target worktree:
+
+- `.claude/ticket-to-pr/` exists in the worktree;
+- the `ticket-to-pr-lite:ticket-to-pr` skill is available in this session;
+- `delivery` in `.claude/ticket-to-pr/config.json` is `commit` or omitted (omitted means `commit`).
+
+Then run `/ticket-to-pr-lite:ticket-to-pr <ticket>` in the target worktree and let it loop through implementation, fixes, verification, and reviews. It treats the ticket body as the spec, asks nothing by default, and ends with a commit without pushing or opening a PR.
+
+- When it commits, continue with "Deliver Through Review"; `paracell review` (or your own push and PR when `providers.review` is not `github`) delivers the commit.
+- When it stops after four rounds without committing, do not run `paracell review` and do not push. Report the remaining checks or findings and the path of its work directory (`.ticket-to-pr/<ticket>/`), and stop.
+
+When any condition fails, implement and verify yourself with steps 3 and 4 of the Workflow. Never use ticket-to-pr-lite when `delivery` is `pr`: it would push and open its own PR next to the one Paracell delivers.
+
+Handle review feedback yourself as before: after `paracell implement`, fix, commit, and run `paracell review` again without ticket-to-pr-lite.
 
 ## Deliver Through Review
 
