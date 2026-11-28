@@ -44,5 +44,14 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "ticket-to-pr-lite@aidlc-ref-dev": true
+  },
+  "permissions": {
+    "allow": [
+      "Bash(paracell review:*)",
+      "Bash(paracell implement:*)"
+    ]
   }
 }

@@ -5,6 +5,7 @@ providers:
     container: none
     workspace: tmux
     notifications: tmux
+    review: github
 prefixes:
     feat: feat/
     fix: fix/
