@@ -44,6 +44,13 @@ func (c CommanderCell) EnsureCanBeCleaned() error {
 	return nil
 }
 
+// IsCleanedBySync reports whether paracell sync cleans the Cell. Only a merged
+// Cell is cleaned: an abandoned one may keep unpushed work in its worktree, so a
+// person checks it and runs paracell clean.
+func (c CommanderCell) IsCleanedBySync() bool {
+	return c.Progress == Merged
+}
+
 // MarkInReview records that a PR is open and waiting for review.
 func (c *CommanderCell) MarkInReview() error {
 	return c.moveTo(InReview)

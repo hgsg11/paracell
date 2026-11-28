@@ -3,12 +3,17 @@ package usecase
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/hgsg11/paracell/internal/domain"
 )
 
 type CleanCellInput struct {
 	Cell string
+	// BySync makes Cell the exact CellGroup ID and cleans the Cell only when
+	// paracell sync cleans it, so an unattended sync never removes another
+	// Cell, such as an abandoned one, that a person has to check first.
+	BySync bool
 }
 
 type CleanCellUseCase struct {
@@ -24,12 +29,19 @@ func (u CleanCellUseCase) Execute(ctx context.Context, input CleanCellInput) err
 	if err != nil {
 		return err
 	}
-	commander, group, err := cells.resolve(input.Cell)
+	find := cells.resolve
+	if input.BySync {
+		find = cells.cellByGroupID
+	}
+	commander, group, err := find(input.Cell)
 	if err != nil {
 		return err
 	}
 	if err := commander.EnsureCanBeCleaned(); err != nil {
 		return err
+	}
+	if input.BySync && !commander.IsCleanedBySync() {
+		return fmt.Errorf("cell %q is not cleaned by sync (progress: %s)", input.Cell, commander.Progress)
 	}
 	drivers := group.ResourceDrivers(commander.Workspace.Driver)
 	workspace, err := u.WorkspaceFactory.Workspace(drivers.Workspace)
@@ -93,6 +105,9 @@ func (u CleanCellUseCase) Execute(ctx context.Context, input CleanCellInput) err
 		}
 		next := NewCellSet(groups, commanders, remainingTargets, remainingDependencies)
 		next.Queue = latest.Queue
+		// Keep the Reviews of the other Cells: a Review missing from next is deleted.
+		next.Reviews = latest.Reviews
+		next.removeReview(group.ID)
 		return next, nil
 	})
 }

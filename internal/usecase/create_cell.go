@@ -89,6 +89,8 @@ func (u ForkCellUseCase) Execute(ctx context.Context, input ForkCellInput) (doma
 		}
 		next := NewCellSet(append(latest.Groups, group), append(latest.Commanders, commander), append(latest.Targets, targets...), append(latest.Dependencies, dependencies...))
 		next.Queue = latest.Queue
+		// Keep the Reviews of the other Cells: a Review missing from next is deleted.
+		next.Reviews = latest.Reviews
 		return next, nil
 	}); err != nil {
 		return domain.CommanderCell{}, err

@@ -80,6 +80,19 @@ func (s CellSet) resolve(identifier string) (domain.CommanderCell, domain.CellGr
 	return commander, group, nil
 }
 
+// cellByGroupID finds a CommanderCell and its CellGroup by the exact CellGroup ID.
+func (s CellSet) cellByGroupID(id string) (domain.CommanderCell, domain.CellGroup, error) {
+	group, ok := s.group(id)
+	if ok {
+		for _, commander := range s.Commanders {
+			if commander.CellGroupID == id {
+				return commander, group, nil
+			}
+		}
+	}
+	return domain.CommanderCell{}, domain.CellGroup{}, fmt.Errorf("cell group %q not found", id)
+}
+
 // review returns the Review of the CellGroup.
 func (s CellSet) review(cellGroupID string) (domain.Review, bool) {
 	for _, review := range s.Reviews {

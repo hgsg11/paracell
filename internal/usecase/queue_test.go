@@ -43,6 +43,10 @@ func (p queueTestPorts) fork() ForkCellUseCase {
 	return fork
 }
 
+func (p queueTestPorts) clean() CleanCellUseCase {
+	return newCleanCellUseCase(p.fakePorts)
+}
+
 func (p queueTestPorts) enqueue(t *testing.T, input EnqueueCellInput) EnqueueCellOutput {
 	t.Helper()
 	output, err := p.enqueueUseCase().Execute(context.Background(), input)
@@ -59,7 +63,7 @@ func (p queueTestPorts) enqueueUseCase() EnqueueCellUseCase {
 // sync runs paracell sync without a review provider, so it only starts entries.
 func (p queueTestPorts) sync(t *testing.T) SyncCellsOutput {
 	t.Helper()
-	output, err := (SyncCellsUseCase{Config: p, Cells: p, Fork: p.fork()}).Execute(context.Background())
+	output, err := (SyncCellsUseCase{Config: p, Cells: p, Clean: p.clean(), Fork: p.fork()}).Execute(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,13 +194,22 @@ func TestMarkCellMergedとAbandonedはエントリを消すだけで次はSync�
 			if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"2", "3", "4"}) {
 				t.Fatalf("queue = %#v", got)
 			}
+			// Merged and abandon neither fork nor clean; Cell 1 stays.
 			if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1"}) {
-				t.Fatalf("%s forked: %#v", mark, got)
+				t.Fatalf("%s forked or cleaned: %#v", mark, got)
 			}
 			synced := ports.sync(t)
+			// Sync cleans the merged Cell 1 and keeps the abandoned one.
 			// 4 still waits for 3, which started just now.
-			if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1", "2", "3"}) {
+			want, cleaned := []string{"1", "2", "3"}, []string(nil)
+			if mark == "merged" {
+				want, cleaned = []string{"2", "3"}, []string{"1"}
+			}
+			if got := ports.startedIssues(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("cells = %#v", got)
+			}
+			if !reflect.DeepEqual(synced.Cleaned, cleaned) {
+				t.Fatalf("cleaned = %#v", synced.Cleaned)
 			}
 			if len(synced.Started) != 2 || synced.Started[0].Issue != "2" || synced.Started[1].Issue != "3" {
 				t.Fatalf("started = %#v", synced.Started)
@@ -249,7 +262,7 @@ func TestSyncはForkが失敗したエントリを報告しCellGroupがあれば
 	ports.enqueue(t, EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
 	ports.enqueue(t, EnqueueCellInput{Issue: "2", Template: "feat", Create: []string{"b.go"}})
 	ports.createSourceErr = errors.New("create source")
-	output, err := (SyncCellsUseCase{Config: ports, Cells: ports, Fork: ports.fork()}).Execute(context.Background())
+	output, err := (SyncCellsUseCase{Config: ports, Cells: ports, Clean: ports.clean(), Fork: ports.fork()}).Execute(context.Background())
 	if !errors.Is(err, ports.createSourceErr) {
 		t.Fatalf("error = %v", err)
 	}
@@ -274,7 +287,7 @@ func TestSyncは開始前に失敗したエントリを次の実行でやり直�
 	ports := newQueueTestPorts("a.go")
 	ports.enqueue(t, EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
 	ports.configErr = errors.New("config is broken")
-	output, err := (SyncCellsUseCase{Config: ports, Cells: ports, Fork: ports.fork()}).Execute(context.Background())
+	output, err := (SyncCellsUseCase{Config: ports, Cells: ports, Clean: ports.clean(), Fork: ports.fork()}).Execute(context.Background())
 	if !errors.Is(err, ports.configErr) || len(output.Failed) != 1 {
 		t.Fatalf("output = %#v, err = %v", output, err)
 	}

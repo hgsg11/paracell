@@ -113,7 +113,7 @@ paracell queue 202 --template self --modify internal/app/cli.go --create interna
 paracell sync                   # 201 を開始する
 paracell planned internal/      # 未完了のエントリが宣言しているパスを引く
 paracell merged 201             # 201 のエントリが消える（GitHub で merge したなら sync が反映する）
-paracell sync                   # 202 を開始する
+paracell sync                   # merged の 201 を clean し、202 を開始する
 ```
 
 | ルール | 内容 |
@@ -138,12 +138,15 @@ paracell sync                   # 202 を開始する
 1. `providers.review` があれば、Review のある Cell ごとに PR の状態を取得する
    - 全部の PR が merge 済み → `merged` にする。全部が merge されずに close → `abandoned` にする。どちらも Review とエントリを消す
    - open が残る・Approve 済み・merge と close の混在 → 何もしない（混在は人の判断待ちとして出力する）
-2. ブロッカーのない待ちのエントリを、入れた順に fork する
-3. 結果を 1 行ずつ出す: `merged <cell>`、`abandoned <cell>`、`undecided <cell>: ...`、`started <issue>`、`failed <issue>: <理由>`（何もなければ `nothing to sync`）
+2. `merged` の Cell をすべて clean する（`paracell clean` と同じ処理）。この sync で `merged` にした Cell だけでなく、`paracell review` の待機・`merge`・`merged` で `merged` になった Cell も片付ける。`abandoned` の Cell は push していない作業が残っていることがあるので残す。人が確認して `paracell clean` してください
+3. ブロッカーのない待ちのエントリを、入れた順に fork する
+4. 結果を 1 行ずつ出す: `merged <cell>`、`abandoned <cell>`、`undecided <cell>: ...`、`cleaned <cell>`、`clean failed <cell>: <理由>`、`started <issue>`、`failed <issue>: <理由>`（何もなければ `nothing to sync`）
 
 - `sync` は merge しません
-- 何度実行しても同じ結果になります。先に `paracell review` の待機や `merged` / `abandon` が終えた Cell には何もしません
+- 何度実行しても同じ結果になります。先に `paracell review` の待機や `merged` / `abandon` が終えた Cell の PR の状態は取得し直しません（`merged` の Cell は手順 2 で clean します）
 - 1 つの Cell の PR が取得できなくても、ほかの Cell とエントリの開始は続け、失敗は出力とエラーで報告します
+- 1 つの Cell の clean が失敗しても、ほかの Cell の clean とエントリの開始は続け、失敗は出力とエラーで報告します。その Cell は状態に残るので、次の `sync` がやり直します
+- clean するのは `sync` だけです。`paracell review` の待機・`merge`・`merged` は clean しません
 
 > **アップデート時の注意**: 以前の版は進み具合の代わりに `done`（true / false）を保存していました。古い記録は変換しないため、アップデート前に既存の Cell を `paracell clean` で片付けてください。
 
@@ -442,7 +445,7 @@ paracell --version
 - `queue`: 変更予定のファイルを宣言して cell をキューに入れる（開始はしない）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell sync starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。fork と同じ option に加えて、`--modify` / `--create` を 1 つ以上、何度でも書ける
 - `planned`: 未完了のエントリが宣言しているパスを `KIND`・`PATH`・`ISSUE`・`NOTE` で一覧する。`prefix` を渡すとパスの前方一致で絞り込む
 - `dequeue`: 待ちのエントリを取り消す。実行中のエントリにはエラーになる
-- `sync`: PR の状態を Cell の進み具合に反映し、ブロッカーのない待ちのエントリを開始する（[`paracell sync`](#paracell-sync)）。キューのエントリを fork するのはこのコマンドだけ
+- `sync`: PR の状態を Cell の進み具合に反映し、`merged` の Cell を clean して、ブロッカーのない待ちのエントリを開始する。`abandoned` の Cell は残すので、人が確認して `paracell clean` する（[`paracell sync`](#paracell-sync)）。キューのエントリを fork するのはこのコマンドだけ
 - `annotate`: CommanderCell ID、CellGroup ID、Issue、Name のいずれかで指定し、CellGroup の note を設定・上書きする
 - `view`: TUI で cell を操作する
 - `ls`: cell一覧と作成状態、work status、進み具合（`PROGRESS`）、レビュー中の PR 番号（`PR`）を出す。PR の一部が merge、残りが close された cell には警告を出す。failed cellでは失敗工程と直近errorも1行で表示する。キューで待っているエントリがあれば、続けて `WAITING`・`NOTE`・`BLOCKED_BY` の表を出す

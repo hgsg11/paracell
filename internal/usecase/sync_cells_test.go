@@ -83,7 +83,7 @@ func newSync(ports *fakePorts, review *fakeReview) SyncCellsUseCase {
 	fork := newForkCellUseCase(ports)
 	// Skip the IDs of the Cells already in review.
 	fork.IDs = &sequenceIDGenerator{next: 100}
-	return SyncCellsUseCase{Config: ports, Cells: ports, ReviewFactory: review, Fork: fork}
+	return SyncCellsUseCase{Config: ports, Cells: ports, ReviewFactory: review, Clean: newCleanCellUseCase(ports), Fork: fork}
 }
 
 func progressOf(ports *fakePorts, issue string) domain.CellProgress {
@@ -123,8 +123,9 @@ func TestSyncは全部mergeならmerged全部closeならabandonedにしReviewと
 	if got := issuesOf(output.Started); !reflect.DeepEqual(got, []string{"177", "178"}) {
 		t.Fatalf("started = %#v", got)
 	}
-	if progressOf(ports, "175") != domain.Merged || progressOf(ports, "176") != domain.Abandoned || len(ports.cells.Reviews) != 0 {
-		t.Fatalf("state = %#v", ports.cells)
+	// 175 is merged and then cleaned, so it leaves the state.
+	if !reflect.DeepEqual(output.Cleaned, []string{"175"}) || progressOf(ports, "175") != "" || progressOf(ports, "176") != domain.Abandoned || len(ports.cells.Reviews) != 0 {
+		t.Fatalf("output = %#v, state = %#v", output, ports.cells)
 	}
 	if got := issuesOf(ports.cells.Queue.Entries); !reflect.DeepEqual(got, []string{"177", "178"}) {
 		t.Fatalf("queue = %#v", got)
@@ -241,5 +242,282 @@ func TestSyncはPRを取得できないCellがあっても他のCellとエント
 	}
 	if progressOf(ports, "175") != domain.InReview {
 		t.Fatalf("progress = %s", progressOf(ports, "175"))
+	}
+}
+
+// failingCleanSource fails to remove the worktrees whose path contains worktree
+// and passes every other source call to the fake ports.
+type failingCleanSource struct {
+	*fakePorts
+	worktree string
+}
+
+func (f failingCleanSource) Source(driver domain.SourceDriverType) (SourcePort, error) {
+	if _, err := f.fakePorts.Source(driver); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+func (f failingCleanSource) CleanSource(ctx context.Context, resource domain.SourceResource) error {
+	if strings.Contains(resource.WorktreePath, f.worktree) {
+		f.calls = append(f.calls, "source:clean-failed")
+		return errors.New("remove worktree")
+	}
+	return f.fakePorts.CleanSource(ctx, resource)
+}
+
+func indexOf(calls []string, call string, last bool) int {
+	found := -1
+	for i, current := range calls {
+		if current == call {
+			if !last {
+				return i
+			}
+			found = i
+		}
+	}
+	return found
+}
+
+// Sync cleans the Cell it merged and the one merged before it, then forks.
+func TestSyncはこのSyncでmergedにしたCellも事前にmergedだったCellもcleanしてからエントリを開始する(t *testing.T) {
+	ports, review := newSyncPorts(t)
+	review.reports["180"] = []PullRequestReport{stateReport(domain.PullRequestMerged)}
+	// paracell merged finished 176 before sync, so sync does not read its PR.
+	if _, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "176"}); err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := newSync(ports, review).Execute(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(output.Merged, []string{"175"}) || !reflect.DeepEqual(output.Cleaned, []string{"175", "176"}) || len(output.CleanFailed) != 0 {
+		t.Fatalf("output = %#v", output)
+	}
+	if got := issuesOf(output.Started); !reflect.DeepEqual(got, []string{"177", "178"}) {
+		t.Fatalf("started = %#v", got)
+	}
+	if progressOf(ports, "175") != "" || progressOf(ports, "176") != "" || len(ports.cells.Groups) != 2 {
+		t.Fatalf("merged Cells stay in the state: %#v", ports.cells.Groups)
+	}
+	if lastClean, firstCreate := indexOf(ports.calls, "celldir:remove", true), indexOf(ports.calls, "source:create", false); lastClean < 0 || firstCreate < 0 || lastClean > firstCreate {
+		t.Fatalf("sync forked before cleaning: %q", ports.calls)
+	}
+}
+
+// Sync leaves abandoned, in progress, and in review Cells alone.
+func TestSyncはabandonedと実装中とレビュー中のCellをcleanしない(t *testing.T) {
+	ports, review := newSyncPorts(t)
+	review.reports["180"] = []PullRequestReport{openReport(domain.ApprovalNone)}
+	review.reports["190"] = []PullRequestReport{stateReport(domain.PullRequestClosed)}
+	third := newUsecaseCellSet(t, [3]string{"cell-3", "179", "feat"})
+	ports.cells.Groups = append(ports.cells.Groups, third.Groups...)
+	ports.cells.Commanders = append(ports.cells.Commanders, third.Commanders...)
+
+	output, err := newSync(ports, review).Execute(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Cleaned)+len(output.CleanFailed) != 0 || !reflect.DeepEqual(output.Abandoned, []string{"176"}) {
+		t.Fatalf("output = %#v", output)
+	}
+	if progressOf(ports, "175") != domain.InReview || progressOf(ports, "176") != domain.Abandoned || progressOf(ports, "179") != domain.InProgress {
+		t.Fatalf("state = %#v", ports.cells)
+	}
+	for _, call := range ports.calls {
+		if call == "source:clean" || call == "celldir:remove" || call == "workspace:clean" || call == "containers:clean" {
+			t.Fatalf("sync cleaned an unmerged Cell: %q", ports.calls)
+		}
+	}
+}
+
+// A failed clean is reported while the other clean and the starts go on,
+// and the Cell stays for the next sync.
+func TestSyncはcleanに失敗したCellがあっても他のCellのcleanとエントリの開始を続ける(t *testing.T) {
+	ports, review := newSyncPorts(t)
+	review.reports["180"] = []PullRequestReport{stateReport(domain.PullRequestMerged)}
+	review.reports["190"] = []PullRequestReport{stateReport(domain.PullRequestMerged)}
+	uc := newSync(ports, review)
+	uc.Clean.SourceFactory = failingCleanSource{fakePorts: ports, worktree: "175"}
+
+	output, err := uc.Execute(context.Background())
+
+	if err == nil || !strings.Contains(err.Error(), `clean cell "175"`) || !strings.Contains(err.Error(), "remove worktree") {
+		t.Fatalf("error = %v", err)
+	}
+	if len(output.CleanFailed) != 1 || output.CleanFailed[0].Cell != "175" || !strings.Contains(output.CleanFailed[0].Err.Error(), "remove worktree") {
+		t.Fatalf("clean failed = %#v", output.CleanFailed)
+	}
+	if !reflect.DeepEqual(output.Cleaned, []string{"176"}) || !reflect.DeepEqual(issuesOf(output.Started), []string{"177", "178"}) {
+		t.Fatalf("output = %#v", output)
+	}
+	if progressOf(ports, "175") != domain.Merged || progressOf(ports, "176") != "" {
+		t.Fatalf("state = %#v", ports.cells)
+	}
+	if indexOf(ports.calls, "source:clean-failed", false) < 0 {
+		t.Fatalf("the failing worktree was not tried: %q", ports.calls)
+	}
+
+	// The next sync retries the clean, after the first one removed part of 175.
+	uc.Clean.SourceFactory = ports
+	retried, err := uc.Execute(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(retried.Cleaned, []string{"175"}) || len(retried.CleanFailed) != 0 || progressOf(ports, "175") != "" {
+		t.Fatalf("output = %#v, state = %#v", retried, ports.cells)
+	}
+}
+
+// failingLoadCells fails the LoadCells call numbered failOn and passes every
+// other call to the fake ports.
+type failingLoadCells struct {
+	*fakePorts
+	failOn int
+	loads  *int
+	err    error
+}
+
+func (f failingLoadCells) LoadCells(ctx context.Context) (CellSet, error) {
+	*f.loads++
+	if *f.loads == f.failOn {
+		return CellSet{}, f.err
+	}
+	return f.fakePorts.LoadCells(ctx)
+}
+
+func TestSyncはcleanの前に状態を読めないかCellGroupがないとエラーにしてエントリの開始を続ける(t *testing.T) {
+	loadErr := errors.New("load cells")
+	for _, tc := range []struct {
+		name    string
+		setup   func(*fakePorts, *SyncCellsUseCase)
+		check   func(*testing.T, SyncCellsOutput, error)
+		started []string
+	}{
+		{
+			name: "missing CellGroup",
+			setup: func(ports *fakePorts, uc *SyncCellsUseCase) {
+				ports.cells.Commanders[1].Progress = domain.Merged
+				ports.cells.Groups = ports.cells.Groups[:1]
+			},
+			// entry-176 has no CellGroup any more, so sync forks it again.
+			started: []string{"176"},
+			check: func(t *testing.T, output SyncCellsOutput, err error) {
+				if len(output.CleanFailed) != 1 || output.CleanFailed[0].Cell != "group-cell-2" || output.CleanFailed[0].Err == nil {
+					t.Fatalf("clean failed = %#v", output.CleanFailed)
+				}
+				if err == nil || !strings.Contains(err.Error(), `clean cell "group-cell-2"`) {
+					t.Fatalf("error = %v", err)
+				}
+			},
+		},
+		{
+			name: "LoadCells error",
+			setup: func(ports *fakePorts, uc *SyncCellsUseCase) {
+				if _, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "175"}); err != nil {
+					t.Fatal(err)
+				}
+				// The first load reflects the Reviews; the second one cleans.
+				uc.Cells = failingLoadCells{fakePorts: ports, failOn: 2, loads: new(int), err: loadErr}
+			},
+			check: func(t *testing.T, output SyncCellsOutput, err error) {
+				if !errors.Is(err, loadErr) || len(output.Cleaned)+len(output.CleanFailed) != 0 {
+					t.Fatalf("output = %#v, err = %v", output, err)
+				}
+			},
+			// 175 is merged but not cleaned; 177 no longer waits for it.
+			started: []string{"177"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ports, review := newSyncPorts(t)
+			ports.cells.Reviews = nil
+			uc := newSync(ports, review)
+			tc.setup(ports, &uc)
+
+			output, err := uc.Execute(context.Background())
+
+			tc.check(t, output, err)
+			if got := issuesOf(output.Started); !reflect.DeepEqual(got, tc.started) {
+				t.Fatalf("started = %#v", got)
+			}
+		})
+	}
+}
+
+func TestSyncはmergedのCellをcleanしてもレビュー中の他のCellのReviewを残す(t *testing.T) {
+	ports, review := newSyncPorts(t)
+	review.reports["180"] = []PullRequestReport{stateReport(domain.PullRequestMerged)}
+	review.reports["190"] = []PullRequestReport{openReport(domain.ApprovalNone)}
+	uc := newSync(ports, review)
+
+	output, err := uc.Execute(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(output.Cleaned, []string{"175"}) || progressOf(ports, "176") != domain.InReview {
+		t.Fatalf("output = %#v, state = %#v", output, ports.cells)
+	}
+	if len(ports.cells.Reviews) != 1 || ports.cells.Reviews[0].CellGroupID != "group-cell-2" {
+		t.Fatalf("reviews = %#v", ports.cells.Reviews)
+	}
+
+	// The next sync still reads the PR of 176, so its merge is reflected and cleaned.
+	review.reports["190"] = []PullRequestReport{stateReport(domain.PullRequestMerged)}
+	next, err := uc.Execute(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(next.Merged, []string{"176"}) || !reflect.DeepEqual(next.Cleaned, []string{"176"}) || len(ports.cells.Reviews) != 0 {
+		t.Fatalf("output = %#v, reviews = %#v", next, ports.cells.Reviews)
+	}
+}
+
+func TestSyncはmergedのCellのIDと同じissueを持つabandonedのCellをcleanしない(t *testing.T) {
+	ports, review := newSyncPorts(t)
+	review.reports["180"] = []PullRequestReport{openReport(domain.ApprovalNone)}
+	review.reports["190"] = []PullRequestReport{stateReport(domain.PullRequestMerged)}
+	// An abandoned Cell whose issue is the ID of the merged 176 comes first.
+	abandoned := newUsecaseCellSet(t, [3]string{"cell-0", "group-cell-2", "feat"})
+	abandoned.Commanders[0].Progress = domain.Abandoned
+	ports.cells.Groups = append(abandoned.Groups, ports.cells.Groups...)
+	ports.cells.Commanders = append(abandoned.Commanders, ports.cells.Commanders...)
+
+	output, err := newSync(ports, review).Execute(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(output.Cleaned, []string{"176"}) || len(output.CleanFailed) != 0 {
+		t.Fatalf("output = %#v", output)
+	}
+	if progressOf(ports, "group-cell-2") != domain.Abandoned || progressOf(ports, "176") != "" {
+		t.Fatalf("state = %#v", ports.cells)
+	}
+}
+
+func TestCleanはBySyncならmergedでないCellを消さず状態も変えない(t *testing.T) {
+	ports, _ := newSyncPorts(t)
+	ports.cells.Commanders[0].Progress = domain.Abandoned
+
+	err := newCleanCellUseCase(ports).Execute(context.Background(), CleanCellInput{Cell: "group-cell-1", BySync: true})
+
+	if err == nil || !strings.Contains(err.Error(), "not cleaned by sync") {
+		t.Fatalf("error = %v", err)
+	}
+	if progressOf(ports, "175") != domain.Abandoned || len(ports.cells.Reviews) != 2 || ports.saves != 0 {
+		t.Fatalf("state = %#v", ports.cells)
+	}
+	for _, call := range ports.calls {
+		if call == "source:clean" || call == "celldir:remove" || call == "workspace:clean" || call == "containers:clean" {
+			t.Fatalf("clean removed resources: %q", ports.calls)
+		}
 	}
 }

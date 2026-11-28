@@ -99,16 +99,20 @@ func newForkCellUseCase(cfg usecase.ConfigPort, cells usecase.CellPort, factory 
 	}
 }
 
-var runClean = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, cellName string, root string) error {
-	_ = cfg
-	uc := usecase.CleanCellUseCase{
+// newCleanCellUseCase builds the clean use case that paracell clean and paracell sync clean Cells with.
+func newCleanCellUseCase(cells usecase.CellPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, root string) usecase.CleanCellUseCase {
+	return usecase.CleanCellUseCase{
 		Cells:            cells,
 		SourceFactory:    source,
 		CellDirectory:    celldir.NewFilesystemAdapter(root),
 		ContainerFactory: container,
 		WorkspaceFactory: session,
 	}
-	return uc.Execute(ctx, usecase.CleanCellInput{Cell: cellName})
+}
+
+var runClean = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, cellName string, root string) error {
+	_ = cfg
+	return newCleanCellUseCase(cells, source, container, session, root).Execute(ctx, usecase.CleanCellInput{Cell: cellName})
 }
 
 type CommandKind string
@@ -502,11 +506,13 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		_, err := uc.Execute(ctx, usecase.DequeueCellInput{Issue: cmd.Issue})
 		return err
 	case CommandSync:
+		factory := provider.NewFactory(runner, workdir)
 		uc := usecase.SyncCellsUseCase{
 			Config:        configAdapter,
 			Cells:         cellsAdapter,
 			ReviewFactory: provider.NewFactory(quietRunner, workdir),
-			Fork:          newForkCellUseCase(configAdapter, cellsAdapter, provider.NewFactory(runner, workdir), workdir),
+			Clean:         newCleanCellUseCase(cellsAdapter, factory, factory, factory, workdir),
+			Fork:          newForkCellUseCase(configAdapter, cellsAdapter, factory, workdir),
 		}
 		result, err := uc.Execute(ctx)
 		return errors.Join(writeCLIOutput(logger, output.FormatSyncResult(syncResult(result))), err)
@@ -640,13 +646,8 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		_, err = uc.Execute(ctx, usecase.ForkCellInput{Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command, Note: cmd.Note})
 		return err
 	case CommandClean:
-		uc := usecase.CleanCellUseCase{
-			Cells:            cellsAdapter,
-			SourceFactory:    provider.NewFactory(runner, workdir),
-			CellDirectory:    celldir.NewFilesystemAdapter(workdir),
-			ContainerFactory: provider.NewFactory(runner, workdir),
-			WorkspaceFactory: provider.NewFactory(runner, workdir),
-		}
+		factory := provider.NewFactory(runner, workdir)
+		uc := newCleanCellUseCase(cellsAdapter, factory, factory, factory, workdir)
 		return uc.Execute(ctx, usecase.CleanCellInput{Cell: cmd.Cell})
 	default:
 		return fmt.Errorf("unsupported command %q", cmd.Kind)
@@ -654,7 +655,10 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 }
 
 func syncResult(result usecase.SyncCellsOutput) output.SyncResult {
-	formatted := output.SyncResult{Merged: result.Merged, Abandoned: result.Abandoned, Undecided: result.Undecided}
+	formatted := output.SyncResult{Merged: result.Merged, Abandoned: result.Abandoned, Undecided: result.Undecided, Cleaned: result.Cleaned}
+	for _, failure := range result.CleanFailed {
+		formatted.CleanFailed = append(formatted.CleanFailed, output.FailedClean{Cell: failure.Cell, Reason: failure.Err.Error()})
+	}
 	for _, entry := range result.Started {
 		formatted.Started = append(formatted.Started, entry.Issue)
 	}
