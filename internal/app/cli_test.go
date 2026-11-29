@@ -17,7 +17,8 @@ import (
 	"github.com/hgsg11/paracell/internal/adapter/state"
 	"github.com/hgsg11/paracell/internal/adapter/system"
 	viewadapter "github.com/hgsg11/paracell/internal/adapter/view"
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
 	"github.com/hgsg11/paracell/internal/query"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
@@ -38,24 +39,24 @@ type prepareWorkspaceFactory struct {
 	session *prepareWorkspace
 }
 
-func (f prepareWorkspaceFactory) Workspace(domain.WorkspaceDriverType) (usecase.WorkspacePort, error) {
+func (f prepareWorkspaceFactory) Workspace(template.WorkspaceDriverType) (usecase.WorkspacePort, error) {
 	return f.session, nil
 }
 
 type prepareWorkspace struct {
-	prepared domain.WorkspaceResource
+	prepared cell.WorkspaceResource
 }
 
-func (*prepareWorkspace) CreateWorkspace(context.Context, domain.WorkspaceResource) error { return nil }
-func (*prepareWorkspace) CleanWorkspace(context.Context, domain.WorkspaceResource) error  { return nil }
-func (s *prepareWorkspace) EnterCommand(ctx context.Context, resource domain.WorkspaceResource) (*exec.Cmd, error) {
+func (*prepareWorkspace) CreateWorkspace(context.Context, cell.WorkspaceResource) error { return nil }
+func (*prepareWorkspace) CleanWorkspace(context.Context, cell.WorkspaceResource) error  { return nil }
+func (s *prepareWorkspace) EnterCommand(ctx context.Context, resource cell.WorkspaceResource) (*exec.Cmd, error) {
 	s.prepared = resource
 	return exec.CommandContext(ctx, "tmux", "enter", resource.Name), nil
 }
-func (*prepareWorkspace) UpdateStatusLabel(context.Context, domain.WorkspaceResource) error {
+func (*prepareWorkspace) UpdateStatusLabel(context.Context, cell.WorkspaceResource) error {
 	return nil
 }
-func (*prepareWorkspace) EnterWorkspace(context.Context, domain.WorkspaceResource) error { return nil }
+func (*prepareWorkspace) EnterWorkspace(context.Context, cell.WorkspaceResource) error { return nil }
 func (*prepareWorkspace) EnterRootWorkspace(context.Context, string) error {
 	return nil
 }
@@ -63,36 +64,36 @@ func (*prepareWorkspace) ExitWorkspace(context.Context) error { return nil }
 
 // appCell is an unsaved CellGroup and its CommanderCell.
 type appCell struct {
-	Group     domain.CellGroup
-	Commander domain.CommanderCell
+	Group     cell.CellGroup
+	Commander cell.CommanderCell
 }
 
 func appTestCell(id string, issue string, templateName string) appCell {
 	if templateName == "" {
 		templateName = "default"
 	}
-	sourceDriver, _ := domain.NewSourceDriverType("git")
-	workspaceDriver, _ := domain.NewWorkspaceDriverType("tmux")
-	group, _ := domain.NewCellGroup("group-"+id, issue, "myapp", templateName, sourceDriver, domain.None, domain.NoNotification, "")
-	cell, _ := domain.NewCommanderCell(id, group.ID, domain.NewWorkspace(workspaceDriver, nil))
-	return appCell{Group: group, Commander: cell}
+	sourceDriver, _ := template.NewSourceDriverType("git")
+	workspaceDriver, _ := template.NewWorkspaceDriverType("tmux")
+	group, _ := cell.NewCellGroup("group-"+id, issue, "myapp", templateName, sourceDriver, template.None, template.NoNotification, "")
+	commander, _ := cell.NewCommanderCell(id, group.ID, cell.NewWorkspace(workspaceDriver, nil))
+	return appCell{Group: group, Commander: commander}
 }
 
 func saveAppCells(store state.SQLiteCellAdapter, cells ...appCell) error {
-	groups := make([]domain.CellGroup, 0, len(cells))
-	commanders := make([]domain.CommanderCell, 0, len(cells))
-	for _, cell := range cells {
-		groups = append(groups, cell.Group)
-		commanders = append(commanders, cell.Commander)
+	groups := make([]cell.CellGroup, 0, len(cells))
+	commanders := make([]cell.CommanderCell, 0, len(cells))
+	for _, c := range cells {
+		groups = append(groups, c.Group)
+		commanders = append(commanders, c.Commander)
 	}
 	return store.SaveCells(context.Background(), groups, commanders)
 }
 
 func TestRunEnterCmdはCell名からWorkspaceのEnterCommandを返す(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/tmux-1000/default,123,0")
-	cell := appTestCell("cell-1", "123", "default")
+	enterCell := appTestCell("cell-1", "123", "default")
 	store := state.NewSQLiteCellAdapter(filepath.Join(t.TempDir(), "state.db"))
-	if err := saveAppCells(store, cell); err != nil {
+	if err := saveAppCells(store, enterCell); err != nil {
 		t.Fatal(err)
 	}
 	session := &prepareWorkspace{}
@@ -100,12 +101,12 @@ func TestRunEnterCmdはCell名からWorkspaceのEnterCommandを返す(t *testing
 	if err != nil {
 		t.Fatalf("runEnterCmdでエラーが返った: %v", err)
 	}
-	wantArgs := []string{"tmux", "enter", cell.Group.WorkspaceName()}
+	wantArgs := []string{"tmux", "enter", enterCell.Group.WorkspaceName()}
 	if !reflect.DeepEqual(cmd.Args, wantArgs) {
 		t.Fatalf("args = %#v, want %#v", cmd.Args, wantArgs)
 	}
-	if session.prepared.CellName != cell.Group.Name().Value {
-		t.Fatalf("prepared resource = %#v, want cell %#v", session.prepared, cell)
+	if session.prepared.CellName != enterCell.Group.Name().Value {
+		t.Fatalf("prepared resource = %#v, want cell %#v", session.prepared, enterCell)
 	}
 	if _, err := runEnterCmd(context.Background(), store, prepareWorkspaceFactory{session: session}, "missing"); err == nil {
 		t.Fatal("unknown cell returned no error")
@@ -818,7 +819,7 @@ templates:
 	defer func() { runFork = originalFork }()
 
 	var called bool
-	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, template string, prefix string, command string, note *string, root string) (domain.CommanderCell, error) {
+	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, templateName string, prefix string, command string, note *string, root string) (cell.CommanderCell, error) {
 		_ = ctx
 		_ = cfg
 		_ = source
@@ -831,8 +832,8 @@ templates:
 		if issue != "123" {
 			t.Fatalf("issue = %q, want %q", issue, "123")
 		}
-		if template != "default" {
-			t.Fatalf("template = %q, want %q", template, "default")
+		if templateName != "default" {
+			t.Fatalf("template = %q, want %q", templateName, "default")
 		}
 		if command != "" {
 			t.Fatalf("command = %q, want empty", command)
@@ -889,12 +890,12 @@ templates:
 	originalFork := runFork
 	defer func() { runFork = originalFork }()
 
-	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, template string, prefix string, command string, note *string, root string) (domain.CommanderCell, error) {
+	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, templateName string, prefix string, command string, note *string, root string) (cell.CommanderCell, error) {
 		_ = ctx
 		_ = cfg
 		_ = cells
 		_ = issue
-		_ = template
+		_ = templateName
 		_ = command
 		_ = note
 		_ = root
@@ -1034,7 +1035,7 @@ templates: {}
 		if err != nil {
 			return err
 		}
-		if loaded.WorkspaceDriverType != domain.Tmux {
+		if loaded.WorkspaceDriverType != template.Tmux {
 			t.Fatalf("session provider = %q, want tmux", loaded.WorkspaceDriverType)
 		}
 		_ = factory
@@ -1441,8 +1442,8 @@ templates:
 	if err != nil {
 		t.Fatalf("state読み込みでエラーが返った: %v", err)
 	}
-	if cells.Commanders[0].Status != domain.Ready {
-		t.Fatalf("cell = %#v, want status %q", cells.Commanders[0], domain.Ready)
+	if cells.Commanders[0].Status != cell.Ready {
+		t.Fatalf("cell = %#v, want status %q", cells.Commanders[0], cell.Ready)
 	}
 }
 
@@ -1463,7 +1464,7 @@ func TestRunはPendingでPARACELL_CELLのStatusを更新する(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cells.Commanders[0].Status != domain.Ready || cells.Commanders[1].Status != domain.Pending {
+	if cells.Commanders[0].Status != cell.Ready || cells.Commanders[1].Status != cell.Pending {
 		t.Fatalf("cells = %#v", cells.Commanders)
 	}
 	t.Setenv("PARACELL_CELL", "missing")
@@ -1485,18 +1486,18 @@ func TestRunはReviewとImplementでPARACELL_CELLの進み具合を更新する(
 	if err := saveAppCells(store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp")); err != nil {
 		t.Fatal(err)
 	}
-	progress := func() [2]domain.CellProgress {
+	progress := func() [2]cell.CellProgress {
 		t.Helper()
 		cells, err := store.LoadCells(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		return [2]domain.CellProgress{cells.Commanders[0].Progress, cells.Commanders[1].Progress}
+		return [2]cell.CellProgress{cells.Commanders[0].Progress, cells.Commanders[1].Progress}
 	}
 	if err := Run(context.Background(), []string{"review"}, dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := progress(); got != [2]domain.CellProgress{domain.InProgress, domain.InReview} {
+	if got := progress(); got != [2]cell.CellProgress{cell.InProgress, cell.InReview} {
 		t.Fatalf("after review = %v", got)
 	}
 	if err := Run(context.Background(), []string{"review"}, dir); err == nil {
@@ -1505,7 +1506,7 @@ func TestRunはReviewとImplementでPARACELL_CELLの進み具合を更新する(
 	if err := Run(context.Background(), []string{"implement"}, dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := progress(); got != [2]domain.CellProgress{domain.InProgress, domain.InProgress} {
+	if got := progress(); got != [2]cell.CellProgress{cell.InProgress, cell.InProgress} {
 		t.Fatalf("after implement = %v", got)
 	}
 	t.Setenv("PARACELL_CELL", "")
@@ -1534,7 +1535,7 @@ func TestRunはMergedとAbandonをCellの外から名前で記録しclean可能�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cells.Commanders[0].Progress != domain.Merged || cells.Commanders[1].Progress != domain.Abandoned {
+	if cells.Commanders[0].Progress != cell.Merged || cells.Commanders[1].Progress != cell.Abandoned {
 		t.Fatalf("cells = %#v", cells.Commanders)
 	}
 	for _, args := range [][]string{{"abandon", "123"}, {"merged", "456"}, {"merged", "missing"}} {

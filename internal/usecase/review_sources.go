@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/review"
 )
 
 // ErrNoReview reports that the Cell has no Review, so its pull requests are not
@@ -19,13 +20,13 @@ var ErrNoReview = errors.New("cell has no review")
 type reviewSource struct {
 	TargetCellID string
 	TargetName   string
-	Resource     domain.SourceResource
+	Resource     cell.SourceResource
 }
 
-func reviewSources(group domain.CellGroup, targets []domain.TargetCell) []reviewSource {
-	members, _ := domain.SelectCellGroupMembersService(group.ID, targets, nil)
+func reviewSources(group cell.CellGroup, targets []cell.TargetCell) []reviewSource {
+	members, _ := cell.SelectCellGroupMembersService(group.ID, targets, nil)
 	var sources []reviewSource
-	for _, resource := range domain.BuildSourceResourcesService(group, members) {
+	for _, resource := range cell.BuildSourceResourcesService(group, members) {
 		for _, target := range members {
 			if target.Source != nil && target.Source.Path == resource.RepositoryPath {
 				sources = append(sources, reviewSource{TargetCellID: target.ID, TargetName: target.Name, Resource: resource})
@@ -43,9 +44,9 @@ type pullRequestSource struct {
 }
 
 // pullRequestSources pairs every pull request of the Review with its worktree.
-func pullRequestSources(review domain.Review, sources []reviewSource) ([]pullRequestSource, error) {
-	paired := make([]pullRequestSource, 0, len(review.PullRequests))
-	for _, pullRequest := range review.PullRequests {
+func pullRequestSources(r review.Review, sources []reviewSource) ([]pullRequestSource, error) {
+	paired := make([]pullRequestSource, 0, len(r.PullRequests))
+	for _, pullRequest := range r.PullRequests {
 		found := false
 		for _, source := range sources {
 			if source.TargetCellID == pullRequest.TargetCellID {
@@ -87,8 +88,8 @@ func fetchPullRequests(ctx context.Context, port ReviewPort, pullRequests []pull
 	return reports, nil
 }
 
-func pullRequestStatuses(reports []PullRequestReport) []domain.PullRequestStatus {
-	statuses := make([]domain.PullRequestStatus, 0, len(reports))
+func pullRequestStatuses(reports []PullRequestReport) []review.PullRequestStatus {
+	statuses := make([]review.PullRequestStatus, 0, len(reports))
 	for _, report := range reports {
 		statuses = append(statuses, report.Status)
 	}
@@ -99,12 +100,12 @@ func pullRequestStatuses(reports []PullRequestReport) []domain.PullRequestStatus
 // the merged ones alone. A closed pull request stops it before any merge.
 func mergeOpenPullRequests(ctx context.Context, port ReviewPort, pullRequests []pullRequestSource, reports []PullRequestReport, method MergeMethod) error {
 	for i, report := range reports {
-		if report.Status.State == domain.PullRequestClosed {
+		if report.Status.State == review.PullRequestClosed {
 			return fmt.Errorf("pull request #%s is closed without a merge; choose paracell merged or paracell abandon", pullRequests[i].Number)
 		}
 	}
 	for i, report := range reports {
-		if report.Status.State != domain.PullRequestOpen {
+		if report.Status.State != review.PullRequestOpen {
 			continue
 		}
 		if err := port.MergePullRequest(ctx, pullRequests[i].Resource, pullRequests[i].Number, method); err != nil {

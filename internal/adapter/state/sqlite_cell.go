@@ -11,6 +11,7 @@ import (
 	"reflect"
 
 	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/usecase"
 	_ "modernc.org/sqlite"
 )
@@ -91,7 +92,7 @@ func (a SQLiteCellAdapter) UpdateCells(ctx context.Context, update func(usecase.
 
 // SaveCells replaces the stored CellGroups and CommanderCells. Tests use it to
 // prepare state; it removes every Target and Dependency Cell and Review and empties the Queue.
-func (a SQLiteCellAdapter) SaveCells(ctx context.Context, groups []domain.CellGroup, commanders []domain.CommanderCell) error {
+func (a SQLiteCellAdapter) SaveCells(ctx context.Context, groups []cell.CellGroup, commanders []cell.CommanderCell) error {
 	return a.UpdateCells(ctx, func(usecase.CellSet) (usecase.CellSet, error) {
 		return usecase.NewCellSet(groups, commanders, nil, nil), nil
 	})
@@ -303,7 +304,7 @@ type stateExecer interface {
 type rowChange struct {
 	ID      string
 	Issue   string
-	Version domain.CellVersion
+	Version cell.CellVersion
 	Record  cellRecord
 }
 
@@ -370,14 +371,14 @@ func rowChanges(set usecase.CellSet) ([]rowChange, error) {
 	}
 	rows := make([]rowChange, 0, len(set.Groups))
 	for _, group := range set.Groups {
-		var commander domain.CommanderCell
+		var commander cell.CommanderCell
 		for _, candidate := range set.Commanders {
 			if candidate.CellGroupID == group.ID {
 				commander = candidate
 				break
 			}
 		}
-		targets, dependencies := domain.SelectCellGroupMembersService(group.ID, set.Targets, set.Dependencies)
+		targets, dependencies := cell.SelectCellGroupMembersService(group.ID, set.Targets, set.Dependencies)
 		rows = append(rows, rowChange{ID: commander.ID, Issue: group.Issue, Version: commander.Version, Record: newCellRecord(group, commander, targets, dependencies)})
 	}
 	return rows, nil
@@ -408,7 +409,7 @@ func insertCell(ctx context.Context, execer stateExecer, position int, row rowCh
 	return nil
 }
 
-func requireOneRow(result sql.Result, operation string, id string, version domain.CellVersion) error {
+func requireOneRow(result sql.Result, operation string, id string, version cell.CellVersion) error {
 	affected, err := result.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("inspect %s CommanderCell %q: %w", operation, id, err)
@@ -425,17 +426,17 @@ func cloneCellSet(set usecase.CellSet) (usecase.CellSet, error) {
 	cloned.Queue = cloneQueue(set.Queue)
 	cloned.Reviews = cloneReviews(set.Reviews)
 	for i := range cloned.Commanders {
-		cloned.Commanders[i].Workspace = domain.NewWorkspace(cloned.Commanders[i].Workspace.Driver, cloned.Commanders[i].Workspace.Windows)
+		cloned.Commanders[i].Workspace = cell.NewWorkspace(cloned.Commanders[i].Workspace.Driver, cloned.Commanders[i].Workspace.Windows)
 	}
 	for _, target := range set.Targets {
-		copy, err := domain.RestoreTargetCell(target)
+		copy, err := cell.RestoreTargetCell(target)
 		if err != nil {
 			return usecase.CellSet{}, err
 		}
 		cloned.Targets = append(cloned.Targets, copy)
 	}
 	for _, dependency := range set.Dependencies {
-		copy, err := domain.RestoreDependencyCell(dependency)
+		copy, err := cell.RestoreDependencyCell(dependency)
 		if err != nil {
 			return usecase.CellSet{}, err
 		}

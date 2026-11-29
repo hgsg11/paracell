@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/review"
 )
 
 // DefaultReviewPollInterval is how often a waiting review asks the provider.
@@ -67,11 +69,11 @@ func (u RequestReviewUseCase) Execute(ctx context.Context, input RequestReviewIn
 	if err != nil {
 		return "", err
 	}
-	if review, ok := set.review(group.ID); ok {
+	if existing, ok := set.review(group.ID); ok {
 		if input.Title != nil || input.Body != nil {
 			return "", errors.New("the pull requests are already open: run paracell review without --title and --body-file")
 		}
-		if err := u.pushReview(ctx, port, review, sources); err != nil {
+		if err := u.pushReview(ctx, port, existing, sources); err != nil {
 			return "", err
 		}
 	} else {
@@ -82,8 +84,8 @@ func (u RequestReviewUseCase) Execute(ctx context.Context, input RequestReviewIn
 			return "", err
 		}
 	}
-	if commander.Progress == domain.InProgress {
-		if _, _, err := updateCommander(ctx, u.Cells, group.ID, (*domain.CommanderCell).MarkInReview); err != nil {
+	if commander.Progress == cell.InProgress {
+		if _, _, err := updateCommander(ctx, u.Cells, group.ID, (*cell.CommanderCell).MarkInReview); err != nil {
 			return "", err
 		}
 	}
@@ -114,8 +116,8 @@ func inspectSources(ctx context.Context, port ReviewPort, sources []reviewSource
 // openReview pushes every worktree with commits, opens a pull request for each,
 // and saves the Review. A pull request that is already open is reused, so a
 // rerun after a failed save does not open a second one.
-func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, group domain.CellGroup, sources []reviewSource, changes []SourceChanges, title string, body string) error {
-	var refs []domain.PullRequestRef
+func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, group cell.CellGroup, sources []reviewSource, changes []SourceChanges, title string, body string) error {
+	var refs []review.PullRequestRef
 	for i, source := range sources {
 		if !changes[i].Committed {
 			continue
@@ -128,7 +130,7 @@ func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, g
 			return fmt.Errorf("open pull request for %s: %w", source.Resource.WorktreePath, err)
 		}
 		u.report(fmt.Sprintf("PR #%s を開いた (%s)", number, source.TargetName))
-		ref, err := domain.NewPullRequestRef(source.TargetCellID, number)
+		ref, err := review.NewPullRequestRef(source.TargetCellID, number)
 		if err != nil {
 			return err
 		}
@@ -137,7 +139,7 @@ func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, g
 	if len(refs) == 0 {
 		return errors.New("no target has commits to review")
 	}
-	review, err := domain.NewReview(u.IDs.NewID(), group.ID, refs)
+	created, err := review.NewReview(u.IDs.NewID(), group.ID, refs)
 	if err != nil {
 		return err
 	}
@@ -145,14 +147,14 @@ func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, g
 		if _, exists := set.review(group.ID); exists {
 			return CellSet{}, fmt.Errorf("cell %s already has a review", group.Name().Value)
 		}
-		set.Reviews = append(set.Reviews, review)
+		set.Reviews = append(set.Reviews, created)
 		return set, nil
 	})
 }
 
 // pushReview pushes the worktree of every pull request of the Review.
-func (u RequestReviewUseCase) pushReview(ctx context.Context, port ReviewPort, review domain.Review, sources []reviewSource) error {
-	pullRequests, err := pullRequestSources(review, sources)
+func (u RequestReviewUseCase) pushReview(ctx context.Context, port ReviewPort, r review.Review, sources []reviewSource) error {
+	pullRequests, err := pullRequestSources(r, sources)
 	if err != nil {
 		return err
 	}
@@ -190,11 +192,11 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, groupID
 	if !ok {
 		return "", true, fmt.Errorf("CellGroup %q: %w", groupID, domain.ErrNotFound)
 	}
-	review, ok := set.review(groupID)
+	rev, ok := set.review(groupID)
 	if !ok {
 		return "レビューは終わった（Cell は merged か abandoned になった）。これ以上することはない", true, nil
 	}
-	pullRequests, err := pullRequestSources(review, reviewSources(group, set.Targets))
+	pullRequests, err := pullRequestSources(rev, reviewSources(group, set.Targets))
 	if err != nil {
 		return "", true, err
 	}
@@ -204,21 +206,21 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, groupID
 	}
 	statuses := pullRequestStatuses(reports)
 	name := group.Name().Value
-	switch domain.DecideReviewOutcome(statuses) {
-	case domain.ReviewMerged:
-		return u.finish(ctx, name, (*domain.CommanderCell).MarkMerged, fmt.Sprintf("PR %s はすべて merge された。Cell を merged にした。これ以上することはない", formatPullRequestNumbers(pullRequests)))
-	case domain.ReviewClosed:
-		return u.finish(ctx, name, (*domain.CommanderCell).MarkAbandoned, fmt.Sprintf("PR %s はすべて merge されずに close された。Cell を abandoned にした。これ以上することはない", formatPullRequestNumbers(pullRequests)))
-	case domain.ReviewMixed:
+	switch review.DecideReviewOutcome(statuses) {
+	case review.ReviewMerged:
+		return u.finish(ctx, name, (*cell.CommanderCell).MarkMerged, fmt.Sprintf("PR %s はすべて merge された。Cell を merged にした。これ以上することはない", formatPullRequestNumbers(pullRequests)))
+	case review.ReviewClosed:
+		return u.finish(ctx, name, (*cell.CommanderCell).MarkAbandoned, fmt.Sprintf("PR %s はすべて merge されずに close された。Cell を abandoned にした。これ以上することはない", formatPullRequestNumbers(pullRequests)))
+	case review.ReviewMixed:
 		return fmt.Sprintf("PR %s の一部が merge され、残りが close された。自動では決めない。人が paracell merged %s か paracell abandon %s を選ぶのを待つ", formatPullRequestNumbers(pullRequests), name, name), true, nil
 	}
-	approved := domain.IsReviewApproved(statuses)
-	summary, latest := summarizeEvents(review, pullRequests, reports)
+	approved := review.IsReviewApproved(statuses)
+	summary, latest := summarizeEvents(rev, pullRequests, reports)
 	if summary == "" && !approved {
 		return "", false, nil
 	}
 	if summary != "" {
-		if err := u.acknowledge(ctx, review.ID, latest); err != nil {
+		if err := u.acknowledge(ctx, rev.ID, latest); err != nil {
 			return "", true, err
 		}
 	}
@@ -230,8 +232,8 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, groupID
 
 // finish moves the Cell to merged or abandoned with its Review and QueueEntry
 // removed. The queued Cells it released are started by paracell sync.
-func (u RequestReviewUseCase) finish(ctx context.Context, cell string, change func(*domain.CommanderCell) error, message string) (string, bool, error) {
-	if _, err := finishCommander(ctx, u.Cells, cell, change); err != nil {
+func (u RequestReviewUseCase) finish(ctx context.Context, cellName string, change func(*cell.CommanderCell) error, message string) (string, bool, error) {
+	if _, err := finishCommander(ctx, u.Cells, cellName, change); err != nil {
 		return "", true, err
 	}
 	return message, true, nil
@@ -240,14 +242,14 @@ func (u RequestReviewUseCase) finish(ctx context.Context, cell string, change fu
 // acknowledge advances HandledUntil of the Review to until.
 func (u RequestReviewUseCase) acknowledge(ctx context.Context, reviewID string, until time.Time) error {
 	return u.Cells.UpdateCells(ctx, func(set CellSet) (CellSet, error) {
-		for _, review := range set.Reviews {
-			if review.ID != reviewID {
+		for _, r := range set.Reviews {
+			if r.ID != reviewID {
 				continue
 			}
-			if err := review.Acknowledge(until); err != nil {
+			if err := r.Acknowledge(until); err != nil {
 				return CellSet{}, err
 			}
-			if err := set.replaceReview(review); err != nil {
+			if err := set.replaceReview(r); err != nil {
 				return CellSet{}, err
 			}
 			return set, nil
@@ -259,14 +261,14 @@ func (u RequestReviewUseCase) acknowledge(ctx context.Context, reviewID string, 
 // summarizeEvents describes the reviews and comments written after the
 // Review's HandledUntil, per pull request, and returns the time of the latest
 // one. The summary is empty when nothing new arrived.
-func summarizeEvents(review domain.Review, pullRequests []pullRequestSource, reports []PullRequestReport) (string, time.Time) {
+func summarizeEvents(r review.Review, pullRequests []pullRequestSource, reports []PullRequestReport) (string, time.Time) {
 	var parts []string
-	latest := review.HandledUntil
+	latest := r.HandledUntil
 	for i, report := range reports {
 		reviews, comments := 0, 0
 		verdicts := map[ReviewVerdict]int{}
 		for _, event := range report.Events {
-			if !event.At.After(review.HandledUntil) {
+			if !event.At.After(r.HandledUntil) {
 				continue
 			}
 			if event.At.After(latest) {

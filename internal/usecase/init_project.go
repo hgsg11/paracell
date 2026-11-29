@@ -3,7 +3,8 @@ package usecase
 import (
 	"context"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/agent"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 type InitProjectUseCase struct {
@@ -15,74 +16,74 @@ type InitProjectUseCase struct {
 // Execute saves paracell.yaml only when it does not exist yet, and installs the
 // agent status hooks in both cases. The hooks come after the config so that a
 // failed hook install leaves the config in place and a rerun only adds the hooks.
-func (u InitProjectUseCase) Execute(ctx context.Context) (domain.Templates, error) {
+func (u InitProjectUseCase) Execute(ctx context.Context) (template.Templates, error) {
 	exists, err := u.Config.ConfigExists(ctx)
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
 	if err := u.Cells.Initialize(ctx); err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
-	cfg := domain.Templates{}
+	cfg := template.Templates{}
 	if !exists {
 		cfg, err = u.saveDefaultConfig(ctx)
 		if err != nil {
-			return domain.Templates{}, err
+			return template.Templates{}, err
 		}
 	}
-	if err := u.AgentHooks.InstallStatusHooks(ctx, domain.AgentStatusHooks()); err != nil {
-		return domain.Templates{}, err
+	if err := u.AgentHooks.InstallStatusHooks(ctx, agent.AgentStatusHooks()); err != nil {
+		return template.Templates{}, err
 	}
-	if err := u.AgentHooks.AllowCommands(ctx, domain.AgentAllowedCommands()); err != nil {
-		return domain.Templates{}, err
+	if err := u.AgentHooks.AllowCommands(ctx, agent.AgentAllowedCommands()); err != nil {
+		return template.Templates{}, err
 	}
 	return cfg, nil
 }
 
-func (u InitProjectUseCase) saveDefaultConfig(ctx context.Context) (domain.Templates, error) {
-	workspaceDriver, err := domain.NewWorkspaceDriverType("tmux")
+func (u InitProjectUseCase) saveDefaultConfig(ctx context.Context) (template.Templates, error) {
+	workspaceDriver, err := template.NewWorkspaceDriverType("tmux")
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
-	sourceDriver, err := domain.NewSourceDriverType("git")
+	sourceDriver, err := template.NewSourceDriverType("git")
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
-	notificationDriver, err := domain.NewNotificationDriverType("tmux")
+	notificationDriver, err := template.NewNotificationDriverType("tmux")
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
 	names := []string{"self"}
-	items := make([]domain.Template, 0, len(names))
+	items := make([]template.Template, 0, len(names))
 	for _, name := range names {
-		source, err := domain.NewSourceTemplate(".", "main")
+		source, err := template.NewSourceTemplate(".", "main")
 		if err != nil {
-			return domain.Templates{}, err
+			return template.Templates{}, err
 		}
-		target, err := domain.NewTargetCellSpec("repository", &source, nil)
+		target, err := template.NewTargetCellSpec("repository", &source, nil)
 		if err != nil {
-			return domain.Templates{}, err
+			return template.Templates{}, err
 		}
-		agent, err := domain.NewWindow("agent", `claude "{{.Command}}"`)
+		agentWindow, err := template.NewWindow("agent", `claude "{{.Command}}"`)
 		if err != nil {
-			return domain.Templates{}, err
+			return template.Templates{}, err
 		}
-		commander, err := domain.NewCommanderCellSpec("workspace", domain.NewWorkspaceTemplate([]domain.Window{agent}))
+		commander, err := template.NewCommanderCellSpec("workspace", template.NewWorkspaceTemplate([]template.Window{agentWindow}))
 		if err != nil {
-			return domain.Templates{}, err
+			return template.Templates{}, err
 		}
-		template, err := domain.NewUnresolvedTemplate(name, &commander, []domain.TargetCellSpec{target}, nil)
+		tmpl, err := template.NewUnresolvedTemplate(name, &commander, []template.TargetCellSpec{target}, nil)
 		if err != nil {
-			return domain.Templates{}, err
+			return template.Templates{}, err
 		}
-		items = append(items, template)
+		items = append(items, tmpl)
 	}
-	cfg, err := domain.NewTemplates("", items, workspaceDriver, domain.NewContainerDriverType(""), sourceDriver, notificationDriver, nil, nil)
+	cfg, err := template.NewTemplates("", items, workspaceDriver, template.NewContainerDriverType(""), sourceDriver, notificationDriver, nil, nil)
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
 	if err := u.Config.SaveConfig(ctx, cfg); err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
 	return cfg, nil
 }

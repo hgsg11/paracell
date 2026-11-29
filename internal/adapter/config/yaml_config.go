@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/template"
 	"gopkg.in/yaml.v3"
 )
 
@@ -153,43 +153,43 @@ type rawWindow struct {
 	Command string `yaml:"command"`
 }
 
-func (a YAMLConfigAdapter) Load(ctx context.Context) (domain.Templates, error) {
+func (a YAMLConfigAdapter) Load(ctx context.Context) (template.Templates, error) {
 	_ = ctx
 	data, err := os.ReadFile(a.Path)
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
 	if err := rejectRemovedTemplateFields(data); err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
 	var raw yamlConfig
 	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
 	if raw.Providers.Source == "" {
-		return domain.Templates{}, fmt.Errorf("providers.source is required")
+		return template.Templates{}, fmt.Errorf("providers.source is required")
 	}
-	sourceDriver, err := domain.NewSourceDriverType(raw.Providers.Source)
+	sourceDriver, err := template.NewSourceDriverType(raw.Providers.Source)
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
-	workspaceDriver, err := domain.NewWorkspaceDriverType(raw.Providers.Workspace)
+	workspaceDriver, err := template.NewWorkspaceDriverType(raw.Providers.Workspace)
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
-	notificationDriver, err := domain.NewNotificationDriverType(raw.Providers.Notifications)
+	notificationDriver, err := template.NewNotificationDriverType(raw.Providers.Notifications)
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
-	reviewDriver, err := domain.NewReviewDriverType(raw.Providers.Review)
+	reviewDriver, err := template.NewReviewDriverType(raw.Providers.Review)
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
-	items := make([]domain.Template, 0, len(raw.Templates))
+	items := make([]template.Template, 0, len(raw.Templates))
 	for _, name := range sortedMapKeys(raw.Templates) {
 		domainTemplate, err := raw.Templates[name].toDomain(name)
 		if err != nil {
-			return domain.Templates{}, err
+			return template.Templates{}, err
 		}
 		items = append(items, domainTemplate)
 	}
@@ -197,94 +197,94 @@ func (a YAMLConfigAdapter) Load(ctx context.Context) (domain.Templates, error) {
 	if raw.Workspace != nil {
 		workspaceCopy = raw.Workspace.Copy
 	}
-	templates, err := domain.NewTemplates(raw.Project.Name, items, workspaceDriver, domain.NewContainerDriverType(raw.Providers.Container), sourceDriver, notificationDriver, raw.Prefixes, workspaceCopy)
+	templates, err := template.NewTemplates(raw.Project.Name, items, workspaceDriver, template.NewContainerDriverType(raw.Providers.Container), sourceDriver, notificationDriver, raw.Prefixes, workspaceCopy)
 	if err != nil {
-		return domain.Templates{}, err
+		return template.Templates{}, err
 	}
 	templates.ReviewDriverType = reviewDriver
 	return templates, nil
 }
 
-func (raw rawYAMLTemplate) toDomain(name string) (domain.Template, error) {
-	var commander *domain.CommanderCellSpec
+func (raw rawYAMLTemplate) toDomain(name string) (template.Template, error) {
+	var commander *template.CommanderCellSpec
 	if raw.Commander != nil {
 		parsed, err := raw.Commander.toDomain()
 		if err != nil {
-			return domain.Template{}, fmt.Errorf("template %q: %w", name, err)
+			return template.Template{}, fmt.Errorf("template %q: %w", name, err)
 		}
 		commander = &parsed
 	}
-	targets := make([]domain.TargetCellSpec, 0, len(raw.Targets))
+	targets := make([]template.TargetCellSpec, 0, len(raw.Targets))
 	for _, targetName := range sortedMapKeys(raw.Targets) {
 		value := raw.Targets[targetName]
-		var source *domain.SourceTemplate
+		var source *template.SourceTemplate
 		if value.Source != nil {
-			parsed, err := domain.NewPartialSourceTemplate(value.Source.Path, value.Source.Base)
+			parsed, err := template.NewPartialSourceTemplate(value.Source.Path, value.Source.Base)
 			if err != nil {
-				return domain.Template{}, fmt.Errorf("target cell %q source: %w", targetName, err)
+				return template.Template{}, fmt.Errorf("target cell %q source: %w", targetName, err)
 			}
 			source = &parsed
 		}
-		containers := make([]domain.ContainerTemplate, 0, len(value.Containers))
+		containers := make([]template.ContainerTemplate, 0, len(value.Containers))
 		for _, containerName := range sortedMapKeys(value.Containers) {
-			container, err := containerTemplate(containerName, domain.Target, value.Containers[containerName])
+			container, err := containerTemplate(containerName, template.Target, value.Containers[containerName])
 			if err != nil {
-				return domain.Template{}, fmt.Errorf("target cell %q: %w", targetName, err)
+				return template.Template{}, fmt.Errorf("target cell %q: %w", targetName, err)
 			}
 			containers = append(containers, container)
 		}
-		target, err := domain.NewTargetCellSpec(targetName, source, containers)
+		target, err := template.NewTargetCellSpec(targetName, source, containers)
 		if err != nil {
-			return domain.Template{}, err
+			return template.Template{}, err
 		}
 		targets = append(targets, target)
 	}
-	dependencies := make([]domain.DependencyCellSpec, 0, len(raw.Dependencies))
+	dependencies := make([]template.DependencyCellSpec, 0, len(raw.Dependencies))
 	for _, dependencyName := range raw.Dependencies {
-		dependency, err := domain.NewDependencyCellSpec(dependencyName)
+		dependency, err := template.NewDependencyCellSpec(dependencyName)
 		if err != nil {
-			return domain.Template{}, err
+			return template.Template{}, err
 		}
 		dependencies = append(dependencies, dependency)
 	}
-	return domain.NewUnresolvedTemplate(name, commander, targets, dependencies)
+	return template.NewUnresolvedTemplate(name, commander, targets, dependencies)
 }
 
-func (raw rawCommanderCellSpec) toDomain() (domain.CommanderCellSpec, error) {
+func (raw rawCommanderCellSpec) toDomain() (template.CommanderCellSpec, error) {
 	if raw.Workspace == nil {
-		return domain.CommanderCellSpec{}, fmt.Errorf("commanderCell.workspace is required")
+		return template.CommanderCellSpec{}, fmt.Errorf("commanderCell.workspace is required")
 	}
-	windows := []domain.Window{}
+	windows := []template.Window{}
 	if raw.Workspace.Windows != nil {
 		for _, rawWindow := range *raw.Workspace.Windows {
-			window, err := domain.NewWindow(rawWindow.Name, rawWindow.Command)
+			window, err := template.NewWindow(rawWindow.Name, rawWindow.Command)
 			if err != nil {
-				return domain.CommanderCellSpec{}, err
+				return template.CommanderCellSpec{}, err
 			}
 			windows = append(windows, window)
 		}
 	}
-	return domain.NewCommanderCellSpec(raw.Name, domain.NewWorkspaceTemplate(windows))
+	return template.NewCommanderCellSpec(raw.Name, template.NewWorkspaceTemplate(windows))
 }
 
-func containerTemplate(name string, mode domain.Mode, raw rawContainer) (domain.ContainerTemplate, error) {
-	environments := make([]domain.Environment, 0, len(raw.Environment))
+func containerTemplate(name string, mode template.Mode, raw rawContainer) (template.ContainerTemplate, error) {
+	environments := make([]template.Environment, 0, len(raw.Environment))
 	for _, environmentName := range sortedMapKeys(raw.Environment) {
-		environment, err := domain.NewEnvironment(environmentName, raw.Environment[environmentName])
+		environment, err := template.NewEnvironment(environmentName, raw.Environment[environmentName])
 		if err != nil {
-			return domain.ContainerTemplate{}, err
+			return template.ContainerTemplate{}, err
 		}
 		environments = append(environments, environment)
 	}
-	mounts := make([]domain.Mount, 0, len(raw.Files))
+	mounts := make([]template.Mount, 0, len(raw.Files))
 	for _, target := range sortedMapKeys(raw.Files) {
-		mount, err := domain.NewMount(target, raw.Files[target])
+		mount, err := template.NewMount(target, raw.Files[target])
 		if err != nil {
-			return domain.ContainerTemplate{}, fmt.Errorf("container %q: %w", name, err)
+			return template.ContainerTemplate{}, fmt.Errorf("container %q: %w", name, err)
 		}
 		mounts = append(mounts, mount)
 	}
-	return domain.NewContainerTemplate(name, mode, environments, mounts)
+	return template.NewContainerTemplate(name, mode, environments, mounts)
 }
 
 func sortedMapKeys[T any](values map[string]T) []string {
@@ -308,7 +308,7 @@ func (a YAMLConfigAdapter) ConfigExists(ctx context.Context) (bool, error) {
 	return false, err
 }
 
-func (a YAMLConfigAdapter) SaveConfig(ctx context.Context, cfg domain.Templates) error {
+func (a YAMLConfigAdapter) SaveConfig(ctx context.Context, cfg template.Templates) error {
 	_ = ctx
 	if err := os.MkdirAll(filepath.Join(filepath.Dir(a.Path), ".paracell"), 0o755); err != nil {
 		return err
@@ -367,7 +367,7 @@ func (a YAMLConfigAdapter) SaveConfig(ctx context.Context, cfg domain.Templates)
 	return os.WriteFile(a.Path, data, 0o644)
 }
 
-func rawContainerFromTemplate(container domain.ContainerTemplate) *rawContainer {
+func rawContainerFromTemplate(container template.ContainerTemplate) *rawContainer {
 	environment := make(map[string]string, len(container.Environments))
 	for _, item := range container.Environments {
 		environment[item.Name] = item.Value

@@ -11,7 +11,8 @@ import (
 
 	"github.com/hgsg11/paracell/internal/adapter/celldir"
 	"github.com/hgsg11/paracell/internal/adapter/source"
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 // These tests run the source stage and clean with the real git and filesystem
@@ -33,7 +34,7 @@ func (execRunner) Output(ctx context.Context, name string, args ...string) (stri
 
 type gitSourceFactory struct{ root string }
 
-func (f gitSourceFactory) Source(domain.SourceDriverType) (SourcePort, error) {
+func (f gitSourceFactory) Source(template.SourceDriverType) (SourcePort, error) {
 	return source.NewGitSourceAdapter(execRunner{}, f.root), nil
 }
 
@@ -69,24 +70,24 @@ func initRepository(t *testing.T, dir string, files map[string]string) {
 func newCellDirectoryPorts(t *testing.T, root string, sources map[string]string, workspaceCopy []string) (*fakePorts, ForkCellUseCase, CleanCellUseCase) {
 	t.Helper()
 	ports := newFakePorts()
-	var targets []domain.TargetCellSpec
+	var targets []template.TargetCellSpec
 	for name, path := range sources {
-		template, err := domain.NewSourceTemplate(path, "current")
+		sourceTemplate, err := template.NewSourceTemplate(path, "current")
 		if err != nil {
 			t.Fatal(err)
 		}
-		target, err := domain.NewTargetCellSpec(name, &template, nil)
+		target, err := template.NewTargetCellSpec(name, &sourceTemplate, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		targets = append(targets, target)
 	}
-	commander, _ := domain.NewCommanderCellSpec("workspace", domain.NewWorkspaceTemplate(nil))
-	template, err := domain.NewUnresolvedTemplate("feat", &commander, targets, nil)
+	commander, _ := template.NewCommanderCellSpec("workspace", template.NewWorkspaceTemplate(nil))
+	tmpl, err := template.NewUnresolvedTemplate("feat", &commander, targets, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ports.config, err = domain.NewTemplates("myapp", []domain.Template{template}, domain.Tmux, domain.None, domain.Git, domain.NoNotification, nil, workspaceCopy)
+	ports.config, err = template.NewTemplates("myapp", []template.Template{tmpl}, template.Tmux, template.None, template.Git, template.NoNotification, nil, workspaceCopy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,11 +123,11 @@ func TestSourceステージはCellのディレクトリをワークスペース�
 	if _, err := fork.Execute(context.Background(), ForkCellInput{Issue: "42", Template: "feat"}); err != nil {
 		t.Fatal(err)
 	}
-	cell := filepath.Join(root, ".paracell/cells/42")
-	assertExists(t, filepath.Join(cell, ".git"))
-	assertMissing(t, filepath.Join(cell, "repository"))
-	assertMissing(t, filepath.Join(cell, "docs"))
-	content, err := os.ReadFile(filepath.Join(cell, ".claude/settings.json"))
+	cellDir := filepath.Join(root, ".paracell/cells/42")
+	assertExists(t, filepath.Join(cellDir, ".git"))
+	assertMissing(t, filepath.Join(cellDir, "repository"))
+	assertMissing(t, filepath.Join(cellDir, "docs"))
+	content, err := os.ReadFile(filepath.Join(cellDir, ".claude/settings.json"))
 	if err != nil || string(content) != "workspace" {
 		t.Fatalf("copied settings = %q, %v", content, err)
 	}
@@ -146,7 +147,7 @@ func TestSourceステージはCellのディレクトリをワークスペース�
 	if err := clean.Execute(context.Background(), CleanCellInput{Cell: "42"}); err != nil {
 		t.Fatal(err)
 	}
-	assertMissing(t, cell)
+	assertMissing(t, cellDir)
 }
 
 func TestSourceステージはSourcePathごとにCellの同じ場所へWorktreeを作る(t *testing.T) {
@@ -157,9 +158,9 @@ func TestSourceステージはSourcePathごとにCellの同じ場所へWorktree�
 	if _, err := fork.Execute(context.Background(), ForkCellInput{Issue: "42", Template: "feat"}); err != nil {
 		t.Fatal(err)
 	}
-	cell := filepath.Join(root, ".paracell/cells/42")
-	assertExists(t, filepath.Join(cell, "frontend/package.json"))
-	assertExists(t, filepath.Join(cell, "backend/go.mod"))
+	cellDir := filepath.Join(root, ".paracell/cells/42")
+	assertExists(t, filepath.Join(cellDir, "frontend/package.json"))
+	assertExists(t, filepath.Join(cellDir, "backend/go.mod"))
 
 	if err := ports.cells.Commanders[0].MarkMerged(); err != nil {
 		t.Fatal(err)
@@ -167,7 +168,7 @@ func TestSourceステージはSourcePathごとにCellの同じ場所へWorktree�
 	if err := clean.Execute(context.Background(), CleanCellInput{Cell: "42"}); err != nil {
 		t.Fatal(err)
 	}
-	assertMissing(t, cell)
+	assertMissing(t, cellDir)
 }
 
 func TestSourceステージはリポジトリのサブディレクトリや存在しないコピー元で失敗する(t *testing.T) {
@@ -186,7 +187,7 @@ func TestSourceステージはリポジトリのサブディレクトリや存�
 				t.Fatal("fork succeeded")
 			}
 			group := ports.cells.Groups[0]
-			if group.Creation.Status != domain.CreationFailed || group.Creation.FailedStage != domain.CreationStageSource {
+			if group.Creation.Status != cell.CreationFailed || group.Creation.FailedStage != cell.CreationStageSource {
 				t.Fatalf("creation = %#v", group.Creation)
 			}
 		})

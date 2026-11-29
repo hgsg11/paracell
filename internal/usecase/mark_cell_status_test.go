@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 // statusTestPorts records saves and notifications around the version-aware fake.
@@ -29,12 +30,12 @@ func (p statusTestPorts) UpdateCells(ctx context.Context, update func(CellSet) (
 	return nil
 }
 
-func (p statusTestPorts) Notification(driver domain.NotificationDriverType) (Notifier, error) {
+func (p statusTestPorts) Notification(driver template.NotificationDriverType) (Notifier, error) {
 	p.calls = append(p.calls, "factory:notification:"+string(driver))
 	return p, nil
 }
 
-func (p statusTestPorts) NotifyReady(_ context.Context, resource domain.WorkspaceResource, message string) error {
+func (p statusTestPorts) NotifyReady(_ context.Context, resource cell.WorkspaceResource, message string) error {
 	p.calls = append(p.calls, "notify:"+resource.Name+":"+message)
 	return nil
 }
@@ -42,12 +43,12 @@ func (p statusTestPorts) NotifyReady(_ context.Context, resource domain.Workspac
 func TestMarkCellReadyはReadyにして通知する(t *testing.T) {
 	ports := newStatusTestPorts(t)
 	ports.cells.Commanders[0].MarkPending()
-	cell, err := (MarkCellReadyUseCase{Cells: ports, NotificationFactory: ports}).Execute(context.Background(), MarkCellReadyInput{Cell: "123"})
+	commander, err := (MarkCellReadyUseCase{Cells: ports, NotificationFactory: ports}).Execute(context.Background(), MarkCellReadyInput{Cell: "123"})
 	if err != nil {
 		t.Fatalf("MarkCellReadyでエラーが返った: %v", err)
 	}
-	if cell.Status != domain.Ready || ports.cells.Commanders[0].Status != domain.Ready || ports.cells.Commanders[0].Version != 2 {
-		t.Fatalf("cell = %#v, stored = %#v", cell, ports.cells.Commanders[0])
+	if commander.Status != cell.Ready || ports.cells.Commanders[0].Status != cell.Ready || ports.cells.Commanders[0].Version != 2 {
+		t.Fatalf("cell = %#v, stored = %#v", commander, ports.cells.Commanders[0])
 	}
 	want := []string{"save", "factory:notification:none", "notify:myapp-123:Ready: 123"}
 	if !reflect.DeepEqual(ports.calls, want) {
@@ -60,7 +61,7 @@ func TestMarkCellReadyはReadyのCellでも成功し通知する(t *testing.T) {
 	if _, err := (MarkCellReadyUseCase{Cells: ports, NotificationFactory: ports}).Execute(context.Background(), MarkCellReadyInput{Cell: "group-cell-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if ports.cells.Commanders[0].Status != domain.Ready || ports.cells.Commanders[0].Version != 1 {
+	if ports.cells.Commanders[0].Status != cell.Ready || ports.cells.Commanders[0].Version != 1 {
 		t.Fatalf("stored = %#v", ports.cells.Commanders[0])
 	}
 	want := []string{"save", "factory:notification:none", "notify:myapp-123:Ready: 123"}
@@ -71,12 +72,12 @@ func TestMarkCellReadyはReadyのCellでも成功し通知する(t *testing.T) {
 
 func TestMarkCellPendingはPendingにして通知しない(t *testing.T) {
 	ports := newStatusTestPorts(t)
-	cell, err := (MarkCellPendingUseCase{Cells: ports}).Execute(context.Background(), MarkCellPendingInput{Cell: "123"})
+	commander, err := (MarkCellPendingUseCase{Cells: ports}).Execute(context.Background(), MarkCellPendingInput{Cell: "123"})
 	if err != nil {
 		t.Fatalf("MarkCellPendingでエラーが返った: %v", err)
 	}
-	if cell.Status != domain.Pending || ports.cells.Commanders[0].Status != domain.Pending {
-		t.Fatalf("cell = %#v", cell)
+	if commander.Status != cell.Pending || ports.cells.Commanders[0].Status != cell.Pending {
+		t.Fatalf("cell = %#v", commander)
 	}
 	if _, err := (MarkCellPendingUseCase{Cells: ports}).Execute(context.Background(), MarkCellPendingInput{Cell: "123"}); err != nil {
 		t.Fatalf("pending again returned %v", err)

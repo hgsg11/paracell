@@ -3,14 +3,14 @@ package notification
 import (
 	"context"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 type NoopNotifier struct{}
 
 func NewNoopNotifier() NoopNotifier { return NoopNotifier{} }
 
-func (NoopNotifier) NotifyReady(ctx context.Context, resource domain.WorkspaceResource, message string) error {
+func (NoopNotifier) NotifyReady(ctx context.Context, resource cell.WorkspaceResource, message string) error {
 	_ = ctx
 	_ = resource
 	_ = message

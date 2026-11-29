@@ -7,15 +7,20 @@ import (
 	"time"
 
 	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/agent"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/review"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 type ConfigPort interface {
-	Load(ctx context.Context) (domain.Templates, error)
+	Load(ctx context.Context) (template.Templates, error)
 }
 
 type InitConfigPort interface {
 	ConfigExists(ctx context.Context) (bool, error)
-	SaveConfig(ctx context.Context, cfg domain.Templates) error
+	SaveConfig(ctx context.Context, cfg template.Templates) error
 }
 
 type CellInitializer interface {
@@ -25,7 +30,7 @@ type CellInitializer interface {
 // AgentHookPort installs the status hooks and the allowed commands into an
 // agent's configuration, adding only what is not installed yet.
 type AgentHookPort interface {
-	InstallStatusHooks(ctx context.Context, hooks []domain.AgentStatusHook) error
+	InstallStatusHooks(ctx context.Context, hooks []agent.AgentStatusHook) error
 	// AllowCommands lets the agent run each command, with any arguments,
 	// without asking the user.
 	AllowCommands(ctx context.Context, commands []string) error
@@ -40,48 +45,48 @@ type CellPort interface {
 // with them by CellGroup ID, the Reviews in progress, and the project's Queue.
 // One UpdateCells saves all of them in the same transaction.
 type CellSet struct {
-	Groups       []domain.CellGroup
-	Commanders   []domain.CommanderCell
-	Targets      []domain.TargetCell
-	Dependencies []domain.DependencyCell
-	Reviews      []domain.Review
-	Queue        domain.Queue
+	Groups       []cell.CellGroup
+	Commanders   []cell.CommanderCell
+	Targets      []cell.TargetCell
+	Dependencies []cell.DependencyCell
+	Reviews      []review.Review
+	Queue        queue.Queue
 }
 
-func NewCellSet(groups []domain.CellGroup, commanders []domain.CommanderCell, targets []domain.TargetCell, dependencies []domain.DependencyCell) CellSet {
+func NewCellSet(groups []cell.CellGroup, commanders []cell.CommanderCell, targets []cell.TargetCell, dependencies []cell.DependencyCell) CellSet {
 	return CellSet{
-		Groups:       append([]domain.CellGroup(nil), groups...),
-		Commanders:   append([]domain.CommanderCell(nil), commanders...),
-		Targets:      append([]domain.TargetCell(nil), targets...),
-		Dependencies: append([]domain.DependencyCell(nil), dependencies...),
+		Groups:       append([]cell.CellGroup(nil), groups...),
+		Commanders:   append([]cell.CommanderCell(nil), commanders...),
+		Targets:      append([]cell.TargetCell(nil), targets...),
+		Dependencies: append([]cell.DependencyCell(nil), dependencies...),
 	}
 }
 
 // group returns the CellGroup with the given ID.
-func (s CellSet) group(id string) (domain.CellGroup, bool) {
+func (s CellSet) group(id string) (cell.CellGroup, bool) {
 	for _, group := range s.Groups {
 		if group.ID == id {
 			return group, true
 		}
 	}
-	return domain.CellGroup{}, false
+	return cell.CellGroup{}, false
 }
 
 // resolve finds a CommanderCell and its CellGroup by a user-facing identifier.
-func (s CellSet) resolve(identifier string) (domain.CommanderCell, domain.CellGroup, error) {
-	commander, ok := domain.ResolveCommanderCellService(s.Groups, s.Commanders, identifier)
+func (s CellSet) resolve(identifier string) (cell.CommanderCell, cell.CellGroup, error) {
+	commander, ok := cell.ResolveCommanderCellService(s.Groups, s.Commanders, identifier)
 	if !ok {
-		return domain.CommanderCell{}, domain.CellGroup{}, fmt.Errorf("cell %q not found", identifier)
+		return cell.CommanderCell{}, cell.CellGroup{}, fmt.Errorf("cell %q not found", identifier)
 	}
 	group, ok := s.group(commander.CellGroupID)
 	if !ok {
-		return domain.CommanderCell{}, domain.CellGroup{}, fmt.Errorf("cell %q not found", identifier)
+		return cell.CommanderCell{}, cell.CellGroup{}, fmt.Errorf("cell %q not found", identifier)
 	}
 	return commander, group, nil
 }
 
 // cellByGroupID finds a CommanderCell and its CellGroup by the exact CellGroup ID.
-func (s CellSet) cellByGroupID(id string) (domain.CommanderCell, domain.CellGroup, error) {
+func (s CellSet) cellByGroupID(id string) (cell.CommanderCell, cell.CellGroup, error) {
 	group, ok := s.group(id)
 	if ok {
 		for _, commander := range s.Commanders {
@@ -90,43 +95,37 @@ func (s CellSet) cellByGroupID(id string) (domain.CommanderCell, domain.CellGrou
 			}
 		}
 	}
-	return domain.CommanderCell{}, domain.CellGroup{}, fmt.Errorf("cell group %q not found", id)
+	return cell.CommanderCell{}, cell.CellGroup{}, fmt.Errorf("cell group %q not found", id)
 }
 
 // review returns the Review of the CellGroup.
-func (s CellSet) review(cellGroupID string) (domain.Review, bool) {
-	for _, review := range s.Reviews {
-		if review.CellGroupID == cellGroupID {
-			return review, true
+func (s CellSet) review(cellGroupID string) (review.Review, bool) {
+	for _, r := range s.Reviews {
+		if r.CellGroupID == cellGroupID {
+			return r, true
 		}
 	}
-	return domain.Review{}, false
+	return review.Review{}, false
 }
 
 // replaceReview replaces the Review that has the same ID.
-func (s CellSet) replaceReview(review domain.Review) error {
+func (s CellSet) replaceReview(r review.Review) error {
 	for i := range s.Reviews {
-		if s.Reviews[i].ID == review.ID {
-			s.Reviews[i] = review
+		if s.Reviews[i].ID == r.ID {
+			s.Reviews[i] = r
 			return nil
 		}
 	}
-	return fmt.Errorf("review %q: %w", review.ID, domain.ErrNotFound)
+	return fmt.Errorf("review %q: %w", r.ID, domain.ErrNotFound)
 }
 
 // removeReview removes the Review of the CellGroup, if there is one.
 func (s *CellSet) removeReview(cellGroupID string) {
-	reviews := make([]domain.Review, 0, len(s.Reviews))
-	for _, review := range s.Reviews {
-		if review.CellGroupID != cellGroupID {
-			reviews = append(reviews, review)
-		}
-	}
-	s.Reviews = reviews
+	s.Reviews = review.WithoutCellGroupReview(s.Reviews, cellGroupID)
 }
 
 // replaceCommander replaces the CommanderCell that has the same ID.
-func (s CellSet) replaceCommander(commander domain.CommanderCell) error {
+func (s CellSet) replaceCommander(commander cell.CommanderCell) error {
 	for i := range s.Commanders {
 		if s.Commanders[i].ID == commander.ID {
 			s.Commanders[i] = commander
@@ -137,7 +136,7 @@ func (s CellSet) replaceCommander(commander domain.CommanderCell) error {
 }
 
 // replaceGroup replaces the CellGroup that has the same ID.
-func (s CellSet) replaceGroup(group domain.CellGroup) error {
+func (s CellSet) replaceGroup(group cell.CellGroup) error {
 	for i := range s.Groups {
 		if s.Groups[i].ID == group.ID {
 			s.Groups[i] = group
@@ -148,8 +147,8 @@ func (s CellSet) replaceGroup(group domain.CellGroup) error {
 }
 
 type SourcePort interface {
-	CreateSource(context.Context, domain.SourceResource) error
-	CleanSource(context.Context, domain.SourceResource) error
+	CreateSource(context.Context, cell.SourceResource) error
+	CleanSource(context.Context, cell.SourceResource) error
 }
 
 // CellDirectoryPort manages the Cell directory apart from its worktrees. The
@@ -166,43 +165,43 @@ type CellDirectoryPort interface {
 type WorkspaceFilePort interface {
 	// ExistingPaths returns the paths that exist on disk as files. A directory
 	// counts as missing.
-	ExistingPaths(ctx context.Context, paths []domain.WorkspacePath) (domain.ExistingPaths, error)
+	ExistingPaths(ctx context.Context, paths []queue.WorkspacePath) (queue.ExistingPaths, error)
 }
 
 type ContainerPort interface {
-	CreateContainers(context.Context, domain.ContainerResources) (map[string][]string, error)
-	CleanContainers(context.Context, domain.ContainerResources) error
+	CreateContainers(context.Context, cell.ContainerResources) (map[string][]string, error)
+	CleanContainers(context.Context, cell.ContainerResources) error
 }
 
 type WorkspacePort interface {
-	CreateWorkspace(context.Context, domain.WorkspaceResource) error
-	CleanWorkspace(context.Context, domain.WorkspaceResource) error
+	CreateWorkspace(context.Context, cell.WorkspaceResource) error
+	CleanWorkspace(context.Context, cell.WorkspaceResource) error
 	// EnterCommand prepares the cell session and returns the command that moves this terminal to it.
-	EnterCommand(context.Context, domain.WorkspaceResource) (*exec.Cmd, error)
-	UpdateStatusLabel(context.Context, domain.WorkspaceResource) error
-	EnterWorkspace(context.Context, domain.WorkspaceResource) error
+	EnterCommand(context.Context, cell.WorkspaceResource) (*exec.Cmd, error)
+	UpdateStatusLabel(context.Context, cell.WorkspaceResource) error
+	EnterWorkspace(context.Context, cell.WorkspaceResource) error
 	EnterRootWorkspace(context.Context, string) error
 	ExitWorkspace(context.Context) error
 }
 
 type Notifier interface {
-	NotifyReady(ctx context.Context, resource domain.WorkspaceResource, message string) error
+	NotifyReady(ctx context.Context, resource cell.WorkspaceResource, message string) error
 }
 
 type NotificationProviderFactory interface {
-	Notification(driver domain.NotificationDriverType) (Notifier, error)
+	Notification(driver template.NotificationDriverType) (Notifier, error)
 }
 
 type SourceProviderFactory interface {
-	Source(driver domain.SourceDriverType) (SourcePort, error)
+	Source(driver template.SourceDriverType) (SourcePort, error)
 }
 
 type ContainerProviderFactory interface {
-	Container(driver domain.ContainerDriverType) (ContainerPort, error)
+	Container(driver template.ContainerDriverType) (ContainerPort, error)
 }
 
 type WorkspaceProviderFactory interface {
-	Workspace(driver domain.WorkspaceDriverType) (WorkspacePort, error)
+	Workspace(driver template.WorkspaceDriverType) (WorkspacePort, error)
 }
 
 // SourceChanges is what a worktree holds that its pull request does not see yet.
@@ -241,7 +240,7 @@ type ReviewEvent struct {
 // PullRequestReport is the current state of one pull request and every review
 // and comment written on it.
 type PullRequestReport struct {
-	Status domain.PullRequestStatus
+	Status review.PullRequestStatus
 	Events []ReviewEvent
 }
 
@@ -258,17 +257,17 @@ const (
 // the review provider. Provider details, such as the base branch name or the
 // ticket closing syntax, stay inside the adapter.
 type ReviewPort interface {
-	InspectSource(ctx context.Context, source domain.SourceResource) (SourceChanges, error)
-	Push(ctx context.Context, source domain.SourceResource) error
+	InspectSource(ctx context.Context, source cell.SourceResource) (SourceChanges, error)
+	Push(ctx context.Context, source cell.SourceResource) error
 	// OpenPullRequest opens a pull request from the branch, or returns the open
 	// one, and returns its number. The body gets the reference that closes issue.
-	OpenPullRequest(ctx context.Context, source domain.SourceResource, issue string, title string, body string) (string, error)
-	PullRequest(ctx context.Context, source domain.SourceResource, number string) (PullRequestReport, error)
-	MergePullRequest(ctx context.Context, source domain.SourceResource, number string, method MergeMethod) error
+	OpenPullRequest(ctx context.Context, source cell.SourceResource, issue string, title string, body string) (string, error)
+	PullRequest(ctx context.Context, source cell.SourceResource, number string) (PullRequestReport, error)
+	MergePullRequest(ctx context.Context, source cell.SourceResource, number string, method MergeMethod) error
 }
 
 type ReviewProviderFactory interface {
-	Review(driver domain.ReviewDriverType) (ReviewPort, error)
+	Review(driver template.ReviewDriverType) (ReviewPort, error)
 }
 
 type IDGenerator interface {

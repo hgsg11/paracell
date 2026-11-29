@@ -5,7 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/review"
 )
 
 // CheckReviewsUseCase asks the review provider where the pull requests of
@@ -20,7 +21,7 @@ type CheckReviewsUseCase struct {
 // Execute returns the outcome of each Cell with a Review by Cell name. It is
 // empty without a review provider. A Cell whose pull requests cannot be read
 // is left out and reported in the joined error.
-func (u CheckReviewsUseCase) Execute(ctx context.Context) (map[string]domain.ReviewOutcome, error) {
+func (u CheckReviewsUseCase) Execute(ctx context.Context) (map[string]review.ReviewOutcome, error) {
 	set, err := u.Cells.LoadCells(ctx)
 	if err != nil || len(set.Reviews) == 0 {
 		return nil, err
@@ -33,7 +34,7 @@ func (u CheckReviewsUseCase) Execute(ctx context.Context) (map[string]domain.Rev
 		return nil, err
 	}
 	checked, err := checkReviews(ctx, port, set)
-	outcomes := make(map[string]domain.ReviewOutcome, len(checked))
+	outcomes := make(map[string]review.ReviewOutcome, len(checked))
 	for _, check := range checked {
 		outcomes[check.Group.Name().Value] = check.Outcome
 	}
@@ -42,8 +43,8 @@ func (u CheckReviewsUseCase) Execute(ctx context.Context) (map[string]domain.Rev
 
 // reviewCheck is where the pull requests of one Cell with a Review stand.
 type reviewCheck struct {
-	Group   domain.CellGroup
-	Outcome domain.ReviewOutcome
+	Group   cell.CellGroup
+	Outcome review.ReviewOutcome
 }
 
 // checkReviews asks the provider about every Review in the set, in state
@@ -52,13 +53,13 @@ type reviewCheck struct {
 func checkReviews(ctx context.Context, port ReviewPort, set CellSet) ([]reviewCheck, error) {
 	var checked []reviewCheck
 	var checkErr error
-	for _, review := range set.Reviews {
-		group, ok := set.group(review.CellGroupID)
+	for _, rev := range set.Reviews {
+		group, ok := set.group(rev.CellGroupID)
 		if !ok {
 			continue
 		}
 		name := group.Name().Value
-		pullRequests, err := pullRequestSources(review, reviewSources(group, set.Targets))
+		pullRequests, err := pullRequestSources(rev, reviewSources(group, set.Targets))
 		if err != nil {
 			checkErr = errors.Join(checkErr, fmt.Errorf("cell %s: %w", name, err))
 			continue
@@ -68,7 +69,7 @@ func checkReviews(ctx context.Context, port ReviewPort, set CellSet) ([]reviewCh
 			checkErr = errors.Join(checkErr, fmt.Errorf("cell %s: %w", name, err))
 			continue
 		}
-		checked = append(checked, reviewCheck{Group: group, Outcome: domain.DecideReviewOutcome(pullRequestStatuses(reports))})
+		checked = append(checked, reviewCheck{Group: group, Outcome: review.DecideReviewOutcome(pullRequestStatuses(reports))})
 	}
 	return checked, checkErr
 }

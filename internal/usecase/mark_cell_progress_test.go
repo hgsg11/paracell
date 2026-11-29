@@ -5,20 +5,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 func TestMarkCellInReviewは実装中のCellをレビュー中にする(t *testing.T) {
 	ports := newFakePorts()
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"}, [3]string{"cell-2", "456", "feat"})
-	cell, err := (MarkCellInReviewUseCase{Cells: ports}).Execute(context.Background(), MarkCellInReviewInput{Cell: "456"})
+	commander, err := (MarkCellInReviewUseCase{Cells: ports}).Execute(context.Background(), MarkCellInReviewInput{Cell: "456"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cell.Progress != domain.InReview || cell.ID != "cell-2" || ports.cells.Commanders[1].Progress != domain.InReview || ports.cells.Commanders[1].Version != 2 {
-		t.Fatalf("cell = %#v, stored = %#v", cell, ports.cells.Commanders)
+	if commander.Progress != cell.InReview || commander.ID != "cell-2" || ports.cells.Commanders[1].Progress != cell.InReview || ports.cells.Commanders[1].Version != 2 {
+		t.Fatalf("cell = %#v, stored = %#v", commander, ports.cells.Commanders)
 	}
-	if ports.cells.Commanders[0].Progress != domain.InProgress || ports.cells.Commanders[0].Version != 1 {
+	if ports.cells.Commanders[0].Progress != cell.InProgress || ports.cells.Commanders[0].Version != 1 {
 		t.Fatalf("another cell changed: %#v", ports.cells.Commanders[0])
 	}
 }
@@ -26,18 +26,18 @@ func TestMarkCellInReviewは実装中のCellをレビュー中にする(t *testi
 func TestMarkCellInProgressはレビュー中のCellを実装中に戻す(t *testing.T) {
 	ports := newFakePorts()
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
-	ports.cells.Commanders[0].Progress = domain.InReview
-	cell, err := (MarkCellInProgressUseCase{Cells: ports}).Execute(context.Background(), MarkCellInProgressInput{Cell: "group-cell-1"})
+	ports.cells.Commanders[0].Progress = cell.InReview
+	commander, err := (MarkCellInProgressUseCase{Cells: ports}).Execute(context.Background(), MarkCellInProgressInput{Cell: "group-cell-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cell.Progress != domain.InProgress || ports.cells.Commanders[0].Progress != domain.InProgress || ports.cells.Commanders[0].Version != 2 {
-		t.Fatalf("cell = %#v, stored = %#v", cell, ports.cells.Commanders[0])
+	if commander.Progress != cell.InProgress || ports.cells.Commanders[0].Progress != cell.InProgress || ports.cells.Commanders[0].Version != 2 {
+		t.Fatalf("cell = %#v, stored = %#v", commander, ports.cells.Commanders[0])
 	}
 }
 
 func TestMarkCellMergedとAbandonedは終端にする(t *testing.T) {
-	for _, from := range []domain.CellProgress{domain.InProgress, domain.InReview} {
+	for _, from := range []cell.CellProgress{cell.InProgress, cell.InReview} {
 		ports := newFakePorts()
 		ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"}, [3]string{"cell-2", "456", "feat"})
 		ports.cells.Commanders[0].Progress, ports.cells.Commanders[1].Progress = from, from
@@ -49,7 +49,7 @@ func TestMarkCellMergedとAbandonedは終端にする(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if merged.Progress != domain.Merged || ports.cells.Commanders[0].Progress != domain.Merged || abandoned.Progress != domain.Abandoned || ports.cells.Commanders[1].Progress != domain.Abandoned {
+		if merged.Progress != cell.Merged || ports.cells.Commanders[0].Progress != cell.Merged || abandoned.Progress != cell.Abandoned || ports.cells.Commanders[1].Progress != cell.Abandoned {
 			t.Fatalf("from %s: stored = %#v", from, ports.cells.Commanders)
 		}
 	}
@@ -57,24 +57,24 @@ func TestMarkCellMergedとAbandonedは終端にする(t *testing.T) {
 
 func TestMarkCellは終端のCellをエラーにして保存しない(t *testing.T) {
 	marks := map[string]func(*fakePorts, string) error{
-		"review": func(ports *fakePorts, cell string) error {
-			_, err := (MarkCellInReviewUseCase{Cells: ports}).Execute(context.Background(), MarkCellInReviewInput{Cell: cell})
+		"review": func(ports *fakePorts, cellName string) error {
+			_, err := (MarkCellInReviewUseCase{Cells: ports}).Execute(context.Background(), MarkCellInReviewInput{Cell: cellName})
 			return err
 		},
-		"implement": func(ports *fakePorts, cell string) error {
-			_, err := (MarkCellInProgressUseCase{Cells: ports}).Execute(context.Background(), MarkCellInProgressInput{Cell: cell})
+		"implement": func(ports *fakePorts, cellName string) error {
+			_, err := (MarkCellInProgressUseCase{Cells: ports}).Execute(context.Background(), MarkCellInProgressInput{Cell: cellName})
 			return err
 		},
-		"merged": func(ports *fakePorts, cell string) error {
-			_, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: cell})
+		"merged": func(ports *fakePorts, cellName string) error {
+			_, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: cellName})
 			return err
 		},
-		"abandon": func(ports *fakePorts, cell string) error {
-			_, err := (MarkCellAbandonedUseCase{Cells: ports}).Execute(context.Background(), MarkCellAbandonedInput{Cell: cell})
+		"abandon": func(ports *fakePorts, cellName string) error {
+			_, err := (MarkCellAbandonedUseCase{Cells: ports}).Execute(context.Background(), MarkCellAbandonedInput{Cell: cellName})
 			return err
 		},
 	}
-	for _, terminal := range []domain.CellProgress{domain.Merged, domain.Abandoned} {
+	for _, terminal := range []cell.CellProgress{cell.Merged, cell.Abandoned} {
 		for name, mark := range marks {
 			ports := newFakePorts()
 			ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})

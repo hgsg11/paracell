@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
@@ -15,11 +16,11 @@ func TestCellGroupRoundTripAndRejectedUpdateIsolation(t *testing.T) {
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, commander := persistedTestCell(t, "group-id", "id", "42")
-	source, _ := domain.NewSource(".", "main", "feat/42")
-	container, _ := domain.NewContainer([]string{"original"}, "postgres", domain.Dependency)
-	dependency, _ := domain.NewDependencyCell("db", group.ID, "database", container)
-	target, _ := domain.NewTargetCell("api", group.ID, "api", &source, nil)
-	want := usecase.NewCellSet([]domain.CellGroup{group}, []domain.CommanderCell{commander}, []domain.TargetCell{target}, []domain.DependencyCell{dependency})
+	source, _ := cell.NewSource(".", "main", "feat/42")
+	container, _ := cell.NewContainer([]string{"original"}, "postgres", template.Dependency)
+	dependency, _ := cell.NewDependencyCell("db", group.ID, "database", container)
+	target, _ := cell.NewTargetCell("api", group.ID, "api", &source, nil)
+	want := usecase.NewCellSet([]cell.CellGroup{group}, []cell.CommanderCell{commander}, []cell.TargetCell{target}, []cell.DependencyCell{dependency})
 	if err := adapter.UpdateCells(ctx, func(usecase.CellSet) (usecase.CellSet, error) { return want, nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +28,7 @@ func TestCellGroupRoundTripAndRejectedUpdateIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	targets, dependencies := domain.SelectCellGroupMembersService(got.Commanders[0].CellGroupID, got.Targets, got.Dependencies)
+	targets, dependencies := cell.SelectCellGroupMembersService(got.Commanders[0].CellGroupID, got.Targets, got.Dependencies)
 	if len(targets) != 1 || len(dependencies) != 1 || got.Groups[0].ID == got.Commanders[0].ID {
 		t.Fatalf("group associations were not preserved: %#v", got)
 	}
@@ -137,13 +138,13 @@ func TestCurrentFormatRecordLoadsAndUpdatesInNewFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group, cell := set.Groups[0], set.Commanders[0]
-	wantCreation := domain.CellCreation{Status: domain.CreationFailed, FailedStage: domain.CreationStageContainers, LastError: "docker failed"}
-	if group.ID != "grp" || group.Issue != "43" || group.Note != "current note" || group.NotificationDriver != domain.TmuxNotification || group.ContainerDriver != domain.Docker || group.Creation != wantCreation {
+	group, commanderCell := set.Groups[0], set.Commanders[0]
+	wantCreation := cell.CellCreation{Status: cell.CreationFailed, FailedStage: cell.CreationStageContainers, LastError: "docker failed"}
+	if group.ID != "grp" || group.Issue != "43" || group.Note != "current note" || group.NotificationDriver != template.TmuxNotification || group.ContainerDriver != template.Docker || group.Creation != wantCreation {
 		t.Fatalf("CellGroup changed: %#v", group)
 	}
-	if cell.ID != "cur" || cell.CellGroupID != "grp" || cell.Version != 2 || cell.Status != domain.Pending || cell.Progress != domain.InReview || cell.Workspace.Windows[0].Command != "codex implement" {
-		t.Fatalf("CommanderCell changed: %#v", cell)
+	if commanderCell.ID != "cur" || commanderCell.CellGroupID != "grp" || commanderCell.Version != 2 || commanderCell.Status != cell.Pending || commanderCell.Progress != cell.InReview || commanderCell.Workspace.Windows[0].Command != "codex implement" {
+		t.Fatalf("CommanderCell changed: %#v", commanderCell)
 	}
 	if set.Targets[0].CellGroupID != "grp" || set.Targets[0].Containers[0].Network[0] != "net" || set.Dependencies[0].Container.SourceContainer != "postgres" {
 		t.Fatalf("members changed: %#v", set)
@@ -165,7 +166,7 @@ func TestCurrentFormatRecordLoadsAndUpdatesInNewFormat(t *testing.T) {
 		t.Fatalf("not rewritten in the new format: %v (version %d)", record, version)
 	}
 	set, err = adapter.LoadCells(ctx)
-	if err != nil || set.Commanders[0].Progress != domain.InProgress || set.Groups[0].Note != "current note" || set.Groups[0].Creation != wantCreation || len(set.Targets) != 1 || len(set.Dependencies) != 1 {
+	if err != nil || set.Commanders[0].Progress != cell.InProgress || set.Groups[0].Note != "current note" || set.Groups[0].Creation != wantCreation || len(set.Targets) != 1 || len(set.Dependencies) != 1 {
 		t.Fatalf("rewritten row = %#v, %v", set, err)
 	}
 }
@@ -178,12 +179,12 @@ func TestLegacyCommanderRecordLoadsAndUpdatesAsCellGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group, cell := set.Groups[0], set.Commanders[0]
-	if group.ID != "old" || group.Note != "old note" || group.Issue != "42" || group.Creation.Status != domain.CreationReady {
+	group, commanderCell := set.Groups[0], set.Commanders[0]
+	if group.ID != "old" || group.Note != "old note" || group.Issue != "42" || group.Creation.Status != cell.CreationReady {
 		t.Fatalf("legacy CellGroup changed: %#v", group)
 	}
-	if cell.CellGroupID != "old" || cell.Version != 3 || cell.Status != domain.Pending || cell.Progress != domain.Merged || cell.Workspace.Windows[0].Command != "codex implement" {
-		t.Fatalf("legacy runtime information changed: %#v", cell)
+	if commanderCell.CellGroupID != "old" || commanderCell.Version != 3 || commanderCell.Status != cell.Pending || commanderCell.Progress != cell.Merged || commanderCell.Workspace.Windows[0].Command != "codex implement" {
+		t.Fatalf("legacy runtime information changed: %#v", commanderCell)
 	}
 	if set.Targets[0].CellGroupID != "old" || set.Dependencies[0].CellGroupID != "old" || set.Dependencies[0].Container.Network[0] != "original" {
 		t.Fatalf("legacy membership/resources changed: %#v", set)
@@ -198,7 +199,7 @@ func TestLegacyCommanderRecordLoadsAndUpdatesAsCellGroup(t *testing.T) {
 		t.Fatalf("not rewritten: %s", data)
 	}
 	set, err = adapter.LoadCells(ctx)
-	if err != nil || set.Groups[0].Note != "new note" || set.Commanders[0].Version != 4 || set.Commanders[0].Progress != domain.Merged || len(set.Targets) != 1 {
+	if err != nil || set.Groups[0].Note != "new note" || set.Commanders[0].Version != 4 || set.Commanders[0].Progress != cell.Merged || len(set.Targets) != 1 {
 		t.Fatalf("updated group = %#v, error = %v", set, err)
 	}
 }

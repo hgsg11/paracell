@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
-func testResource(name string) domain.WorkspaceResource {
-	return domain.NewWorkspaceResource(name, "130", "demo", "130", ".", nil)
+func testResource(name string) cell.WorkspaceResource {
+	return cell.NewWorkspaceResource(name, "130", "demo", "130", ".", nil)
 }
 
 func TestTmuxNotifierはメッセージ未設定なら何もしない(t *testing.T) {

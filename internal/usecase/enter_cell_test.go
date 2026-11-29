@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 func TestEnterCellはCell名からWorkspaceへ入るコマンドを返す(t *testing.T) {
@@ -34,7 +34,7 @@ func TestEnterCellはCell名からWorkspaceへ入るコマンドを返す(t *tes
 func TestEnterCellはtmux以外のWorkspaceドライバを拒否する(t *testing.T) {
 	ports := newFakePorts()
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "webapp"})
-	ports.cells.Commanders[0].Workspace = domain.NewWorkspace("screen", nil)
+	ports.cells.Commanders[0].Workspace = cell.NewWorkspace("screen", nil)
 	_, err := (EnterCellUseCase{Cells: ports, WorkspaceFactory: ports}).Execute(context.Background(), EnterCellInput{Cell: "123"})
 	if err == nil || !strings.Contains(err.Error(), `unsupported session driver "screen"`) {
 		t.Fatalf("error = %v", err)

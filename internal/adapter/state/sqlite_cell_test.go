@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
@@ -18,21 +20,21 @@ func newTestAdapter(t *testing.T) SQLiteCellAdapter {
 }
 
 // persistedTestCell returns an unsaved CellGroup and its CommanderCell.
-func persistedTestCell(t *testing.T, groupID string, commanderID string, issue string) (domain.CellGroup, domain.CommanderCell) {
+func persistedTestCell(t *testing.T, groupID string, commanderID string, issue string) (cell.CellGroup, cell.CommanderCell) {
 	t.Helper()
-	group, err := domain.NewCellGroup(groupID, issue, "sample", "feat", domain.Git, domain.Docker, domain.NoNotification, "")
+	group, err := cell.NewCellGroup(groupID, issue, "sample", "feat", template.Git, template.Docker, template.NoNotification, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	window, err := domain.NewWorkspaceWindow("agent", "codex implement")
+	window, err := cell.NewWorkspaceWindow("agent", "codex implement")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cell, err := domain.NewCommanderCell(commanderID, group.ID, domain.NewWorkspace(domain.Tmux, []domain.WorkspaceWindow{window}))
+	commander, err := cell.NewCommanderCell(commanderID, group.ID, cell.NewWorkspace(template.Tmux, []cell.WorkspaceWindow{window}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return group, cell
+	return group, commander
 }
 
 func readRecord(t *testing.T, adapter SQLiteCellAdapter, id string) (uint64, map[string]any) {
@@ -61,14 +63,14 @@ func TestSQLiteStateは新しい形式で保存し読み込みで同じCellGroup
 	if err := group.SetNote("API 実装"); err != nil {
 		t.Fatal(err)
 	}
-	group.FailCreation(domain.CreationStageContainers, errors.New("docker failed"))
+	group.FailCreation(cell.CreationStageContainers, errors.New("docker failed"))
 	commander.MarkPending()
-	source, _ := domain.NewSource(".", "main", "feat/42")
-	web, _ := domain.NewContainer([]string{"net"}, "web", domain.Target)
-	target, _ := domain.NewTargetCell("api", group.ID, "api", &source, []*domain.Container{&web})
-	postgres, _ := domain.NewContainer([]string{"net"}, "postgres", domain.Dependency)
-	dependency, _ := domain.NewDependencyCell("db", group.ID, "database", postgres)
-	want := usecase.NewCellSet([]domain.CellGroup{group}, []domain.CommanderCell{commander}, []domain.TargetCell{target}, []domain.DependencyCell{dependency})
+	source, _ := cell.NewSource(".", "main", "feat/42")
+	web, _ := cell.NewContainer([]string{"net"}, "web", template.Target)
+	target, _ := cell.NewTargetCell("api", group.ID, "api", &source, []*cell.Container{&web})
+	postgres, _ := cell.NewContainer([]string{"net"}, "postgres", template.Dependency)
+	dependency, _ := cell.NewDependencyCell("db", group.ID, "database", postgres)
+	want := usecase.NewCellSet([]cell.CellGroup{group}, []cell.CommanderCell{commander}, []cell.TargetCell{target}, []cell.DependencyCell{dependency})
 	if err := adapter.UpdateCells(ctx, func(usecase.CellSet) (usecase.CellSet, error) { return want, nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +96,7 @@ func TestSQLiteStateは更新のたびにSQLで版を1進め読み込みと変�
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, commander := persistedTestCell(t, "group-id", "id", "42")
-	if err := adapter.SaveCells(ctx, []domain.CellGroup{group}, []domain.CommanderCell{commander}); err != nil {
+	if err := adapter.SaveCells(ctx, []cell.CellGroup{group}, []cell.CommanderCell{commander}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -120,7 +122,7 @@ func TestSQLiteStateは更新のたびにSQLで版を1進め読み込みと変�
 		t.Fatal(err)
 	}
 	got, err := adapter.LoadCells(ctx)
-	if err != nil || got.Commanders[0].Version != 3 || got.Commanders[0].Progress != domain.Merged || got.Groups[0].Note != "updated" {
+	if err != nil || got.Commanders[0].Version != 3 || got.Commanders[0].Progress != cell.Merged || got.Groups[0].Note != "updated" {
 		t.Fatalf("got = %#v, %v", got, err)
 	}
 }
@@ -129,7 +131,7 @@ func TestSQLiteStateは古い版のCellの保存をErrVersionConflictで拒否�
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, commander := persistedTestCell(t, "group-id", "id", "42")
-	if err := adapter.SaveCells(ctx, []domain.CellGroup{group}, []domain.CommanderCell{commander}); err != nil {
+	if err := adapter.SaveCells(ctx, []cell.CellGroup{group}, []cell.CommanderCell{commander}); err != nil {
 		t.Fatal(err)
 	}
 	stale, err := adapter.LoadCells(ctx)
@@ -153,7 +155,7 @@ func TestSQLiteStateは古い版のCellの保存をErrVersionConflictで拒否�
 		t.Fatalf("error = %v", err)
 	}
 	got, err := adapter.LoadCells(ctx)
-	if err != nil || got.Commanders[0].Version != 2 || got.Commanders[0].Status != domain.Ready || got.Groups[0].Note != "updated" {
+	if err != nil || got.Commanders[0].Version != 2 || got.Commanders[0].Status != cell.Ready || got.Groups[0].Note != "updated" {
 		t.Fatalf("state changed after conflict: %#v, %v", got, err)
 	}
 }
@@ -162,11 +164,11 @@ func TestSQLiteStateは版を持つ新しいCellの追加を拒否する(t *test
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, _ := persistedTestCell(t, "group-id", "id", "42")
-	restored, err := domain.CommanderCellFactory{}.Restore("id", group.ID, "tmux", nil, "ready", "in_progress", 3)
+	restored, err := cell.CommanderCellFactory{}.Restore("id", group.ID, "tmux", nil, "ready", "in_progress", 3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := adapter.SaveCells(ctx, []domain.CellGroup{group}, []domain.CommanderCell{restored}); err == nil {
+	if err := adapter.SaveCells(ctx, []cell.CellGroup{group}, []cell.CommanderCell{restored}); err == nil {
 		t.Fatal("new CommanderCell with a version was inserted")
 	}
 	got, err := adapter.LoadCells(ctx)
@@ -180,7 +182,7 @@ func TestSQLiteStateは途中で失敗した更新をすべて取り消す(t *te
 	adapter := newTestAdapter(t)
 	firstGroup, first := persistedTestCell(t, "group-1", "commander-1", "42")
 	secondGroup, second := persistedTestCell(t, "group-2", "commander-2", "43")
-	if err := adapter.SaveCells(ctx, []domain.CellGroup{firstGroup, secondGroup}, []domain.CommanderCell{first, second}); err != nil {
+	if err := adapter.SaveCells(ctx, []cell.CellGroup{firstGroup, secondGroup}, []cell.CommanderCell{first, second}); err != nil {
 		t.Fatal(err)
 	}
 	stale, err := adapter.LoadCells(ctx)
@@ -207,7 +209,7 @@ func TestSQLiteStateは途中で失敗した更新をすべて取り消す(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Groups[0].Note != "" || got.Commanders[0].Version != 1 || got.Groups[1].Note != "second" || got.Commanders[1].Status != domain.Ready {
+	if got.Groups[0].Note != "" || got.Commanders[0].Version != 1 || got.Groups[1].Note != "second" || got.Commanders[1].Status != cell.Ready {
 		t.Fatalf("partial update persisted: %#v", got)
 	}
 }
@@ -217,7 +219,7 @@ func TestDeleteCellGroupPreservesOtherGroups(t *testing.T) {
 	adapter := newTestAdapter(t)
 	firstGroup, first := persistedTestCell(t, "group-1", "commander-1", "42")
 	secondGroup, second := persistedTestCell(t, "group-2", "commander-2", "43")
-	if err := adapter.SaveCells(ctx, []domain.CellGroup{firstGroup, secondGroup}, []domain.CommanderCell{first, second}); err != nil {
+	if err := adapter.SaveCells(ctx, []cell.CellGroup{firstGroup, secondGroup}, []cell.CommanderCell{first, second}); err != nil {
 		t.Fatal(err)
 	}
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
@@ -246,12 +248,12 @@ func TestUpdateCellsは整合しないCellSetを拒否する(t *testing.T) {
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, commander := persistedTestCell(t, "group-id", "id", "42")
-	source, _ := domain.NewSource(".", "main", "feat/42")
-	target, _ := domain.NewTargetCell("api", group.ID, "api", &source, nil)
-	postgres, _ := domain.NewContainer(nil, "postgres", domain.Dependency)
-	dependency, _ := domain.NewDependencyCell("db", group.ID, "database", postgres)
+	source, _ := cell.NewSource(".", "main", "feat/42")
+	target, _ := cell.NewTargetCell("api", group.ID, "api", &source, nil)
+	postgres, _ := cell.NewContainer(nil, "postgres", template.Dependency)
+	dependency, _ := cell.NewDependencyCell("db", group.ID, "database", postgres)
 	if err := adapter.UpdateCells(ctx, func(usecase.CellSet) (usecase.CellSet, error) {
-		return usecase.NewCellSet([]domain.CellGroup{group}, []domain.CommanderCell{commander}, []domain.TargetCell{target}, []domain.DependencyCell{dependency}), nil
+		return usecase.NewCellSet([]cell.CellGroup{group}, []cell.CommanderCell{commander}, []cell.TargetCell{target}, []cell.DependencyCell{dependency}), nil
 	}); err != nil {
 		t.Fatal(err)
 	}

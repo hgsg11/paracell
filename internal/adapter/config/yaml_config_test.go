@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 func TestYAMLConfigは新しいTemplateDomainへ変換する(t *testing.T) {
@@ -52,20 +52,20 @@ templates:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ProjectName != "sample" || got.ContainerDriverType != domain.Docker {
+	if got.ProjectName != "sample" || got.ContainerDriverType != template.Docker {
 		t.Fatalf("templates = %#v", got)
 	}
-	if got.Prefixes[domain.FeatPrefix] != "feature/" || got.Prefixes[domain.FixPrefix] != "fix/" || got.Prefixes["urgent"] != "urgent/" {
+	if got.Prefixes[template.FeatPrefix] != "feature/" || got.Prefixes[template.FixPrefix] != "fix/" || got.Prefixes["urgent"] != "urgent/" {
 		t.Fatalf("prefixes = %#v", got.Prefixes)
 	}
-	if got.Prefixes[domain.UpdatePrefix] != "update/" {
-		t.Fatalf("default update prefix = %q, want update/", got.Prefixes[domain.UpdatePrefix])
+	if got.Prefixes[template.UpdatePrefix] != "update/" {
+		t.Fatalf("default update prefix = %q, want update/", got.Prefixes[template.UpdatePrefix])
 	}
-	resolved, err := got.Resolve("feat", domain.NewTemplateVars("42", "42", "", ""))
+	resolved, err := got.Resolve("feat", template.NewTemplateVars("42", "42", "", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(resolved.Targets) != 1 || resolved.Targets[0].Name != "app" || len(resolved.Targets[0].Containers) != 2 || resolved.Targets[0].Containers[0].Mode != domain.Target {
+	if len(resolved.Targets) != 1 || resolved.Targets[0].Name != "app" || len(resolved.Targets[0].Containers) != 2 || resolved.Targets[0].Containers[0].Mode != template.Target {
 		t.Fatalf("targets = %#v", resolved.Targets)
 	}
 	if resolved.Targets[0].Containers[0].Environments[0].Name != "A" || resolved.Targets[0].Containers[0].Mounts[0].TargetPath != "/workspace" {
@@ -146,7 +146,7 @@ templates:
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := got.Resolve("multi", domain.NewTemplateVars("113", "113", "sample", "make test"))
+	resolved, err := got.Resolve("multi", template.NewTemplateVars("113", "113", "sample", "make test"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ templates:
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := reloaded.Resolve("multi", domain.NewTemplateVars("113", "113", "sample", ""))
+	resolved, err := reloaded.Resolve("multi", template.NewTemplateVars("113", "113", "sample", ""))
 	if err != nil || resolved.Commander == nil || len(resolved.Targets) != 1 || resolved.Targets[0].Source == nil {
 		t.Fatalf("commander template did not survive config save/load: %#v, %v", resolved, err)
 	}
@@ -275,10 +275,10 @@ func TestParacellYAMLUsesPeerCellDefinitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var resolved domain.ResolvedTemplate
+	var resolved template.ResolvedTemplate
 	found := false
 	for _, name := range names {
-		candidate, err := cfg.Resolve(name, domain.NewTemplateVars("126", "126", "paracell", "test"))
+		candidate, err := cfg.Resolve(name, template.NewTemplateVars("126", "126", "paracell", "test"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -351,7 +351,7 @@ func TestYAMLConfigは不正なWorkspaceCopyを拒否する(t *testing.T) {
 }
 
 func TestYAMLConfigはprovidersのreviewを読み省略をnoneにする(t *testing.T) {
-	for value, want := range map[string]domain.ReviewDriverType{"": domain.NoReview, "  review: none\n": domain.NoReview, "  review: github\n": domain.GitHubReview} {
+	for value, want := range map[string]template.ReviewDriverType{"": template.NoReview, "  review: none\n": template.NoReview, "  review: github\n": template.GitHubReview} {
 		path := filepath.Join(t.TempDir(), "paracell.yaml")
 		data := "project:\n  name: sample\nproviders:\n  source: git\n  workspace: tmux\n" + value + "templates: {}\n"
 		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {

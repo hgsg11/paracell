@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/agent"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 // hooksOnlySettings is the file the issue describes, written with a 2-space indent.
@@ -258,7 +259,7 @@ func TestClaudeSettingsは想定と違うファイルをエラーにして変え
 			path := writeSettings(t, content)
 			before := snapshotWithOldModTime(t, path)
 
-			err := ClaudeSettingsAdapter{Path: path}.InstallStatusHooks(context.Background(), domain.AgentStatusHooks())
+			err := ClaudeSettingsAdapter{Path: path}.InstallStatusHooks(context.Background(), agent.AgentStatusHooks())
 
 			if err == nil {
 				t.Fatal("想定と違うファイルなのにエラーが返らなかった")
@@ -308,7 +309,7 @@ func TestClaudeSettingsは書き込めないとエラーにして元のファイ
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 
-	err := ClaudeSettingsAdapter{Path: path}.InstallStatusHooks(context.Background(), domain.AgentStatusHooks())
+	err := ClaudeSettingsAdapter{Path: path}.InstallStatusHooks(context.Background(), agent.AgentStatusHooks())
 
 	if err == nil {
 		t.Fatal("書き込めないのにエラーが返らなかった")
@@ -363,14 +364,14 @@ func TestClaudeSettingsのコマンドはCellの中だけでParacellを呼ぶ(t 
 }
 
 func TestClaudeSettingsは未知のTriggerとStatusをエラーにする(t *testing.T) {
-	for name, hook := range map[string]domain.AgentStatusHook{
-		"Trigger": {Trigger: domain.AgentTrigger("unknown"), Status: domain.Pending},
-		"Status":  {Trigger: domain.TurnStarted, Status: domain.CellStatus("done")},
+	for name, hook := range map[string]agent.AgentStatusHook{
+		"Trigger": {Trigger: agent.AgentTrigger("unknown"), Status: cell.Pending},
+		"Status":  {Trigger: agent.TurnStarted, Status: cell.CellStatus("done")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), ".claude", "settings.json")
 
-			err := ClaudeSettingsAdapter{Path: path}.InstallStatusHooks(context.Background(), []domain.AgentStatusHook{hook})
+			err := ClaudeSettingsAdapter{Path: path}.InstallStatusHooks(context.Background(), []agent.AgentStatusHook{hook})
 
 			if err == nil {
 				t.Fatal("未知の値なのにエラーが返らなかった")
@@ -384,7 +385,7 @@ func TestClaudeSettingsは未知のTriggerとStatusをエラーにする(t *test
 
 // runHookCommand runs cmd as Claude Code would, with a fake paracell on PATH,
 // and returns the arguments the fake was called with.
-func runHookCommand(t *testing.T, cmd string, cell string) string {
+func runHookCommand(t *testing.T, cmd string, cellName string) string {
 	t.Helper()
 	dir := t.TempDir()
 	calls := filepath.Join(dir, "calls")
@@ -393,7 +394,7 @@ func runHookCommand(t *testing.T, cmd string, cell string) string {
 		t.Fatal(err)
 	}
 	run := exec.Command("sh", "-c", cmd)
-	run.Env = append(os.Environ(), "PATH="+dir, "PARACELL_CELL="+cell, "PARACELL_TEST_CALLS="+calls)
+	run.Env = append(os.Environ(), "PATH="+dir, "PARACELL_CELL="+cellName, "PARACELL_TEST_CALLS="+calls)
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("hook command failed: %v: %s", err, out)
 	}
@@ -409,7 +410,7 @@ func runHookCommand(t *testing.T, cmd string, cell string) string {
 
 func install(t *testing.T, path string) {
 	t.Helper()
-	if err := (ClaudeSettingsAdapter{Path: path}).InstallStatusHooks(context.Background(), domain.AgentStatusHooks()); err != nil {
+	if err := (ClaudeSettingsAdapter{Path: path}).InstallStatusHooks(context.Background(), agent.AgentStatusHooks()); err != nil {
 		t.Fatalf("InstallStatusHooksでエラーが返った: %v", err)
 	}
 }
@@ -508,7 +509,7 @@ func TestClaudeSettingsは既存の内容を残してpermissionsのallowにComma
 		t.Fatal(err)
 	}
 	adapter := NewClaudeSettingsAdapter(path)
-	if err := adapter.AllowCommands(context.Background(), domain.AgentAllowedCommands()); err != nil {
+	if err := adapter.AllowCommands(context.Background(), agent.AgentAllowedCommands()); err != nil {
 		t.Fatal(err)
 	}
 	want := `{
@@ -533,7 +534,7 @@ func TestClaudeSettingsは既存の内容を残してpermissionsのallowにComma
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := adapter.AllowCommands(context.Background(), domain.AgentAllowedCommands()); err != nil {
+	if err := adapter.AllowCommands(context.Background(), agent.AgentAllowedCommands()); err != nil {
 		t.Fatal(err)
 	}
 	again, err := os.Stat(path)
@@ -547,7 +548,7 @@ func TestClaudeSettingsは既存の内容を残してpermissionsのallowにComma
 
 func TestClaudeSettingsはファイルがないとpermissionsだけのファイルを作る(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".claude", "settings.json")
-	if err := NewClaudeSettingsAdapter(path).AllowCommands(context.Background(), domain.AgentAllowedCommands()); err != nil {
+	if err := NewClaudeSettingsAdapter(path).AllowCommands(context.Background(), agent.AgentAllowedCommands()); err != nil {
 		t.Fatal(err)
 	}
 	var settings struct {
@@ -572,7 +573,7 @@ func TestClaudeSettingsはallowが配列でなければ書き換えない(t *tes
 	if err := os.WriteFile(path, []byte(`{"permissions": {"allow": "x"}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := NewClaudeSettingsAdapter(path).AllowCommands(context.Background(), domain.AgentAllowedCommands()); err == nil {
+	if err := NewClaudeSettingsAdapter(path).AllowCommands(context.Background(), agent.AgentAllowedCommands()); err == nil {
 		t.Fatal("no error")
 	}
 	if data, _ := os.ReadFile(path); string(data) != `{"permissions": {"allow": "x"}}` {

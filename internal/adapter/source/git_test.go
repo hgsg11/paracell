@@ -11,14 +11,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 func TestCreateSourceは複数RepositoryのWorktreeを作る(t *testing.T) {
 	runner := newFakeRunner()
-	resources := []domain.SourceResource{
-		domain.NewSourceResource(".", ".paracell/cells/42/source", "main", "feat/42"),
-		domain.NewSourceResource("api", ".paracell/cells/42/source/api", "main", "feat/42"),
+	resources := []cell.SourceResource{
+		cell.NewSourceResource(".", ".paracell/cells/42/source", "main", "feat/42"),
+		cell.NewSourceResource("api", ".paracell/cells/42/source/api", "main", "feat/42"),
 	}
 	for _, resource := range resources {
 		if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), resource); err != nil {
@@ -34,7 +34,7 @@ func TestCreateSourceはOriginがあればWorktree作成前にFetchする(t *tes
 	runner := newFakeRunner()
 	runner.outputs["git -C /project remote"] = "upstream\norigin"
 
-	if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), domain.NewSourceResource(".", "cell", "origin/main", "feat/42")); err != nil {
+	if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), cell.NewSourceResource(".", "cell", "origin/main", "feat/42")); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -52,7 +52,7 @@ func TestCreateSourceはOriginがなければFetchしない(t *testing.T) {
 	runner := newFakeRunner()
 	runner.outputs["git -C /project remote"] = "upstream"
 
-	if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), domain.NewSourceResource(".", "cell", "main", "feat/42")); err != nil {
+	if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), cell.NewSourceResource(".", "cell", "main", "feat/42")); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range runner.runCalls {
@@ -68,7 +68,7 @@ func TestCreateSourceはFetchが失敗したらWorktreeを作らずエラーを�
 	fetchErr := errors.New("could not read from remote repository")
 	runner.errors["git -C /project fetch origin"] = fetchErr
 
-	err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), domain.NewSourceResource(".", "cell", "main", "feat/42"))
+	err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), cell.NewSourceResource(".", "cell", "main", "feat/42"))
 	if !errors.Is(err, fetchErr) {
 		t.Fatalf("err = %v", err)
 	}
@@ -84,7 +84,7 @@ func TestCreateSourceはローカルBranchがあればそのBranchのWorktreeを
 	runner.found["refs/heads/feat/42"] = true
 	runner.found["refs/remotes/origin/feat/42"] = true
 
-	if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), domain.NewSourceResource(".", "cell", "main", "feat/42")); err != nil {
+	if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), cell.NewSourceResource(".", "cell", "main", "feat/42")); err != nil {
 		t.Fatal(err)
 	}
 	assertLastCall(t, runner.runCalls, "git -C /project worktree add /project/cell feat/42")
@@ -94,7 +94,7 @@ func TestCreateSourceはOriginにだけBranchがあれば追跡Branchを作る(t
 	runner := newFakeRunner()
 	runner.found["refs/remotes/origin/feat/42"] = true
 
-	if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), domain.NewSourceResource(".", "cell", "main", "feat/42")); err != nil {
+	if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), cell.NewSourceResource(".", "cell", "main", "feat/42")); err != nil {
 		t.Fatal(err)
 	}
 	assertLastCall(t, runner.runCalls, "git -C /project worktree add --track -b feat/42 /project/cell origin/feat/42")
@@ -112,7 +112,7 @@ func TestCreateSourceはBranchがなければBaseから作る(t *testing.T) {
 	} {
 		t.Run(tt.base, func(t *testing.T) {
 			runner := newFakeRunner()
-			if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), domain.NewSourceResource(".", "cell", tt.base, "feat/42")); err != nil {
+			if err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), cell.NewSourceResource(".", "cell", tt.base, "feat/42")); err != nil {
 				t.Fatal(err)
 			}
 			assertLastCall(t, runner.runCalls, tt.want)
@@ -125,7 +125,7 @@ func TestCreateSourceはBranchの確認に失敗したらエラーを返す(t *t
 	showRefErr := exitError(t, 128)
 	runner.errors["git -C /project show-ref --verify --quiet refs/heads/feat/42"] = showRefErr
 
-	err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), domain.NewSourceResource(".", "cell", "main", "feat/42"))
+	err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), cell.NewSourceResource(".", "cell", "main", "feat/42"))
 	if !errors.Is(err, showRefErr) {
 		t.Fatalf("err = %v", err)
 	}
@@ -137,7 +137,7 @@ func TestCreateSourceは使用中BranchのWorktree作成エラーをそのまま
 	addErr := errors.New("fatal: 'feat/42' is already used by worktree at '/project'")
 	runner.errors["git -C /project worktree add /project/cell feat/42"] = addErr
 
-	err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), domain.NewSourceResource(".", "cell", "main", "feat/42"))
+	err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), cell.NewSourceResource(".", "cell", "main", "feat/42"))
 	if !errors.Is(err, addErr) {
 		t.Fatalf("err = %v", err)
 	}
@@ -213,7 +213,7 @@ func TestCreateSourceはRepositoryのサブディレクトリを指すSourcePath
 	runner := newFakeRunner()
 	runner.outputs["git -C /project/services/api rev-parse --show-toplevel"] = "/project\n"
 
-	err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), domain.NewSourceResource("services/api", ".paracell/cells/42/services/api", "main", "feat/42"))
+	err := (GitSourceAdapter{Runner: runner, Root: "/project"}).CreateSource(context.Background(), cell.NewSourceResource("services/api", ".paracell/cells/42/services/api", "main", "feat/42"))
 	if err == nil || !strings.Contains(err.Error(), "top level") {
 		t.Fatalf("err = %v", err)
 	}
@@ -235,13 +235,13 @@ func TestCreateSourceは本物のRepositoryでトップレベルだけを受け�
 		t.Fatal(err)
 	}
 	adapter := GitSourceAdapter{Runner: execRunner{}, Root: root}
-	if err := adapter.CreateSource(context.Background(), domain.NewSourceResource("sub", ".paracell/cells/42/sub", "current", "feat/42")); err == nil {
+	if err := adapter.CreateSource(context.Background(), cell.NewSourceResource("sub", ".paracell/cells/42/sub", "current", "feat/42")); err == nil {
 		t.Fatal("a subdirectory of a repository was accepted")
 	}
 	if _, err := os.Stat(filepath.Join(root, ".paracell/cells/42/sub")); !os.IsNotExist(err) {
 		t.Fatalf("worktree was created: %v", err)
 	}
-	if err := adapter.CreateSource(context.Background(), domain.NewSourceResource(".", ".paracell/cells/42", "current", "feat/42")); err != nil {
+	if err := adapter.CreateSource(context.Background(), cell.NewSourceResource(".", ".paracell/cells/42", "current", "feat/42")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".paracell/cells/42/.git")); err != nil {

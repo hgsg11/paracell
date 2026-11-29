@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/service"
 )
 
 // QueueStartFailure is a waiting entry whose fork failed, with the reason.
 type QueueStartFailure struct {
-	Entry domain.QueueEntry
+	Entry queue.QueueEntry
 	Err   error
 }
 
@@ -27,14 +29,14 @@ type queueStarter struct {
 // second. A fork that fails after creating the CellGroup leaves it failed, so
 // the entry counts as running until it is abandoned; one that fails before
 // stays waiting and is tried again by the next call.
-func (s queueStarter) StartReleased(ctx context.Context) ([]domain.QueueEntry, []QueueStartFailure, error) {
+func (s queueStarter) StartReleased(ctx context.Context) ([]queue.QueueEntry, []QueueStartFailure, error) {
 	set, err := s.Cells.LoadCells(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	var started []domain.QueueEntry
+	var started []queue.QueueEntry
 	var failures []QueueStartFailure
-	for _, entry := range domain.SelectStartableQueueEntriesService(set.Queue, set.Groups) {
+	for _, entry := range service.SelectStartableQueueEntriesService(set.Queue, set.Groups) {
 		var note *string
 		if entry.Request.Note != "" {
 			value := entry.Request.Note
@@ -55,8 +57,8 @@ func (s queueStarter) StartReleased(ctx context.Context) ([]domain.QueueEntry, [
 // finishCommander moves the resolved Cell to merged or abandoned and removes
 // its Review and the QueueEntry it started from in the same state update. The
 // entries that waited for it are started by the next paracell sync.
-func finishCommander(ctx context.Context, cells CellPort, identifier string, change func(*domain.CommanderCell) error) (domain.CommanderCell, error) {
-	var updated domain.CommanderCell
+func finishCommander(ctx context.Context, cells CellPort, identifier string, change func(*cell.CommanderCell) error) (cell.CommanderCell, error) {
+	var updated cell.CommanderCell
 	if err := cells.UpdateCells(ctx, func(set CellSet) (CellSet, error) {
 		commander, group, err := set.resolve(identifier)
 		if err != nil {
@@ -67,27 +69,22 @@ func finishCommander(ctx context.Context, cells CellPort, identifier string, cha
 		}
 		return set, nil
 	}); err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	return updated, nil
 }
 
-// finishInSet applies change to the Cell and removes its Review and QueueEntry.
-func finishInSet(set *CellSet, commander domain.CommanderCell, group domain.CellGroup, change func(*domain.CommanderCell) error) (domain.CommanderCell, error) {
-	if err := change(&commander); err != nil {
-		return domain.CommanderCell{}, err
+// finishInSet writes the result of FinishCommanderCellService into the set.
+func finishInSet(set *CellSet, commander cell.CommanderCell, group cell.CellGroup, change func(*cell.CommanderCell) error) (cell.CommanderCell, error) {
+	finished, err := service.FinishCommanderCellService(commander, group, set.Reviews, set.Queue, change)
+	if err != nil {
+		return cell.CommanderCell{}, err
 	}
-	if err := set.replaceCommander(commander); err != nil {
-		return domain.CommanderCell{}, err
+	if err := set.replaceCommander(finished.Commander); err != nil {
+		return cell.CommanderCell{}, err
 	}
-	set.removeReview(group.ID)
-	// An entry that is already gone has nothing left to release.
-	if group.QueueEntryID != "" {
-		if err := set.Queue.Remove(group.QueueEntryID); err != nil && !errors.Is(err, domain.ErrNotFound) {
-			return domain.CommanderCell{}, err
-		}
-	}
-	return commander, nil
+	set.Reviews, set.Queue = finished.Reviews, finished.Queue
+	return finished.Commander, nil
 }
 
 func joinStartFailures(failures []QueueStartFailure) error {

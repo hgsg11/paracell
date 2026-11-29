@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 type AnnotateCellInput struct {
@@ -20,9 +21,9 @@ type AnnotateCellUseCase struct {
 
 // Execute sets the note on the CellGroup of the resolved Cell and refreshes the
 // tmux status label. It returns the CellGroup as saved.
-func (u AnnotateCellUseCase) Execute(ctx context.Context, input AnnotateCellInput) (domain.CellGroup, error) {
-	var updated domain.CellGroup
-	var commander domain.CommanderCell
+func (u AnnotateCellUseCase) Execute(ctx context.Context, input AnnotateCellInput) (cell.CellGroup, error) {
+	var updated cell.CellGroup
+	var commander cell.CommanderCell
 	if err := u.Cells.UpdateCells(ctx, func(cells CellSet) (CellSet, error) {
 		found, group, err := cells.resolve(input.Cell)
 		if err != nil {
@@ -37,7 +38,7 @@ func (u AnnotateCellUseCase) Execute(ctx context.Context, input AnnotateCellInpu
 		updated, commander = group, found
 		return cells, nil
 	}); err != nil {
-		return domain.CellGroup{}, err
+		return cell.CellGroup{}, err
 	}
 
 	if u.WorkspaceFactory == nil {

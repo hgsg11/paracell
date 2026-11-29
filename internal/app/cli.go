@@ -22,7 +22,8 @@ import (
 	"github.com/hgsg11/paracell/internal/adapter/system"
 	viewadapter "github.com/hgsg11/paracell/internal/adapter/view"
 	"github.com/hgsg11/paracell/internal/adapter/workspacefile"
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/query"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
@@ -72,7 +73,7 @@ var (
 		uc := usecase.EnterCellUseCase{Cells: cells, WorkspaceFactory: factory}
 		return uc.Execute(ctx, usecase.EnterCellInput{Cell: cellName})
 	}
-	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, template string, prefix string, command string, note *string, root string) (domain.CommanderCell, error) {
+	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, template string, prefix string, command string, note *string, root string) (cell.CommanderCell, error) {
 		uc := usecase.ForkCellUseCase{
 			Config:           cfg,
 			Cells:            cells,
@@ -682,7 +683,7 @@ func undecidedReviews(ctx context.Context, cfg usecase.ConfigPort, cells usecase
 	outcomes, err := (usecase.CheckReviewsUseCase{Config: cfg, Cells: cells, ReviewFactory: factory}).Execute(ctx)
 	var names []string
 	for name, outcome := range outcomes {
-		if outcome == domain.ReviewMixed {
+		if outcome == review.ReviewMixed {
 			names = append(names, name)
 		}
 	}
@@ -702,12 +703,12 @@ func formatVersion() string {
 }
 
 func currentCell(workdir string) (string, error) {
-	cell := os.Getenv("PARACELL_CELL")
-	if cell != "" {
-		return cell, nil
+	name := os.Getenv("PARACELL_CELL")
+	if name != "" {
+		return name, nil
 	}
-	if cell, _, ok := cellForWorkdir(workdir); ok {
-		return cell, nil
+	if name, _, ok := cellForWorkdir(workdir); ok {
+		return name, nil
 	}
 	return "", errors.New("PARACELL_CELL is required")
 }

@@ -7,20 +7,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/queue"
 )
 
 // fakeFiles reports the listed workspace paths as present on disk.
 type fakeFiles map[string]bool
 
-func (f fakeFiles) ExistingPaths(_ context.Context, paths []domain.WorkspacePath) (domain.ExistingPaths, error) {
-	var existing []domain.WorkspacePath
+func (f fakeFiles) ExistingPaths(_ context.Context, paths []queue.WorkspacePath) (queue.ExistingPaths, error) {
+	var existing []queue.WorkspacePath
 	for _, path := range paths {
 		if f[path.Value] {
 			existing = append(existing, path)
 		}
 	}
-	return domain.NewExistingPaths(existing), nil
+	return queue.NewExistingPaths(existing), nil
 }
 
 type queueTestPorts struct {
@@ -78,13 +79,13 @@ func (p queueTestPorts) startedIssues() []string {
 	return issues
 }
 
-func (p queueTestPorts) groupForIssue(issue string) (domain.CellGroup, bool) {
+func (p queueTestPorts) groupForIssue(issue string) (cell.CellGroup, bool) {
 	for _, group := range p.cells.Groups {
 		if group.Issue == issue {
 			return group, true
 		}
 	}
-	return domain.CellGroup{}, false
+	return cell.CellGroup{}, false
 }
 
 func (p queueTestPorts) queuedIssues() []string {
@@ -106,7 +107,7 @@ func TestEnqueueCellはぶつからなければすぐ開始できると返しCel
 	}
 	synced := ports.sync(t)
 	group, ok := ports.groupForIssue("1")
-	if !ok || group.QueueEntryID != output.Entry.ID || group.Creation.Status != domain.CreationReady {
+	if !ok || group.QueueEntryID != output.Entry.ID || group.Creation.Status != cell.CreationReady {
 		t.Fatalf("group = %#v, entry = %#v", group, output.Entry)
 	}
 	if len(synced.Started) != 1 || synced.Started[0].Issue != "1" {
@@ -170,6 +171,23 @@ func TestEnqueueCellは同じissueのエントリやCellがあれば拒否する
 	ports.enqueue(t, EnqueueCellInput{Issue: "2", Template: "feat", Modify: []string{"a.go"}})
 	if _, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "2", Template: "feat", Create: []string{"z.go"}}); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("existing entry: error = %v", err)
+	}
+}
+
+func TestEnqueueCellは同じCell名になる別のissueのエントリがあれば拒否する(t *testing.T) {
+	// Arrange
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, EnqueueCellInput{Issue: "feature / 109", Template: "feat", Modify: []string{"a.go"}})
+
+	// Act
+	_, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "feature-109", Template: "feat", Create: []string{"z.go"}})
+
+	// Assert
+	if err == nil || !strings.Contains(err.Error(), `cell name "feature-109"`) {
+		t.Fatalf("error = %v, want the cell name error", err)
+	}
+	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"feature / 109"}) {
+		t.Fatalf("queue = %#v", got)
 	}
 }
 
@@ -270,7 +288,7 @@ func TestSyncはForkが失敗したエントリを報告しCellGroupがあれば
 		t.Fatalf("output = %#v", output)
 	}
 	group, ok := ports.groupForIssue("1")
-	if !ok || group.Creation.Status != domain.CreationFailed || group.QueueEntryID == "" {
+	if !ok || group.Creation.Status != cell.CreationFailed || group.QueueEntryID == "" {
 		t.Fatalf("group = %#v", group)
 	}
 	ports.createSourceErr = nil
@@ -306,11 +324,11 @@ func TestSyncは開始前に失敗したエントリを次の実行でやり直�
 func TestForkCellはキューの判定に入らない(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 	ports.enqueue(t, EnqueueCellInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
-	cell, err := ports.fork().Execute(context.Background(), ForkCellInput{Issue: "2", Template: "feat"})
+	forked, err := ports.fork().Execute(context.Background(), ForkCellInput{Issue: "2", Template: "feat"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if group := ports.groupOf(t, cell); group.QueueEntryID != "" {
+	if group := ports.groupOf(t, forked); group.QueueEntryID != "" {
 		t.Fatalf("fork set QueueEntryID: %#v", group)
 	}
 	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"1"}) {
