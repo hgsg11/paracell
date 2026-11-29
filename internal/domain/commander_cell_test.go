@@ -125,3 +125,17 @@ func TestEnsureCanBeCleanedはmerge済みか中止のCellだけを許す(t *test
 		}
 	}
 }
+
+// Sync cleans only merged Cells and leaves abandoned ones to a person.
+func TestIsCleanedBySyncはmerge済みのCellだけを対象にする(t *testing.T) {
+	for progress, want := range map[CellProgress]bool{InProgress: false, InReview: false, Merged: true, Abandoned: false} {
+		cell := newTestCommanderCell(t)
+		cell.Progress = progress
+
+		got := cell.IsCleanedBySync()
+
+		if got != want {
+			t.Fatalf("%s: IsCleanedBySync() = %t, want %t", progress, got, want)
+		}
+	}
+}

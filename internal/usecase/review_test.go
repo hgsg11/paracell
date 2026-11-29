@@ -269,6 +269,7 @@ func TestRequestReviewはmergedやcloseを検知してもforkしない(t *testin
 			if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")}); err != nil {
 				t.Fatal(err)
 			}
+			// The waiting review neither forks nor cleans; the Cell stays.
 			if !ports.cells.Commanders[0].Progress.IsTerminal() || len(ports.cells.Groups) != 1 {
 				t.Fatalf("state = %#v", ports.cells)
 			}
@@ -353,7 +354,7 @@ func TestMergeCellはmerge済みのPRをmergeせず残りをmergeしてmergedに
 	if cell.Progress != domain.Merged || len(ports.cells.Reviews) != 0 {
 		t.Fatalf("cell = %#v, reviews = %#v", cell, ports.cells.Reviews)
 	}
-	// 176 is released, but only paracell sync forks it.
+	// 176 is released, but only paracell sync forks it, and 175 is not cleaned.
 	if len(ports.cells.Groups) != 1 || len(ports.cells.Queue.Entries) != 1 || ports.cells.Queue.Entries[0].Issue != "176" {
 		t.Fatalf("groups = %#v, queue = %#v", ports.cells.Groups, ports.cells.Queue)
 	}

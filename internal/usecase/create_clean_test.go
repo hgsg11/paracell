@@ -186,6 +186,10 @@ func newForkCellUseCase(ports *fakePorts) ForkCellUseCase {
 	}
 }
 
+func newCleanCellUseCase(ports *fakePorts) CleanCellUseCase {
+	return CleanCellUseCase{Cells: ports, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
+}
+
 func (f *fakePorts) groupOf(t *testing.T, commander domain.CommanderCell) domain.CellGroup {
 	t.Helper()
 	group, ok := f.cells.group(commander.CellGroupID)
