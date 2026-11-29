@@ -16,8 +16,6 @@ type EnqueueCellInput struct {
 	Prefix   string
 	Command  string
 	Note     *string
-	Modify   []string
-	Create   []string
 }
 
 // EnqueueCellOutput tells the issues of the entries the new one waits for.
@@ -31,11 +29,12 @@ type EnqueueCellUseCase struct {
 	Config ConfigPort
 	Cells  CellPort
 	Files  WorkspaceFilePort
+	Plans  ChangePlanFilePort
 	IDs    IDGenerator
 }
 
-// Execute validates the declaration and adds it to the Queue. It does not
-// start the entry; paracell sync does.
+// Execute reads the declaration of the issue, validates it, and adds it to
+// the Queue. It does not start the entry; paracell sync does.
 func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput) (EnqueueCellOutput, error) {
 	if input.Issue == "" {
 		return EnqueueCellOutput{}, fmt.Errorf("issue is required")
@@ -60,9 +59,13 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	if resolved.Commander == nil {
 		return EnqueueCellOutput{}, fmt.Errorf("template %q does not define a CommanderCell", input.Template)
 	}
-	plan, err := newChangePlan(input.Modify, input.Create)
+	declaration, err := u.Plans.ReadChangePlan(ctx, input.Issue)
 	if err != nil {
 		return EnqueueCellOutput{}, err
+	}
+	plan, err := newChangePlan(declaration.Modify, declaration.Create)
+	if err != nil {
+		return EnqueueCellOutput{}, fmt.Errorf("%s: %w", declaration.Source, err)
 	}
 	note := ""
 	if input.Note != nil {

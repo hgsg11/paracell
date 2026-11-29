@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -14,22 +13,23 @@ import (
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
-func TestQueueコマンドはmodifyとcreateを繰り返し解析できる(t *testing.T) {
-	cmd, err := ParseCommand([]string{"queue", "173", "--modify", "a.go", "--template", "feat", "--create", "b.go", "--modify", "c.go", "--note", "n", "--prefix", "fix", "--command", "run"})
+// The paths come only from the declaration file.
+func TestQueueコマンドはfork系のオプションだけを解析しmodifyとcreateを受け付けない(t *testing.T) {
+	cmd, err := ParseCommand([]string{"queue", "173", "--template", "feat", "--note", "n", "--prefix", "fix", "--command", "run"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd.Kind != CommandQueue || cmd.Issue != "173" || cmd.Template != "feat" || cmd.Prefix != "fix" || cmd.Command != "run" || cmd.Note == nil || *cmd.Note != "n" ||
-		!reflect.DeepEqual(cmd.Modify, []string{"a.go", "c.go"}) || !reflect.DeepEqual(cmd.Create, []string{"b.go"}) {
+	if cmd.Kind != CommandQueue || cmd.Issue != "173" || cmd.Template != "feat" || cmd.Prefix != "fix" || cmd.Command != "run" || cmd.Note == nil || *cmd.Note != "n" {
 		t.Fatalf("cmd = %#v", cmd)
 	}
 	for _, args := range [][]string{
-		{"queue", "173", "--template", "feat"},
+		{"queue", "173", "--template", "feat", "--modify", "a.go"},
+		{"queue", "173", "--template", "feat", "--create", "b.go"},
 		{"queue", "173", "--modify", "a.go"},
-		{"queue", "173", "--template", "feat", "--template", "fix", "--modify", "a.go"},
-		{"queue", "173", "--template", "feat", "--unknown", "x", "--modify", "a.go"},
-		{"queue", "173", "--template", "feat", "--modify"},
-		{"queue", "", "--template", "feat", "--modify", "a.go"},
+		{"queue", "173", "--template"},
+		{"queue", "173", "--template", "feat", "--template", "fix"},
+		{"queue", "173", "--template", "feat", "--unknown", "x"},
+		{"queue", "", "--template", "feat"},
 	} {
 		if _, err := ParseCommand(args); err == nil {
 			t.Fatalf("ParseCommand(%v) accepted", args)
@@ -73,6 +73,15 @@ func TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す(t *t
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writePlan := func(issue string, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, ".paracell", "plans"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".paracell", "plans", issue+".paths"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
 	running := appTestCell("cell-1", "1", "default")
 	running.Group.QueueEntryID = "e1"
@@ -89,14 +98,21 @@ func TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す(t *t
 		t.Fatal(err)
 	}
 
+	// The declaration file is read, comments and blank lines
+	// are skipped, and the file stays after the queue.
+	writePlan("2", "# #2\n\nmodify a.go\ncreate  b.go\n")
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", "2", "--template", "default", "--modify", "a.go", "--create", "b.go", "--note", "second"}, dir)
+		return Run(context.Background(), []string{"queue", "2", "--template", "default", "--note", "second"}, dir)
 	})
 	if err != nil || output != "waiting 2 for 1\n" {
 		t.Fatalf("queue output = %q, err = %v", output, err)
 	}
+	if _, err := os.Stat(filepath.Join(dir, ".paracell", "plans", "2.paths")); err != nil {
+		t.Fatalf("declaration file removed: %v", err)
+	}
+	writePlan("4", "create c.go\n")
 	output, err = captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", "4", "--template", "default", "--create", "c.go"}, dir)
+		return Run(context.Background(), []string{"queue", "4", "--template", "default"}, dir)
 	})
 	if err != nil || output != "ready 4 (paracell sync starts it)\n" {
 		t.Fatalf("queue ready output = %q, err = %v", output, err)
@@ -104,10 +120,31 @@ func TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す(t *t
 	if err := Run(context.Background(), []string{"dequeue", "4"}, dir); err != nil {
 		t.Fatal(err)
 	}
+	writePlan("3", "modify missing.go\ncreate a.go\n")
 	if _, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", "3", "--template", "default", "--modify", "missing.go", "--create", "a.go"}, dir)
+		return Run(context.Background(), []string{"queue", "3", "--template", "default"}, dir)
 	}); err == nil || !strings.Contains(err.Error(), `modify "missing.go"`) || !strings.Contains(err.Error(), `create "a.go"`) {
 		t.Fatalf("invalid queue error = %v", err)
+	}
+	// Without the declaration file, the error tells where to write and how.
+	if _, err := captureStdout(func() error {
+		return Run(context.Background(), []string{"queue", "5", "--template", "default"}, dir)
+	}); err == nil || !strings.Contains(err.Error(), ".paracell/plans/5.paths") || !strings.Contains(err.Error(), "modify ") {
+		t.Fatalf("missing declaration error = %v", err)
+	}
+	// A malformed line names the file and line, and nothing is queued.
+	writePlan("6", "modify d.go\nedit e.go\n")
+	if _, err := captureStdout(func() error {
+		return Run(context.Background(), []string{"queue", "6", "--template", "default"}, dir)
+	}); err == nil || !strings.Contains(err.Error(), ".paracell/plans/6.paths:2:") {
+		t.Fatalf("malformed declaration error = %v", err)
+	}
+	// A file without any declaration is rejected with its path, and nothing is queued.
+	writePlan("7", "# nothing yet\n")
+	if _, err := captureStdout(func() error {
+		return Run(context.Background(), []string{"queue", "7", "--template", "default"}, dir)
+	}); err == nil || !strings.Contains(err.Error(), ".paracell/plans/7.paths") {
+		t.Fatalf("empty declaration error = %v", err)
 	}
 
 	output, err = captureStdout(func() error { return Run(context.Background(), []string{"planned", "b"}, dir) })

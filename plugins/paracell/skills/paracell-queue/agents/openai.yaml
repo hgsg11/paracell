@@ -1,4 +1,4 @@
 interface:
   display_name: "Paracell Queue"
-  short_description: "Queue approved development tickets without a person in the loop"
-  default_prompt: "Use $paracell-queue to queue this approved development ticket without asking questions."
+  short_description: "Declare files in .paracell/plans and queue approved tickets unattended"
+  default_prompt: "Use $paracell-queue to write the declaration file and queue this approved development ticket without asking questions."
