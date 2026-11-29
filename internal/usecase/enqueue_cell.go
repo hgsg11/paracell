@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 type EnqueueCellInput struct {
@@ -21,7 +23,7 @@ type EnqueueCellInput struct {
 // EnqueueCellOutput tells the issues of the entries the new one waits for.
 // Without any, the next paracell sync starts it.
 type EnqueueCellOutput struct {
-	Entry     domain.QueueEntry
+	Entry     queue.QueueEntry
 	BlockedBy []string
 }
 
@@ -45,13 +47,13 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	}
 	prefix := input.Prefix
 	if prefix == "" {
-		prefix = domain.FeatPrefix
+		prefix = template.FeatPrefix
 	}
 	if _, err := cfg.BranchPrefix(prefix); err != nil {
 		return EnqueueCellOutput{}, err
 	}
-	name := domain.NewCellName(input.Issue)
-	resolved, err := cfg.Resolve(input.Template, domain.NewTemplateVars(input.Issue, name.Value, cfg.ProjectName, input.Command))
+	name := cell.NewCellName(input.Issue)
+	resolved, err := cfg.Resolve(input.Template, template.NewTemplateVars(input.Issue, name.Value, cfg.ProjectName, input.Command))
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
@@ -64,11 +66,11 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	}
 	note := ""
 	if input.Note != nil {
-		if note, err = domain.NormalizeCellNote(*input.Note); err != nil {
+		if note, err = cell.NormalizeCellNote(*input.Note); err != nil {
 			return EnqueueCellOutput{}, err
 		}
 	}
-	request, err := domain.NewForkRequest(input.Template, input.Prefix, input.Command, note)
+	request, err := queue.NewForkRequest(input.Template, input.Prefix, input.Command, note, cell.NormalizeCellNote)
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
@@ -79,10 +81,10 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	entryID := u.IDs.NewID()
 	var output EnqueueCellOutput
 	if err := u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
-		if err := domain.EnsureCommanderCellUniqueService(latest.Groups, input.Issue, name); err != nil {
+		if err := cell.EnsureCommanderCellUniqueService(latest.Groups, input.Issue, name); err != nil {
 			return CellSet{}, err
 		}
-		entry, err := latest.Queue.Enqueue(entryID, input.Issue, plan, request, existing)
+		entry, err := latest.Queue.Enqueue(entryID, input.Issue, cell.CellNameOf, plan, request, existing)
 		if err != nil {
 			return CellSet{}, err
 		}
@@ -97,12 +99,12 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	return output, nil
 }
 
-func newChangePlan(modify []string, create []string) (domain.ChangePlan, error) {
+func newChangePlan(modify []string, create []string) (queue.ChangePlan, error) {
 	var errs error
-	toPaths := func(values []string) []domain.WorkspacePath {
-		paths := make([]domain.WorkspacePath, 0, len(values))
+	toPaths := func(values []string) []queue.WorkspacePath {
+		paths := make([]queue.WorkspacePath, 0, len(values))
 		for _, value := range values {
-			path, err := domain.NewWorkspacePath(value)
+			path, err := queue.NewWorkspacePath(value)
 			if err != nil {
 				errs = errors.Join(errs, err)
 				continue
@@ -113,7 +115,7 @@ func newChangePlan(modify []string, create []string) (domain.ChangePlan, error) 
 	}
 	modifyPaths, createPaths := toPaths(modify), toPaths(create)
 	if errs != nil {
-		return domain.ChangePlan{}, errs
+		return queue.ChangePlan{}, errs
 	}
-	return domain.NewChangePlan(modifyPaths, createPaths)
+	return queue.NewChangePlan(modifyPaths, createPaths)
 }

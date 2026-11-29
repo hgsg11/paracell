@@ -13,7 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/agent"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 const (
@@ -33,7 +34,7 @@ func NewClaudeSettingsAdapter(path string) ClaudeSettingsAdapter {
 	return ClaudeSettingsAdapter{Path: path}
 }
 
-func (a ClaudeSettingsAdapter) InstallStatusHooks(ctx context.Context, hooks []domain.AgentStatusHook) error {
+func (a ClaudeSettingsAdapter) InstallStatusHooks(ctx context.Context, hooks []agent.AgentStatusHook) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -162,7 +163,7 @@ func removeIfExists(path string) error {
 
 // addStatusHook appends the hook to its event unless a command hook with the
 // same command is already there. It reports whether the settings changed.
-func addStatusHook(root *jsonObject, hook domain.AgentStatusHook) (bool, error) {
+func addStatusHook(root *jsonObject, hook agent.AgentStatusHook) (bool, error) {
 	event, err := claudeEvent(hook.Trigger)
 	if err != nil {
 		return false, err
@@ -233,11 +234,11 @@ func newCommandEntry(cmd string) *jsonObject {
 }
 
 // claudeEvent maps an agent-independent trigger to a Claude Code hook event.
-func claudeEvent(trigger domain.AgentTrigger) (string, error) {
+func claudeEvent(trigger agent.AgentTrigger) (string, error) {
 	switch trigger {
-	case domain.TurnStarted:
+	case agent.TurnStarted:
 		return "UserPromptSubmit", nil
-	case domain.TurnFinished:
+	case agent.TurnFinished:
 		return "Stop", nil
 	default:
 		return "", fmt.Errorf("unsupported agent trigger %q", trigger)
@@ -246,9 +247,9 @@ func claudeEvent(trigger domain.AgentTrigger) (string, error) {
 
 // command returns the shell command for a status. Outside a Cell
 // (PARACELL_CELL is empty) it does nothing and exits 0.
-func command(status domain.CellStatus) (string, error) {
+func command(status cell.CellStatus) (string, error) {
 	switch status {
-	case domain.Pending, domain.Ready:
+	case cell.Pending, cell.Ready:
 		return `[ -z "$PARACELL_CELL" ] || paracell ` + string(status), nil
 	default:
 		return "", fmt.Errorf("unsupported status %q", status)

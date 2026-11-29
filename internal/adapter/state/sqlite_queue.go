@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/queue"
 )
 
 const (
@@ -36,40 +37,40 @@ var queueSchema = []string{
 }
 
 // loadQueue reads every QueueEntry in Sequence order and restores the Queue.
-func loadQueue(ctx context.Context, queryer stateQueryer) (domain.Queue, error) {
+func loadQueue(ctx context.Context, queryer stateQueryer) (queue.Queue, error) {
 	rows, err := queryer.QueryContext(ctx, "SELECT id, issue, sequence, template, prefix, command, note FROM queue_entries ORDER BY sequence")
 	if err != nil {
-		return domain.Queue{}, fmt.Errorf("query queue entries: %w", err)
+		return queue.Queue{}, fmt.Errorf("query queue entries: %w", err)
 	}
-	var raw []domain.RestoredQueueEntry
+	var raw []queue.RestoredQueueEntry
 	index := map[string]int{}
 	for rows.Next() {
-		var entry domain.RestoredQueueEntry
+		var entry queue.RestoredQueueEntry
 		if err := rows.Scan(&entry.ID, &entry.Issue, &entry.Sequence, &entry.Template, &entry.Prefix, &entry.Command, &entry.Note); err != nil {
 			rows.Close()
-			return domain.Queue{}, fmt.Errorf("scan queue entry: %w", err)
+			return queue.Queue{}, fmt.Errorf("scan queue entry: %w", err)
 		}
 		index[entry.ID] = len(raw)
 		raw = append(raw, entry)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return domain.Queue{}, fmt.Errorf("iterate queue entries: %w", err)
+		return queue.Queue{}, fmt.Errorf("iterate queue entries: %w", err)
 	}
 	rows.Close()
 	paths, err := queryer.QueryContext(ctx, "SELECT entry_id, kind, path FROM queue_entry_paths ORDER BY entry_id, position")
 	if err != nil {
-		return domain.Queue{}, fmt.Errorf("query queue entry paths: %w", err)
+		return queue.Queue{}, fmt.Errorf("query queue entry paths: %w", err)
 	}
 	defer paths.Close()
 	for paths.Next() {
 		var entryID, kind, path string
 		if err := paths.Scan(&entryID, &kind, &path); err != nil {
-			return domain.Queue{}, fmt.Errorf("scan queue entry path: %w", err)
+			return queue.Queue{}, fmt.Errorf("scan queue entry path: %w", err)
 		}
 		i, ok := index[entryID]
 		if !ok {
-			return domain.Queue{}, fmt.Errorf("queue entry path %q refers to unknown entry %q", path, entryID)
+			return queue.Queue{}, fmt.Errorf("queue entry path %q refers to unknown entry %q", path, entryID)
 		}
 		switch kind {
 		case pathKindModify:
@@ -77,19 +78,19 @@ func loadQueue(ctx context.Context, queryer stateQueryer) (domain.Queue, error) 
 		case pathKindCreate:
 			raw[i].Create = append(raw[i].Create, path)
 		default:
-			return domain.Queue{}, fmt.Errorf("queue entry %q has unsupported path kind %q", entryID, kind)
+			return queue.Queue{}, fmt.Errorf("queue entry %q has unsupported path kind %q", entryID, kind)
 		}
 	}
 	if err := paths.Err(); err != nil {
-		return domain.Queue{}, fmt.Errorf("iterate queue entry paths: %w", err)
+		return queue.Queue{}, fmt.Errorf("iterate queue entry paths: %w", err)
 	}
-	return domain.QueueFactory{}.Restore(raw)
+	return queue.QueueFactory{}.Restore(raw, cell.NormalizeCellNote)
 }
 
 // applyQueueChanges deletes the entries that left the Queue and inserts the new
 // ones. An entry never changes after it is enqueued.
-func applyQueueChanges(ctx context.Context, execer stateExecer, current domain.Queue, next domain.Queue) error {
-	currentByID := make(map[string]domain.QueueEntry, len(current.Entries))
+func applyQueueChanges(ctx context.Context, execer stateExecer, current queue.Queue, next queue.Queue) error {
+	currentByID := make(map[string]queue.QueueEntry, len(current.Entries))
 	for _, entry := range current.Entries {
 		currentByID[entry.ID] = entry
 	}
@@ -123,7 +124,7 @@ func applyQueueChanges(ctx context.Context, execer stateExecer, current domain.Q
 	return nil
 }
 
-func insertQueueEntry(ctx context.Context, execer stateExecer, entry domain.QueueEntry) error {
+func insertQueueEntry(ctx context.Context, execer stateExecer, entry queue.QueueEntry) error {
 	request := entry.Request
 	if _, err := execer.ExecContext(ctx, "INSERT INTO queue_entries (id, issue, sequence, template, prefix, command, note) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		entry.ID, entry.Issue, entry.Sequence, request.Template, request.Prefix, request.Command, request.Note); err != nil {
@@ -132,7 +133,7 @@ func insertQueueEntry(ctx context.Context, execer stateExecer, entry domain.Queu
 	position := 0
 	for _, group := range []struct {
 		kind  string
-		paths []domain.WorkspacePath
+		paths []queue.WorkspacePath
 	}{{pathKindModify, entry.Plan.Modify}, {pathKindCreate, entry.Plan.Create}} {
 		for _, path := range group.paths {
 			if _, err := execer.ExecContext(ctx, "INSERT INTO queue_entry_paths (entry_id, position, kind, path) VALUES (?, ?, ?, ?)",
@@ -147,12 +148,12 @@ func insertQueueEntry(ctx context.Context, execer stateExecer, entry domain.Queu
 
 // cloneQueue copies the entries and their path lists so that the update
 // callback cannot change the loaded Queue.
-func cloneQueue(queue domain.Queue) domain.Queue {
-	cloned := domain.NewQueue()
-	for _, entry := range queue.Entries {
-		entry.Plan = domain.ChangePlan{
-			Modify: append([]domain.WorkspacePath(nil), entry.Plan.Modify...),
-			Create: append([]domain.WorkspacePath(nil), entry.Plan.Create...),
+func cloneQueue(q queue.Queue) queue.Queue {
+	cloned := queue.NewQueue()
+	for _, entry := range q.Entries {
+		entry.Plan = queue.ChangePlan{
+			Modify: append([]queue.WorkspacePath(nil), entry.Plan.Modify...),
+			Create: append([]queue.WorkspacePath(nil), entry.Plan.Create...),
 		}
 		cloned.Entries = append(cloned.Entries, entry)
 	}

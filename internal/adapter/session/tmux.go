@@ -11,6 +11,7 @@ import (
 
 	"github.com/hgsg11/paracell/internal/adapter/system"
 	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 type TmuxAdapter struct {
@@ -56,7 +57,7 @@ func currentServerSocket() string {
 // locateCellSocket returns the socket holding the cell session: the project's
 // dedicated server, or "" for a cell created on the default server before the
 // dedicated server existed. Unknown sessions resolve to the dedicated server.
-func (a TmuxAdapter) locateCellSocket(ctx context.Context, resource domain.WorkspaceResource) string {
+func (a TmuxAdapter) locateCellSocket(ctx context.Context, resource cell.WorkspaceResource) string {
 	socket := resource.SocketName()
 	if err := a.run(ctx, socket, "has-session", "-t", "="+resource.Name); err == nil {
 		return socket
@@ -109,10 +110,10 @@ const (
 	paracellDefaultStatusRight = "#{?window_bigger,[#{window_offset_x}#,#{window_offset_y}] ,}" + paracellClockFormat
 )
 
-func (a TmuxAdapter) CreateWorkspace(ctx context.Context, resource domain.WorkspaceResource) (returnErr error) {
+func (a TmuxAdapter) CreateWorkspace(ctx context.Context, resource cell.WorkspaceResource) (returnErr error) {
 	socket := resource.SocketName()
 	if len(resource.Windows) > 0 {
-		windows := make([]domain.WorkspaceWindow, len(resource.Windows))
+		windows := make([]cell.WorkspaceWindow, len(resource.Windows))
 		for i, window := range resource.Windows {
 			window.Name = windowNameWithoutWorkspaceLabel(window.Name, resource.DisplayLabel)
 			windows[i] = window
@@ -145,7 +146,7 @@ func (a TmuxAdapter) CreateWorkspace(ctx context.Context, resource domain.Worksp
 	return a.configureCellWorkspace(ctx, socket, resource)
 }
 
-func (a TmuxAdapter) cleanupFailedCreation(ctx context.Context, socket string, resource domain.WorkspaceResource, returnErr *error) {
+func (a TmuxAdapter) cleanupFailedCreation(ctx context.Context, socket string, resource cell.WorkspaceResource, returnErr *error) {
 	if *returnErr == nil {
 		return
 	}
@@ -154,14 +155,14 @@ func (a TmuxAdapter) cleanupFailedCreation(ctx context.Context, socket string, r
 	}
 }
 
-func (a TmuxAdapter) runWindowCommand(ctx context.Context, socket string, resource domain.WorkspaceResource, window domain.WorkspaceWindow) error {
+func (a TmuxAdapter) runWindowCommand(ctx context.Context, socket string, resource cell.WorkspaceResource, window cell.WorkspaceWindow) error {
 	if window.Command == "" {
 		return nil
 	}
 	return a.run(ctx, socket, "send-keys", "-t", resource.Name+":"+window.Name, window.Command, "Enter")
 }
 
-func (a TmuxAdapter) configureCellWorkspace(ctx context.Context, socket string, resource domain.WorkspaceResource) error {
+func (a TmuxAdapter) configureCellWorkspace(ctx context.Context, socket string, resource cell.WorkspaceResource) error {
 	if err := a.run(ctx, socket, "set-environment", "-t", resource.Name, "PARACELL_CELL", resource.CellName); err != nil {
 		return err
 	}
@@ -178,7 +179,7 @@ func (a TmuxAdapter) configureCellWorkspace(ctx context.Context, socket string, 
 	return a.configureWorkspace(ctx, socket, resource.Name, resource.Project, resource.DisplayLabel, windowTargets)
 }
 
-func (a TmuxAdapter) UpdateStatusLabel(ctx context.Context, resource domain.WorkspaceResource) error {
+func (a TmuxAdapter) UpdateStatusLabel(ctx context.Context, resource cell.WorkspaceResource) error {
 	socket := a.locateCellSocket(ctx, resource)
 	err := a.run(ctx, socket, "set-option", "-t", resource.Name, "@paracell-status-label", resource.DisplayLabel)
 	if err == nil {
@@ -297,11 +298,11 @@ func (a TmuxAdapter) normalizeWindowNames(ctx context.Context, socket string, ta
 	return windowTargets, nil
 }
 
-func (a TmuxAdapter) CleanWorkspace(ctx context.Context, resource domain.WorkspaceResource) error {
+func (a TmuxAdapter) CleanWorkspace(ctx context.Context, resource cell.WorkspaceResource) error {
 	return a.killSession(ctx, a.locateCellSocket(ctx, resource), resource)
 }
 
-func (a TmuxAdapter) killSession(ctx context.Context, socket string, resource domain.WorkspaceResource) error {
+func (a TmuxAdapter) killSession(ctx context.Context, socket string, resource cell.WorkspaceResource) error {
 	err := a.run(ctx, socket, "kill-session", "-t", resource.Name)
 	if err == nil {
 		return nil
@@ -312,7 +313,7 @@ func (a TmuxAdapter) killSession(ctx context.Context, socket string, resource do
 	return err
 }
 
-func (a TmuxAdapter) EnterWorkspace(ctx context.Context, resource domain.WorkspaceResource) error {
+func (a TmuxAdapter) EnterWorkspace(ctx context.Context, resource cell.WorkspaceResource) error {
 	args, err := a.EnterArgs(ctx, resource)
 	if err != nil {
 		return err
@@ -322,7 +323,7 @@ func (a TmuxAdapter) EnterWorkspace(ctx context.Context, resource domain.Workspa
 
 // EnterArgs prepares the cell session and returns the tmux arguments that move
 // the current terminal to it.
-func (a TmuxAdapter) EnterArgs(ctx context.Context, resource domain.WorkspaceResource) ([]string, error) {
+func (a TmuxAdapter) EnterArgs(ctx context.Context, resource cell.WorkspaceResource) ([]string, error) {
 	socket := a.locateCellSocket(ctx, resource)
 	if err := a.configureCellWorkspace(ctx, socket, resource); err != nil {
 		return nil, err
@@ -331,7 +332,7 @@ func (a TmuxAdapter) EnterArgs(ctx context.Context, resource domain.WorkspaceRes
 }
 
 // EnterCommand is EnterArgs as a command for callers that run it themselves (the TUI).
-func (a TmuxAdapter) EnterCommand(ctx context.Context, resource domain.WorkspaceResource) (*exec.Cmd, error) {
+func (a TmuxAdapter) EnterCommand(ctx context.Context, resource cell.WorkspaceResource) (*exec.Cmd, error) {
 	args, err := a.EnterArgs(ctx, resource)
 	if err != nil {
 		return nil, err
@@ -339,7 +340,7 @@ func (a TmuxAdapter) EnterCommand(ctx context.Context, resource domain.Workspace
 	return exec.CommandContext(ctx, "tmux", args...), nil
 }
 
-func (a TmuxAdapter) PrepareWorkspace(ctx context.Context, resource domain.WorkspaceResource) error {
+func (a TmuxAdapter) PrepareWorkspace(ctx context.Context, resource cell.WorkspaceResource) error {
 	return a.configureCellWorkspace(ctx, a.locateCellSocket(ctx, resource), resource)
 }
 
@@ -391,5 +392,5 @@ func (a TmuxAdapter) configureRootWorkspace(ctx context.Context, name string) er
 }
 
 func rootWorkspaceName(project string) string {
-	return domain.RootWorkspaceName(project)
+	return cell.RootWorkspaceName(project)
 }

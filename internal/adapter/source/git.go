@@ -10,6 +10,7 @@ import (
 
 	"github.com/hgsg11/paracell/internal/adapter/system"
 	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 const originRemote = "origin"
@@ -23,7 +24,7 @@ func NewGitSourceAdapter(runner system.Runner, root string) GitSourceAdapter {
 	return GitSourceAdapter{Runner: runner, Root: root}
 }
 
-func (a GitSourceAdapter) CreateSource(ctx context.Context, source domain.SourceResource) error {
+func (a GitSourceAdapter) CreateSource(ctx context.Context, source cell.SourceResource) error {
 	if err := a.ensureTopLevel(ctx, source); err != nil {
 		return err
 	}
@@ -36,7 +37,7 @@ func (a GitSourceAdapter) CreateSource(ctx context.Context, source domain.Source
 // ensureTopLevel rejects a source path that is a subdirectory of a repository.
 // The worktree of the whole repository would be placed at that path, so the
 // Cell directory would no longer mirror the workspace.
-func (a GitSourceAdapter) ensureTopLevel(ctx context.Context, source domain.SourceResource) error {
+func (a GitSourceAdapter) ensureTopLevel(ctx context.Context, source cell.SourceResource) error {
 	output, err := a.Runner.Output(ctx, "git", append(a.gitArgs(source), "rev-parse", "--show-toplevel")...)
 	if err != nil {
 		return fmt.Errorf("source path %q is not a git repository: %w", source.RepositoryPath, err)
@@ -58,7 +59,7 @@ func canonicalPath(path string) string {
 	return filepath.Clean(path)
 }
 
-func (a GitSourceAdapter) fetch(ctx context.Context, source domain.SourceResource) error {
+func (a GitSourceAdapter) fetch(ctx context.Context, source cell.SourceResource) error {
 	ok, err := a.hasOrigin(ctx, source)
 	if err != nil || !ok {
 		return err
@@ -66,7 +67,7 @@ func (a GitSourceAdapter) fetch(ctx context.Context, source domain.SourceResourc
 	return a.Runner.Run(ctx, "git", append(a.gitArgs(source), "fetch", originRemote)...)
 }
 
-func (a GitSourceAdapter) hasOrigin(ctx context.Context, source domain.SourceResource) (bool, error) {
+func (a GitSourceAdapter) hasOrigin(ctx context.Context, source cell.SourceResource) (bool, error) {
 	output, err := a.Runner.Output(ctx, "git", append(a.gitArgs(source), "remote")...)
 	if err != nil {
 		return false, err
@@ -80,7 +81,7 @@ func (a GitSourceAdapter) hasOrigin(ctx context.Context, source domain.SourceRes
 }
 
 // hasRef reports whether ref exists. show-ref exits 1 only when the ref is missing.
-func (a GitSourceAdapter) hasRef(ctx context.Context, source domain.SourceResource, ref string) (bool, error) {
+func (a GitSourceAdapter) hasRef(ctx context.Context, source cell.SourceResource, ref string) (bool, error) {
 	err := a.Runner.Run(ctx, "git", append(a.gitArgs(source), "show-ref", "--verify", "--quiet", ref)...)
 	if err == nil {
 		return true, nil
@@ -92,7 +93,7 @@ func (a GitSourceAdapter) hasRef(ctx context.Context, source domain.SourceResour
 	return false, err
 }
 
-func (a GitSourceAdapter) addWorktree(ctx context.Context, source domain.SourceResource) error {
+func (a GitSourceAdapter) addWorktree(ctx context.Context, source cell.SourceResource) error {
 	args := append(a.gitArgs(source), "worktree", "add")
 	local, err := a.hasRef(ctx, source, "refs/heads/"+source.Branch)
 	if err != nil {
@@ -115,14 +116,14 @@ func (a GitSourceAdapter) addWorktree(ctx context.Context, source domain.SourceR
 	return a.Runner.Run(ctx, "git", args...)
 }
 
-func (a GitSourceAdapter) worktreePath(source domain.SourceResource) string {
+func (a GitSourceAdapter) worktreePath(source cell.SourceResource) string {
 	if filepath.IsAbs(source.WorktreePath) || a.Root == "" {
 		return source.WorktreePath
 	}
 	return filepath.Join(a.Root, source.WorktreePath)
 }
 
-func (a GitSourceAdapter) gitArgs(source domain.SourceResource) []string {
+func (a GitSourceAdapter) gitArgs(source cell.SourceResource) []string {
 	repository := source.RepositoryPath
 	if repository == "" {
 		repository = "."
@@ -133,7 +134,7 @@ func (a GitSourceAdapter) gitArgs(source domain.SourceResource) []string {
 	return []string{"-C", repository}
 }
 
-func (a GitSourceAdapter) CleanSource(ctx context.Context, source domain.SourceResource) error {
+func (a GitSourceAdapter) CleanSource(ctx context.Context, source cell.SourceResource) error {
 	args := append(a.gitArgs(source), "worktree", "remove", "--force", a.worktreePath(source))
 	err := a.Runner.Run(ctx, "git", args...)
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "is not a working tree") {

@@ -6,7 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/agent"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 func TestInitは現在のProject情報から設定を作成して保存する(t *testing.T) {
@@ -32,32 +33,32 @@ func TestInitは現在のProject情報から設定を作成して保存する(t 
 	if cfg.ProjectName != "" {
 		t.Fatalf("project.name = %q, want empty", cfg.ProjectName)
 	}
-	if cfg.SourceDriverType != domain.Git {
-		t.Fatalf("providers.source = %q, want %q", cfg.SourceDriverType, domain.Git)
+	if cfg.SourceDriverType != template.Git {
+		t.Fatalf("providers.source = %q, want %q", cfg.SourceDriverType, template.Git)
 	}
-	if cfg.ContainerDriverType != domain.None {
+	if cfg.ContainerDriverType != template.None {
 		t.Fatalf("providers.container = %q, want none", cfg.ContainerDriverType)
 	}
-	if cfg.WorkspaceDriverType != domain.Tmux {
-		t.Fatalf("providers.workspace = %q, want %q", cfg.WorkspaceDriverType, domain.Tmux)
+	if cfg.WorkspaceDriverType != template.Tmux {
+		t.Fatalf("providers.workspace = %q, want %q", cfg.WorkspaceDriverType, template.Tmux)
 	}
-	if cfg.NotificationDriverType != domain.TmuxNotification {
-		t.Fatalf("providers.notifications = %q, want %q", cfg.NotificationDriverType, domain.TmuxNotification)
+	if cfg.NotificationDriverType != template.TmuxNotification {
+		t.Fatalf("providers.notifications = %q, want %q", cfg.NotificationDriverType, template.TmuxNotification)
 	}
 	if len(cfg.Templates) != 1 {
 		t.Fatalf("templates length = %d, want 1", len(cfg.Templates))
 	}
-	template := cfg.Templates[0]
-	if template.Name != "self" {
-		t.Fatalf("template name = %q, want self", template.Name)
+	tmpl := cfg.Templates[0]
+	if tmpl.Name != "self" {
+		t.Fatalf("template name = %q, want self", tmpl.Name)
 	}
-	if template.Commander == nil || len(template.Targets) != 1 || template.Targets[0].Name != "repository" || template.Targets[0].Source == nil || template.Targets[0].Source.Base != "main" {
-		t.Fatalf("template = %#v", template)
+	if tmpl.Commander == nil || len(tmpl.Targets) != 1 || tmpl.Targets[0].Name != "repository" || tmpl.Targets[0].Source == nil || tmpl.Targets[0].Source.Base != "main" {
+		t.Fatalf("template = %#v", tmpl)
 	}
-	if windows := template.Commander.Workspace.Windows; len(windows) != 1 || windows[0].Name != "agent" || windows[0].Command != `claude "{{.Command}}"` {
+	if windows := tmpl.Commander.Workspace.Windows; len(windows) != 1 || windows[0].Name != "agent" || windows[0].Command != `claude "{{.Command}}"` {
 		t.Fatalf("commander windows = %#v", windows)
 	}
-	if cfg.Prefixes[domain.FeatPrefix] != "feat/" || cfg.Prefixes[domain.UpdatePrefix] != "update/" || cfg.Prefixes[domain.FixPrefix] != "fix/" {
+	if cfg.Prefixes[template.FeatPrefix] != "feat/" || cfg.Prefixes[template.UpdatePrefix] != "update/" || cfg.Prefixes[template.FixPrefix] != "fix/" {
 		t.Fatalf("prefixes = %#v", cfg.Prefixes)
 	}
 }
@@ -111,8 +112,8 @@ func TestInitは新しいProjectで設定の保存の後にAgentのHookを入れ
 	if !reflect.DeepEqual(ports.calls, wantCalls) {
 		t.Fatalf("calls = %v, want %v", ports.calls, wantCalls)
 	}
-	if !reflect.DeepEqual(ports.installed, [][]domain.AgentStatusHook{domain.AgentStatusHooks()}) {
-		t.Fatalf("installed hooks = %#v, want one call with %#v", ports.installed, domain.AgentStatusHooks())
+	if !reflect.DeepEqual(ports.installed, [][]agent.AgentStatusHook{agent.AgentStatusHooks()}) {
+		t.Fatalf("installed hooks = %#v, want one call with %#v", ports.installed, agent.AgentStatusHooks())
 	}
 }
 
@@ -167,7 +168,7 @@ type fakeInitPorts struct {
 	initialized   bool
 	initializeErr error
 	installErr    error
-	installed     [][]domain.AgentStatusHook
+	installed     [][]agent.AgentStatusHook
 	allowed       [][]string
 	calls         []string
 }
@@ -177,7 +178,7 @@ func (f *fakeInitPorts) ConfigExists(ctx context.Context) (bool, error) {
 	return f.exists, nil
 }
 
-func (f *fakeInitPorts) SaveConfig(ctx context.Context, cfg domain.Templates) error {
+func (f *fakeInitPorts) SaveConfig(ctx context.Context, cfg template.Templates) error {
 	f.calls = append(f.calls, "SaveConfig")
 	f.saved = true
 	return nil
@@ -195,7 +196,7 @@ func (f *fakeInitPorts) AllowCommands(ctx context.Context, commands []string) er
 	return nil
 }
 
-func (f *fakeInitPorts) InstallStatusHooks(ctx context.Context, hooks []domain.AgentStatusHook) error {
+func (f *fakeInitPorts) InstallStatusHooks(ctx context.Context, hooks []agent.AgentStatusHook) error {
 	f.calls = append(f.calls, "InstallStatusHooks")
 	f.installed = append(f.installed, hooks)
 	return f.installErr

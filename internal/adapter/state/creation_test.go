@@ -8,29 +8,30 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
 // creationPorts substitutes external resources while retaining real SQLite persistence.
 type creationPorts struct {
 	usecase.WorkspacePort
-	config      domain.Templates
-	failedStage domain.CreationStage
+	config      template.Templates
+	failedStage cell.CreationStage
 	calls       []string
 	nextID      int
 }
 
-func newCreationPorts(t *testing.T, failedStage domain.CreationStage) *creationPorts {
+func newCreationPorts(t *testing.T, failedStage cell.CreationStage) *creationPorts {
 	t.Helper()
-	source, _ := domain.NewSourceTemplate(".", "main")
-	repository, _ := domain.NewTargetCellSpec("repository", &source, nil)
-	web, _ := domain.NewContainerTemplate("web", domain.Target, nil, nil)
-	target, _ := domain.NewTargetCellSpec("web", nil, []domain.ContainerTemplate{web})
-	dependency, _ := domain.NewDependencyCellSpec("database")
-	commander, _ := domain.NewCommanderCellSpec("workspace", domain.NewWorkspaceTemplate(nil))
-	template, _ := domain.NewUnresolvedTemplate("verify", &commander, []domain.TargetCellSpec{repository, target}, []domain.DependencyCellSpec{dependency})
-	config, err := domain.NewTemplates("verify", []domain.Template{template}, domain.Tmux, domain.Docker, domain.Git, domain.NoNotification, nil, nil)
+	source, _ := template.NewSourceTemplate(".", "main")
+	repository, _ := template.NewTargetCellSpec("repository", &source, nil)
+	web, _ := template.NewContainerTemplate("web", template.Target, nil, nil)
+	target, _ := template.NewTargetCellSpec("web", nil, []template.ContainerTemplate{web})
+	dependency, _ := template.NewDependencyCellSpec("database")
+	commander, _ := template.NewCommanderCellSpec("workspace", template.NewWorkspaceTemplate(nil))
+	tmpl, _ := template.NewUnresolvedTemplate("verify", &commander, []template.TargetCellSpec{repository, target}, []template.DependencyCellSpec{dependency})
+	config, err := template.NewTemplates("verify", []template.Template{tmpl}, template.Tmux, template.Docker, template.Git, template.NoNotification, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,22 +40,22 @@ func newCreationPorts(t *testing.T, failedStage domain.CreationStage) *creationP
 
 func (p *creationPorts) NewID() string { p.nextID++; return fmt.Sprintf("cell-%d", p.nextID) }
 
-func (p *creationPorts) Load(context.Context) (domain.Templates, error)             { return p.config, nil }
-func (p *creationPorts) Source(domain.SourceDriverType) (usecase.SourcePort, error) { return p, nil }
-func (p *creationPorts) Container(domain.ContainerDriverType) (usecase.ContainerPort, error) {
+func (p *creationPorts) Load(context.Context) (template.Templates, error)             { return p.config, nil }
+func (p *creationPorts) Source(template.SourceDriverType) (usecase.SourcePort, error) { return p, nil }
+func (p *creationPorts) Container(template.ContainerDriverType) (usecase.ContainerPort, error) {
 	return p, nil
 }
-func (p *creationPorts) Workspace(domain.WorkspaceDriverType) (usecase.WorkspacePort, error) {
+func (p *creationPorts) Workspace(template.WorkspaceDriverType) (usecase.WorkspacePort, error) {
 	return p, nil
 }
-func (p *creationPorts) CreateSource(context.Context, domain.SourceResource) error {
+func (p *creationPorts) CreateSource(context.Context, cell.SourceResource) error {
 	p.calls = append(p.calls, "source")
-	if p.failedStage == domain.CreationStageSource {
+	if p.failedStage == cell.CreationStageSource {
 		return errors.New("source failed")
 	}
 	return nil
 }
-func (p *creationPorts) CleanSource(context.Context, domain.SourceResource) error {
+func (p *creationPorts) CleanSource(context.Context, cell.SourceResource) error {
 	p.calls = append(p.calls, "clean source")
 	return nil
 }
@@ -66,9 +67,9 @@ func (p *creationPorts) RemoveCellDirectory(context.Context, string) error {
 	p.calls = append(p.calls, "remove cell directory")
 	return nil
 }
-func (p *creationPorts) CreateContainers(_ context.Context, resources domain.ContainerResources) (map[string][]string, error) {
+func (p *creationPorts) CreateContainers(_ context.Context, resources cell.ContainerResources) (map[string][]string, error) {
 	p.calls = append(p.calls, "containers")
-	if p.failedStage == domain.CreationStageContainers {
+	if p.failedStage == cell.CreationStageContainers {
 		return nil, errors.New("containers failed")
 	}
 	networks := make(map[string][]string, len(resources.Items))
@@ -77,24 +78,24 @@ func (p *creationPorts) CreateContainers(_ context.Context, resources domain.Con
 	}
 	return networks, nil
 }
-func (p *creationPorts) CleanContainers(context.Context, domain.ContainerResources) error {
+func (p *creationPorts) CleanContainers(context.Context, cell.ContainerResources) error {
 	p.calls = append(p.calls, "clean containers")
 	return nil
 }
-func (p *creationPorts) CreateWorkspace(context.Context, domain.WorkspaceResource) error {
+func (p *creationPorts) CreateWorkspace(context.Context, cell.WorkspaceResource) error {
 	p.calls = append(p.calls, "workspace")
-	if p.failedStage == domain.CreationStageWorkspace {
+	if p.failedStage == cell.CreationStageWorkspace {
 		return errors.New("workspace failed")
 	}
 	return nil
 }
-func (p *creationPorts) CleanWorkspace(context.Context, domain.WorkspaceResource) error {
+func (p *creationPorts) CleanWorkspace(context.Context, cell.WorkspaceResource) error {
 	p.calls = append(p.calls, "clean workspace")
 	return nil
 }
 
 func TestCellCreationPersistsAllStages(t *testing.T) {
-	for _, failedStage := range []domain.CreationStage{"", domain.CreationStageSource, domain.CreationStageContainers, domain.CreationStageWorkspace} {
+	for _, failedStage := range []cell.CreationStage{"", cell.CreationStageSource, cell.CreationStageContainers, cell.CreationStageWorkspace} {
 		t.Run(string(failedStage), func(t *testing.T) {
 			ctx := context.Background()
 			adapter := NewSQLiteCellAdapter(filepath.Join(t.TempDir(), "state.db"))
@@ -119,7 +120,7 @@ func TestCellCreationPersistsAllStages(t *testing.T) {
 				t.Fatalf("CommanderCell %#v does not refer to CellGroup %#v", saved, group)
 			}
 			if failedStage == "" {
-				if group.Creation != (domain.CellCreation{Status: domain.CreationReady}) || !reflect.DeepEqual(commander, saved) {
+				if group.Creation != (cell.CellCreation{Status: cell.CreationReady}) || !reflect.DeepEqual(commander, saved) {
 					t.Fatalf("returned/persisted commander mismatch: %#v / %#v (%#v)", commander, saved, group)
 				}
 				if !reflect.DeepEqual(ports.calls, []string{"source", "containers", "workspace"}) {
@@ -129,11 +130,11 @@ func TestCellCreationPersistsAllStages(t *testing.T) {
 					t.Fatal("container networks not persisted")
 				}
 			} else {
-				want := domain.CellCreation{Status: domain.CreationFailed, FailedStage: failedStage, LastError: string(failedStage) + " failed"}
+				want := cell.CellCreation{Status: cell.CreationFailed, FailedStage: failedStage, LastError: string(failedStage) + " failed"}
 				if group.Creation != want {
 					t.Fatalf("failure not persisted: %#v", group)
 				}
-				if failedStage == domain.CreationStageWorkspace && !reflect.DeepEqual(ports.calls, []string{"source", "containers", "workspace", "clean containers"}) {
+				if failedStage == cell.CreationStageWorkspace && !reflect.DeepEqual(ports.calls, []string{"source", "containers", "workspace", "clean containers"}) {
 					t.Fatalf("rollback calls = %v", ports.calls)
 				}
 			}

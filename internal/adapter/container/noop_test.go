@@ -4,11 +4,11 @@ import (
 	"context"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 func TestNoopAdapterはCreateContainersで何もしない(t *testing.T) {
-	_, err := NoopAdapter{}.CreateContainers(context.Background(), domain.ContainerResources{})
+	_, err := NoopAdapter{}.CreateContainers(context.Background(), cell.ContainerResources{})
 
 	if err != nil {
 		t.Fatalf("CreateContainers error = %v, want nil", err)
@@ -16,7 +16,7 @@ func TestNoopAdapterはCreateContainersで何もしない(t *testing.T) {
 }
 
 func TestNoopAdapterはCleanContainersで何もしない(t *testing.T) {
-	err := NoopAdapter{}.CleanContainers(context.Background(), domain.ContainerResources{})
+	err := NoopAdapter{}.CleanContainers(context.Background(), cell.ContainerResources{})
 
 	if err != nil {
 		t.Fatalf("CleanContainers error = %v, want nil", err)

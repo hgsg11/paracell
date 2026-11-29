@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/query"
 )
 
@@ -26,7 +26,7 @@ func TestListCellViewsは3つの形式の行を一覧の順で読む(t *testing.
 	adapter := newTestAdapter(t)
 	group, commander := persistedTestCell(t, "group-id", "new", "feat/44 api")
 	group.BeginCreation()
-	if err := adapter.SaveCells(ctx, []domain.CellGroup{group}, []domain.CommanderCell{commander}); err != nil {
+	if err := adapter.SaveCells(ctx, []cell.CellGroup{group}, []cell.CommanderCell{commander}); err != nil {
 		t.Fatal(err)
 	}
 	insertRawRow(t, adapter, "cur", "43", 1, 2, currentGroupRecord)
@@ -49,12 +49,12 @@ func TestListCellViewsは作成に失敗したCellだけに失敗段階とエラ
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	failedGroup, failed := persistedTestCell(t, "failed-group", "failed", "42")
-	failedGroup.FailCreation(domain.CreationStageWorkspace, errors.New("tmux failed"))
+	failedGroup.FailCreation(cell.CreationStageWorkspace, errors.New("tmux failed"))
 	if err := failedGroup.SetNote("検証中"); err != nil {
 		t.Fatal(err)
 	}
 	readyGroup, ready := persistedTestCell(t, "ready-group", "ready", "43")
-	if err := adapter.SaveCells(ctx, []domain.CellGroup{failedGroup, readyGroup}, []domain.CommanderCell{failed, ready}); err != nil {
+	if err := adapter.SaveCells(ctx, []cell.CellGroup{failedGroup, readyGroup}, []cell.CommanderCell{failed, ready}); err != nil {
 		t.Fatal(err)
 	}
 	views, err := adapter.ListCellViews(ctx)

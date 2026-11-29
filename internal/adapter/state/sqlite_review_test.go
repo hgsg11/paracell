@@ -7,7 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
@@ -15,14 +16,14 @@ func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と�
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, commander := persistedTestCell(t, "group-1", "commander-1", "175")
-	review, err := domain.NewReview("review-1", group.ID, []domain.PullRequestRef{{TargetCellID: "t-api", Number: "180"}, {TargetCellID: "t-web", Number: "12"}})
+	rev, err := review.NewReview("review-1", group.ID, []review.PullRequestRef{{TargetCellID: "t-api", Number: "180"}, {TargetCellID: "t-web", Number: "12"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
 		set.Groups = append(set.Groups, group)
 		set.Commanders = append(set.Commanders, commander)
-		set.Reviews = append(set.Reviews, review)
+		set.Reviews = append(set.Reviews, rev)
 		return set, nil
 	}); err != nil {
 		t.Fatal(err)
@@ -31,7 +32,7 @@ func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.Reviews) != 1 || !reflect.DeepEqual(loaded.Reviews[0].PullRequests, review.PullRequests) || !loaded.Reviews[0].HandledUntil.IsZero() {
+	if len(loaded.Reviews) != 1 || !reflect.DeepEqual(loaded.Reviews[0].PullRequests, rev.PullRequests) || !loaded.Reviews[0].HandledUntil.IsZero() {
 		t.Fatalf("reviews = %#v", loaded.Reviews)
 	}
 	views, err := adapter.ListCellViews(ctx)
@@ -60,7 +61,7 @@ func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と�
 	}
 
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		set.Reviews[0].PullRequests = []domain.PullRequestRef{{TargetCellID: "t-api", Number: "999"}}
+		set.Reviews[0].PullRequests = []review.PullRequestRef{{TargetCellID: "t-api", Number: "999"}}
 		return set, nil
 	}); err == nil || !strings.Contains(err.Error(), "cannot change") {
 		t.Fatalf("changing pull requests: %v", err)
@@ -79,7 +80,7 @@ func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.Reviews) != 0 || loaded.Commanders[0].Progress != domain.Merged {
+	if len(loaded.Reviews) != 0 || loaded.Commanders[0].Progress != cell.Merged {
 		t.Fatalf("state = %#v", loaded)
 	}
 	views, err = adapter.ListCellViews(ctx)
@@ -95,14 +96,14 @@ func TestSQLiteStateはCellGroupのないReviewと2つ目のReviewを拒否す�
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, commander := persistedTestCell(t, "group-1", "commander-1", "175")
-	newReview := func(id string, groupID string) domain.Review {
-		review, err := domain.NewReview(id, groupID, []domain.PullRequestRef{{TargetCellID: "t", Number: "1"}})
+	newReview := func(id string, groupID string) review.Review {
+		r, err := review.NewReview(id, groupID, []review.PullRequestRef{{TargetCellID: "t", Number: "1"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return review
+		return r
 	}
-	for name, reviews := range map[string][]domain.Review{
+	for name, reviews := range map[string][]review.Review{
 		"unknown group": {newReview("r1", "missing")},
 		"two reviews":   {newReview("r1", group.ID), newReview("r2", group.ID)},
 	} {

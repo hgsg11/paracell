@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 type MergeCellInput struct {
@@ -26,37 +26,37 @@ type MergeCellUseCase struct {
 // removed; the queued Cells it released are started by paracell sync. Running it again after a
 // partial failure merges only the rest. A failed merge leaves the state as it was.
 // It fails with ErrNoReview when the Cell has no Review.
-func (u MergeCellUseCase) Execute(ctx context.Context, input MergeCellInput) (domain.CommanderCell, error) {
+func (u MergeCellUseCase) Execute(ctx context.Context, input MergeCellInput) (cell.CommanderCell, error) {
 	set, err := u.Cells.LoadCells(ctx)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	_, group, err := set.resolve(input.Cell)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	review, ok := set.review(group.ID)
 	if !ok {
-		return domain.CommanderCell{}, fmt.Errorf("cell %s: %w", group.Name().Value, ErrNoReview)
+		return cell.CommanderCell{}, fmt.Errorf("cell %s: %w", group.Name().Value, ErrNoReview)
 	}
 	port, err := reviewPort(ctx, u.Config, u.ReviewFactory)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	pullRequests, err := pullRequestSources(review, reviewSources(group, set.Targets))
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	reports, err := fetchPullRequests(ctx, port, pullRequests)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	method := input.Method
 	if method == "" {
 		method = MergeCommit
 	}
 	if err := mergeOpenPullRequests(ctx, port, pullRequests, reports, method); err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
-	return finishCommander(ctx, u.Cells, group.ID, (*domain.CommanderCell).MarkMerged)
+	return finishCommander(ctx, u.Cells, group.ID, (*cell.CommanderCell).MarkMerged)
 }

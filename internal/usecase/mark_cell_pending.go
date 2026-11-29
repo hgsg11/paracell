@@ -3,7 +3,7 @@ package usecase
 import (
 	"context"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 type MarkCellPendingInput struct {
@@ -15,8 +15,8 @@ type MarkCellPendingUseCase struct {
 	Cells CellPort
 }
 
-func (u MarkCellPendingUseCase) Execute(ctx context.Context, input MarkCellPendingInput) (domain.CommanderCell, error) {
-	commander, _, err := updateCommander(ctx, u.Cells, input.Cell, func(commander *domain.CommanderCell) error {
+func (u MarkCellPendingUseCase) Execute(ctx context.Context, input MarkCellPendingInput) (cell.CommanderCell, error) {
+	commander, _, err := updateCommander(ctx, u.Cells, input.Cell, func(commander *cell.CommanderCell) error {
 		commander.MarkPending()
 		return nil
 	})

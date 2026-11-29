@@ -5,7 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 type ForkCellInput struct {
@@ -28,63 +29,63 @@ type ForkCellUseCase struct {
 	IDs              IDGenerator
 }
 
-func (u ForkCellUseCase) Execute(ctx context.Context, input ForkCellInput) (domain.CommanderCell, error) {
+func (u ForkCellUseCase) Execute(ctx context.Context, input ForkCellInput) (cell.CommanderCell, error) {
 	cfg, err := u.Config.Load(ctx)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	prefixName := input.Prefix
 	if prefixName == "" {
-		prefixName = domain.FeatPrefix
+		prefixName = template.FeatPrefix
 	}
 	branchPrefix, err := cfg.BranchPrefix(prefixName)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	commanderID := u.IDs.NewID()
-	name := domain.NewCellName(input.Issue)
-	resolved, err := cfg.Resolve(input.Template, domain.NewTemplateVars(input.Issue, name.Value, cfg.ProjectName, input.Command))
+	name := cell.NewCellName(input.Issue)
+	resolved, err := cfg.Resolve(input.Template, template.NewTemplateVars(input.Issue, name.Value, cfg.ProjectName, input.Command))
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	if resolved.Commander == nil {
-		return domain.CommanderCell{}, fmt.Errorf("template %q does not define a CommanderCell", input.Template)
+		return cell.CommanderCell{}, fmt.Errorf("template %q does not define a CommanderCell", input.Template)
 	}
 	current, err := u.Cells.LoadCells(ctx)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
-	if err := domain.EnsureCommanderCellUniqueService(current.Groups, input.Issue, name); err != nil {
-		return domain.CommanderCell{}, err
+	if err := cell.EnsureCommanderCellUniqueService(current.Groups, input.Issue, name); err != nil {
+		return cell.CommanderCell{}, err
 	}
-	group, err := domain.NewCellGroup(u.IDs.NewID(), input.Issue, cfg.ProjectName, resolved.Name, cfg.SourceDriverType, cfg.ContainerDriverType, cfg.NotificationDriverType, input.QueueEntryID)
+	group, err := cell.NewCellGroup(u.IDs.NewID(), input.Issue, cfg.ProjectName, resolved.Name, cfg.SourceDriverType, cfg.ContainerDriverType, cfg.NotificationDriverType, input.QueueEntryID)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	if input.Note != nil {
 		if err := group.SetNote(*input.Note); err != nil {
-			return domain.CommanderCell{}, err
+			return cell.CommanderCell{}, err
 		}
 	}
-	commander, targets, dependencies, err := domain.InstantiateCellsService(group, *resolved.Commander, resolved.Targets, resolved.Dependencies, cfg.WorkspaceDriverType, branchPrefix, commanderID, u.IDs)
+	commander, targets, dependencies, err := cell.InstantiateCellsService(group, *resolved.Commander, resolved.Targets, resolved.Dependencies, cfg.WorkspaceDriverType, branchPrefix, commanderID, u.IDs)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	source, err := u.SourceFactory.Source(cfg.SourceDriverType)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	containers, err := u.ContainerFactory.Container(cfg.ContainerDriverType)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	workspace, err := u.WorkspaceFactory.Workspace(cfg.WorkspaceDriverType)
 	if err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	group.BeginCreation()
 	if err := u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
-		if err := domain.EnsureCommanderCellUniqueService(latest.Groups, input.Issue, name); err != nil {
+		if err := cell.EnsureCommanderCellUniqueService(latest.Groups, input.Issue, name); err != nil {
 			return CellSet{}, err
 		}
 		next := NewCellSet(append(latest.Groups, group), append(latest.Commanders, commander), append(latest.Targets, targets...), append(latest.Dependencies, dependencies...))
@@ -93,7 +94,7 @@ func (u ForkCellUseCase) Execute(ctx context.Context, input ForkCellInput) (doma
 		next.Reviews = latest.Reviews
 		return next, nil
 	}); err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	runner := cellCreationRunner{
 		Cells: u.Cells, Source: source, CellDirectory: u.CellDirectory, Containers: containers, Workspace: workspace,
@@ -104,19 +105,19 @@ func (u ForkCellUseCase) Execute(ctx context.Context, input ForkCellInput) (doma
 	// adapter; continue from the persisted snapshot so later saves compare it.
 	var cellSet CellSet
 	if err := runner.reload(ctx, &cellSet); err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	if err := runner.run(ctx, &cellSet); err != nil {
-		return domain.CommanderCell{}, err
+		return cell.CommanderCell{}, err
 	}
 	return commander, nil
 }
 
-func containerTemplates(targets []domain.TargetCellSpec) map[domain.ContainerTemplateKey]domain.ContainerTemplate {
-	templates := make(map[domain.ContainerTemplateKey]domain.ContainerTemplate)
+func containerTemplates(targets []template.TargetCellSpec) map[cell.ContainerTemplateKey]template.ContainerTemplate {
+	templates := make(map[cell.ContainerTemplateKey]template.ContainerTemplate)
 	for _, target := range targets {
 		for _, container := range target.Containers {
-			templates[domain.ContainerTemplateKey{Target: target.Name, Container: container.Name}] = container
+			templates[cell.ContainerTemplateKey{Target: target.Name, Container: container.Name}] = container
 		}
 	}
 	return templates
@@ -128,24 +129,24 @@ type cellCreationRunner struct {
 	CellDirectory      CellDirectoryPort
 	Containers         ContainerPort
 	Workspace          WorkspacePort
-	Group              *domain.CellGroup
-	Commander          *domain.CommanderCell
-	Targets            []domain.TargetCell
-	Dependencies       []domain.DependencyCell
-	ContainerTemplates map[domain.ContainerTemplateKey]domain.ContainerTemplate
+	Group              *cell.CellGroup
+	Commander          *cell.CommanderCell
+	Targets            []cell.TargetCell
+	Dependencies       []cell.DependencyCell
+	ContainerTemplates map[cell.ContainerTemplateKey]template.ContainerTemplate
 	// WorkspaceCopy lists the workspace paths copied into the Cell directory.
 	WorkspaceCopy  []string
 	BeforeTerminal func() error
 }
 
 func (r cellCreationRunner) run(ctx context.Context, cells *CellSet) error {
-	stages := []domain.CreationStage{domain.CreationStageSource, domain.CreationStageContainers, domain.CreationStageWorkspace}
+	stages := []cell.CreationStage{cell.CreationStageSource, cell.CreationStageContainers, cell.CreationStageWorkspace}
 	for _, stage := range stages {
 		if err := r.runStage(ctx, stage); err != nil {
 			rollbackErr := r.rollbackContainers(context.WithoutCancel(ctx), stage)
 			return r.fail(ctx, cells, stage, errors.Join(err, rollbackErr))
 		}
-		if stage == domain.CreationStageWorkspace {
+		if stage == cell.CreationStageWorkspace {
 			if r.BeforeTerminal != nil {
 				if err := r.BeforeTerminal(); err != nil {
 					return r.fail(ctx, cells, stage, err)
@@ -154,7 +155,7 @@ func (r cellCreationRunner) run(ctx context.Context, cells *CellSet) error {
 			r.Group.FinishCreation()
 		}
 		saveCtx := ctx
-		if stage == domain.CreationStageWorkspace && r.BeforeTerminal != nil {
+		if stage == cell.CreationStageWorkspace && r.BeforeTerminal != nil {
 			saveCtx = context.WithoutCancel(ctx)
 		}
 		if err := r.save(saveCtx, cells); err != nil {
@@ -166,26 +167,26 @@ func (r cellCreationRunner) run(ctx context.Context, cells *CellSet) error {
 	return nil
 }
 
-func (r cellCreationRunner) runStage(ctx context.Context, stage domain.CreationStage) error {
+func (r cellCreationRunner) runStage(ctx context.Context, stage cell.CreationStage) error {
 	switch stage {
-	case domain.CreationStageSource:
+	case cell.CreationStageSource:
 		return r.createSources(ctx)
-	case domain.CreationStageContainers:
-		resources := domain.BuildContainerResourcesService(*r.Group, r.Targets, r.Dependencies, r.ContainerTemplates)
+	case cell.CreationStageContainers:
+		resources := cell.BuildContainerResourcesService(*r.Group, r.Targets, r.Dependencies, r.ContainerTemplates)
 		networks, err := r.Containers.CreateContainers(ctx, resources)
 		if err != nil {
 			return err
 		}
-		names := make(map[domain.ContainerTemplateKey]string, len(resources.Items))
+		names := make(map[cell.ContainerTemplateKey]string, len(resources.Items))
 		for _, item := range resources.Items {
-			if item.Mode == domain.Target {
-				names[domain.ContainerTemplateKey{Target: item.Target, Container: item.SourceContainer}] = item.Name
+			if item.Mode == template.Target {
+				names[cell.ContainerTemplateKey{Target: item.Target, Container: item.SourceContainer}] = item.Name
 			}
 		}
 		for i := range r.Targets {
 			for j := range r.Targets[i].Containers {
 				container := r.Targets[i].Containers[j]
-				name := names[domain.ContainerTemplateKey{Target: r.Targets[i].Name, Container: container.SourceContainer}]
+				name := names[cell.ContainerTemplateKey{Target: r.Targets[i].Name, Container: container.SourceContainer}]
 				container.Network = append([]string(nil), networks[name]...)
 			}
 		}
@@ -193,8 +194,8 @@ func (r cellCreationRunner) runStage(ctx context.Context, stage domain.CreationS
 			r.Dependencies[i].Container.Network = append([]string(nil), networks[r.Dependencies[i].Container.SourceContainer]...)
 		}
 		return nil
-	case domain.CreationStageWorkspace:
-		return r.Workspace.CreateWorkspace(ctx, domain.BuildWorkspaceResourceService(*r.Group, r.Commander.Workspace, r.Targets))
+	case cell.CreationStageWorkspace:
+		return r.Workspace.CreateWorkspace(ctx, cell.BuildWorkspaceResourceService(*r.Group, r.Commander.Workspace, r.Targets))
 	default:
 		return fmt.Errorf("unsupported creation stage %q", stage)
 	}
@@ -204,7 +205,7 @@ func (r cellCreationRunner) runStage(ctx context.Context, stage domain.CreationS
 // copies the workspace files over them. A CellGroup without worktrees has no
 // Cell directory, so nothing is copied.
 func (r cellCreationRunner) createSources(ctx context.Context) error {
-	resources := domain.BuildSourceResourcesService(*r.Group, r.Targets)
+	resources := cell.BuildSourceResourcesService(*r.Group, r.Targets)
 	for _, resource := range resources {
 		if err := r.Source.CreateSource(ctx, resource); err != nil {
 			return err
@@ -213,28 +214,28 @@ func (r cellCreationRunner) createSources(ctx context.Context) error {
 	if len(resources) == 0 || len(r.WorkspaceCopy) == 0 {
 		return nil
 	}
-	cellDirectory := domain.BuildCellResourceLayoutService(*r.Group, r.Targets).CellDirectory()
+	cellDirectory := cell.BuildCellResourceLayoutService(*r.Group, r.Targets).CellDirectory()
 	return r.CellDirectory.CopyWorkspaceFiles(ctx, cellDirectory, r.WorkspaceCopy)
 }
 
-func (r cellCreationRunner) rollbackContainers(ctx context.Context, failedStage domain.CreationStage) error {
-	if failedStage != domain.CreationStageWorkspace || r.Group.ResourceDrivers(r.Commander.Workspace.Driver).Container != domain.Docker {
+func (r cellCreationRunner) rollbackContainers(ctx context.Context, failedStage cell.CreationStage) error {
+	if failedStage != cell.CreationStageWorkspace || r.Group.ResourceDrivers(r.Commander.Workspace.Driver).Container != template.Docker {
 		return nil
 	}
-	return ignoreNotFound(r.Containers.CleanContainers(ctx, domain.BuildContainerResourcesService(*r.Group, r.Targets, r.Dependencies, nil)))
+	return ignoreNotFound(r.Containers.CleanContainers(ctx, cell.BuildContainerResourcesService(*r.Group, r.Targets, r.Dependencies, nil)))
 }
 
-func (r cellCreationRunner) cleanupUnpersistedStage(ctx context.Context, stage domain.CreationStage) error {
-	if stage == domain.CreationStageWorkspace {
+func (r cellCreationRunner) cleanupUnpersistedStage(ctx context.Context, stage cell.CreationStage) error {
+	if stage == cell.CreationStageWorkspace {
 		return ignoreNotFound(r.Workspace.CleanWorkspace(ctx, r.Group.WorkspaceResource(r.Commander.Workspace)))
 	}
-	if stage == domain.CreationStageContainers {
-		return ignoreNotFound(r.Containers.CleanContainers(ctx, domain.BuildContainerResourcesService(*r.Group, r.Targets, r.Dependencies, nil)))
+	if stage == cell.CreationStageContainers {
+		return ignoreNotFound(r.Containers.CleanContainers(ctx, cell.BuildContainerResourcesService(*r.Group, r.Targets, r.Dependencies, nil)))
 	}
 	return nil
 }
 
-func (r cellCreationRunner) fail(ctx context.Context, cells *CellSet, stage domain.CreationStage, createErr error) error {
+func (r cellCreationRunner) fail(ctx context.Context, cells *CellSet, stage cell.CreationStage, createErr error) error {
 	r.Group.FailCreation(stage, createErr)
 	if err := r.save(context.WithoutCancel(ctx), cells); err != nil {
 		return errors.Join(createErr, fmt.Errorf("save failed CellGroup: %w", err))
@@ -295,20 +296,20 @@ func (r cellCreationRunner) reload(ctx context.Context, cells *CellSet) error {
 	return nil
 }
 
-func targetByID(targets []domain.TargetCell, id string) domain.TargetCell {
+func targetByID(targets []cell.TargetCell, id string) cell.TargetCell {
 	for _, target := range targets {
 		if target.ID == id {
 			return target
 		}
 	}
-	return domain.TargetCell{}
+	return cell.TargetCell{}
 }
 
-func dependencyByID(dependencies []domain.DependencyCell, id string) domain.DependencyCell {
+func dependencyByID(dependencies []cell.DependencyCell, id string) cell.DependencyCell {
 	for _, dependency := range dependencies {
 		if dependency.ID == id {
 			return dependency
 		}
 	}
-	return domain.DependencyCell{}
+	return cell.DependencyCell{}
 }

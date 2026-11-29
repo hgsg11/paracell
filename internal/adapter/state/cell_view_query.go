@@ -3,7 +3,7 @@ package state
 import (
 	"context"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/query"
 )
 
@@ -37,7 +37,7 @@ func (a SQLiteCellAdapter) ListCellViews(ctx context.Context) ([]query.CellView,
 
 func newCellView(record cellRecord) query.CellView {
 	group := record.CellGroup
-	name := domain.NewCellName(group.Issue).Value
+	name := cell.NewCellName(group.Issue).Value
 	label := group.Note
 	if label == "" {
 		label = name
@@ -47,7 +47,7 @@ func newCellView(record cellRecord) query.CellView {
 		Status: record.Commander.Status, Progress: record.Commander.Progress,
 		CreationStatus: group.Creation.Status,
 	}
-	if group.Creation.Status == string(domain.CreationFailed) {
+	if group.Creation.Status == string(cell.CreationFailed) {
 		view.FailedStage, view.LastError = group.Creation.FailedStage, group.Creation.LastError
 	}
 	return view

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/queue"
 )
 
 func TestExistingPathsはファイルだけをあるとしディレクトリと無いパスを除く(t *testing.T) {
@@ -22,9 +22,9 @@ func TestExistingPathsはファイルだけをあるとしディレクトリと�
 	if err := os.Symlink("missing-target", filepath.Join(root, "link.go")); err != nil {
 		t.Fatal(err)
 	}
-	var paths []domain.WorkspacePath
+	var paths []queue.WorkspacePath
 	for _, value := range []string{"file.go", "dir/nested.go", "dir", "missing.go", "file.go/child.go", "link.go"} {
-		path, err := domain.NewWorkspacePath(value)
+		path, err := queue.NewWorkspacePath(value)
 		if err != nil {
 			t.Fatal(err)
 		}

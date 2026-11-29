@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/hgsg11/paracell/internal/adapter/system"
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
@@ -45,7 +46,7 @@ func (f fakeRunner) Output(_ context.Context, name string, args ...string) (stri
 	return f.outputs[call], f.errors[call]
 }
 
-var source = domain.NewSourceResource("api", ".paracell/cells/175/api", "origin/main", "feat/175")
+var source = cell.NewSourceResource("api", ".paracell/cells/175/api", "origin/main", "feat/175")
 
 const worktree = "/project/.paracell/cells/175/api"
 
@@ -139,7 +140,7 @@ func TestPullRequestは状態と著者ごとの最新レビューとイベント
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Status != (domain.PullRequestStatus{State: domain.PullRequestOpen, Approval: domain.ApprovalApproved}) {
+	if report.Status != (review.PullRequestStatus{State: review.PullRequestOpen, Approval: review.ApprovalApproved}) {
 		t.Fatalf("status = %#v", report.Status)
 	}
 	at := func(hour int) time.Time { return time.Date(2026, 11, 23, hour, 0, 0, 0, time.UTC) }
@@ -160,7 +161,7 @@ func TestPullRequestは状態と著者ごとの最新レビューとイベント
 }
 
 func TestPullRequestは残っているRequestChangesを優先する(t *testing.T) {
-	for state, want := range map[string]domain.PullRequestState{"MERGED": domain.PullRequestMerged, "CLOSED": domain.PullRequestClosed} {
+	for state, want := range map[string]review.PullRequestState{"MERGED": review.PullRequestMerged, "CLOSED": review.PullRequestClosed} {
 		report, err := parsePullRequest(`{"state": "` + state + `", "reviews": [
   {"author": {"login": "alice"}, "state": "APPROVED", "submittedAt": "2026-11-23T01:00:00Z"},
   {"author": {"login": "bob"}, "state": "CHANGES_REQUESTED", "submittedAt": "2026-11-23T02:00:00Z"}
@@ -168,7 +169,7 @@ func TestPullRequestは残っているRequestChangesを優先する(t *testing.T
 		if err != nil {
 			t.Fatal(err)
 		}
-		if report.Status.State != want || report.Status.Approval != domain.ApprovalChangesRequested {
+		if report.Status.State != want || report.Status.Approval != review.ApprovalChangesRequested {
 			t.Fatalf("%s: status = %#v", state, report.Status)
 		}
 	}
@@ -176,7 +177,7 @@ func TestPullRequestは残っているRequestChangesを優先する(t *testing.T
   {"author": {"login": "bob"}, "state": "CHANGES_REQUESTED", "submittedAt": "2026-11-23T01:00:00Z"},
   {"author": {"login": "bob"}, "state": "DISMISSED", "submittedAt": "2026-11-23T02:00:00Z"}
 ], "comments": []}`)
-	if err != nil || report.Status.Approval != domain.ApprovalNone {
+	if err != nil || report.Status.Approval != review.ApprovalNone {
 		t.Fatalf("dismissed: status = %#v, err = %v", report.Status, err)
 	}
 	if _, err := parsePullRequest(`{"state": "DRAFT"}`); err == nil {

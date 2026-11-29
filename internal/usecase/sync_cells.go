@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/review"
 )
 
 // SyncCellsOutput is what one paracell sync changed and what it left to a person.
@@ -21,7 +23,7 @@ type SyncCellsOutput struct {
 	Cleaned     []string
 	CleanFailed []CellCleanFailure
 	// Started are the queued entries forked; Failed those whose fork failed.
-	Started []domain.QueueEntry
+	Started []queue.QueueEntry
 	Failed  []QueueStartFailure
 }
 
@@ -109,13 +111,13 @@ func (u SyncCellsUseCase) reflectReviews(ctx context.Context, output *SyncCellsO
 	checked, checkErr := checkReviews(ctx, port, set)
 	for _, check := range checked {
 		name := check.Group.Name().Value
-		var change func(*domain.CommanderCell) error
+		var change func(*cell.CommanderCell) error
 		switch check.Outcome {
-		case domain.ReviewMerged:
-			change = (*domain.CommanderCell).MarkMerged
-		case domain.ReviewClosed:
-			change = (*domain.CommanderCell).MarkAbandoned
-		case domain.ReviewMixed:
+		case review.ReviewMerged:
+			change = (*cell.CommanderCell).MarkMerged
+		case review.ReviewClosed:
+			change = (*cell.CommanderCell).MarkAbandoned
+		case review.ReviewMixed:
 			output.Undecided = append(output.Undecided, name)
 			continue
 		default:
@@ -129,7 +131,7 @@ func (u SyncCellsUseCase) reflectReviews(ctx context.Context, output *SyncCellsO
 		if !finished {
 			continue
 		}
-		if check.Outcome == domain.ReviewMerged {
+		if check.Outcome == review.ReviewMerged {
 			output.Merged = append(output.Merged, name)
 		} else {
 			output.Abandoned = append(output.Abandoned, name)
@@ -140,7 +142,7 @@ func (u SyncCellsUseCase) reflectReviews(ctx context.Context, output *SyncCellsO
 
 // finishReviewed finishes the Cell like finishCommander, unless its Review is
 // already gone: paracell review, merged, or abandon finished it first.
-func finishReviewed(ctx context.Context, cells CellPort, groupID string, change func(*domain.CommanderCell) error) (bool, error) {
+func finishReviewed(ctx context.Context, cells CellPort, groupID string, change func(*cell.CommanderCell) error) (bool, error) {
 	err := cells.UpdateCells(ctx, func(set CellSet) (CellSet, error) {
 		if _, ok := set.review(groupID); !ok {
 			return CellSet{}, errAlreadyFinished

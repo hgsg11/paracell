@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 type fakeRunner struct {
@@ -77,25 +78,25 @@ func appearanceCalls(target string, project string, label string, windowTargets 
 	return calls
 }
 
-func cellWorkspaceResource(note string, windows []domain.WorkspaceWindow) domain.WorkspaceResource {
+func cellWorkspaceResource(note string, windows []cell.WorkspaceWindow) cell.WorkspaceResource {
 	label := "123"
 	if note != "" {
 		label = note
 	}
-	return domain.NewWorkspaceResource("paracell-myapp-123", "123", "paracell-myapp", label, ".paracell/cells/123/source", windows)
+	return cell.NewWorkspaceResource("paracell-myapp-123", "123", "paracell-myapp", label, ".paracell/cells/123/source", windows)
 }
 
-func namedWorkspaceResource(name string, windows []domain.WorkspaceWindow) domain.WorkspaceResource {
-	return domain.NewWorkspaceResource("paracell-myapp-"+name, name, "paracell-myapp", name, ".paracell/cells/"+name+"/source", windows)
+func namedWorkspaceResource(name string, windows []cell.WorkspaceWindow) cell.WorkspaceResource {
+	return cell.NewWorkspaceResource("paracell-myapp-"+name, name, "paracell-myapp", name, ".paracell/cells/"+name+"/source", windows)
 }
 
 func TestEnterWorkspaceはTMUX外ならattachWorkspaceを使う(t *testing.T) {
 	t.Setenv("TMUX", "")
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner}
-	cell := cellWorkspaceResource("", nil)
+	resource := cellWorkspaceResource("", nil)
 
-	if err := adapter.EnterWorkspace(context.Background(), cell); err != nil {
+	if err := adapter.EnterWorkspace(context.Background(), resource); err != nil {
 		t.Fatalf("EnterWorkspaceでエラーが返った: %v", err)
 	}
 	want := []string{"tmux -L paracell-paracell-myapp has-session -t =paracell-myapp-123"}
@@ -117,10 +118,10 @@ func TestEnterWorkspaceはTMUX外ならattachWorkspaceを使う(t *testing.T) {
 }
 
 func TestUpdateStatusLabelはNoteを優先しWorkspaceなしを識別する(t *testing.T) {
-	cell := cellWorkspaceResource("API実装中", nil)
+	resource := cellWorkspaceResource("API実装中", nil)
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner}
-	if err := adapter.UpdateStatusLabel(context.Background(), cell); err != nil {
+	if err := adapter.UpdateStatusLabel(context.Background(), resource); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -133,7 +134,7 @@ func TestUpdateStatusLabelはNoteを優先しWorkspaceなしを識別する(t *t
 
 	missingCall := "tmux -L paracell-paracell-myapp set-option -t paracell-myapp-123 @paracell-status-label API実装中"
 	runner = &fakeRunner{errors: map[string]error{missingCall: errors.New("can't find session: paracell-myapp-123")}}
-	err := (TmuxAdapter{Runner: runner}).UpdateStatusLabel(context.Background(), cell)
+	err := (TmuxAdapter{Runner: runner}).UpdateStatusLabel(context.Background(), resource)
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("error = %v, want ErrNotFound", err)
 	}
@@ -156,8 +157,8 @@ func TestPrepareWorkspaceはNoteをStatusLabelへ反映する(t *testing.T) {
 	for _, note := range []string{"API実装中", "root", ""} {
 		t.Run(note, func(t *testing.T) {
 			runner := &fakeRunner{}
-			cell := cellWorkspaceResource(note, nil)
-			if err := NewTmuxAdapter(runner, "").PrepareWorkspace(context.Background(), cell); err != nil {
+			resource := cellWorkspaceResource(note, nil)
+			if err := NewTmuxAdapter(runner, "").PrepareWorkspace(context.Background(), resource); err != nil {
 				t.Fatal(err)
 			}
 			label := note
@@ -177,9 +178,9 @@ func TestEnterWorkspaceはResurrect後のWorkspace環境を再設定する(t *te
 	t.Setenv("TMUX", "")
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
-	cell := cellWorkspaceResource("", nil)
+	resource := cellWorkspaceResource("", nil)
 
-	if err := adapter.EnterWorkspace(context.Background(), cell); err != nil {
+	if err := adapter.EnterWorkspace(context.Background(), resource); err != nil {
 		t.Fatalf("EnterWorkspaceでエラーが返った: %v", err)
 	}
 	want := []string{
@@ -252,11 +253,11 @@ func TestCreateWorkspaceは途中失敗時に部分Workspaceを削除して再�
 		"tmux -L paracell-paracell-myapp new-window -t paracell-myapp-123 -n server -c .paracell/cells/123/source": createErr,
 	}}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
-	cell := cellWorkspaceResource("", []domain.WorkspaceWindow{
+	resource := cellWorkspaceResource("", []cell.WorkspaceWindow{
 		{Name: "editor"}, {Name: "server"},
 	})
 
-	err := adapter.CreateWorkspace(context.Background(), cell)
+	err := adapter.CreateWorkspace(context.Background(), resource)
 	if !errors.Is(err, createErr) {
 		t.Fatalf("error = %v", err)
 	}
@@ -272,9 +273,9 @@ func TestEnterWorkspaceはResurrectで復元された全Windowを再設定する
 		"tmux -L paracell-paracell-myapp list-windows -t " + target + " -F #{window_id}\t#{window_name}": "%9\n%10\n",
 	}}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
-	cell := cellWorkspaceResource("", nil)
+	resource := cellWorkspaceResource("", nil)
 
-	if err := adapter.EnterWorkspace(context.Background(), cell); err != nil {
+	if err := adapter.EnterWorkspace(context.Background(), resource); err != nil {
 		t.Fatalf("EnterWorkspaceでエラーが返った: %v", err)
 	}
 	for _, windowID := range []string{"%9", "%10"} {
@@ -304,9 +305,9 @@ func TestEnterWorkspaceはTMUX内ならswitchClientを使う(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/tmux-1000/default,123,0")
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner}
-	cell := cellWorkspaceResource("", nil)
+	resource := cellWorkspaceResource("", nil)
 
-	if err := adapter.EnterWorkspace(context.Background(), cell); err != nil {
+	if err := adapter.EnterWorkspace(context.Background(), resource); err != nil {
 		t.Fatalf("EnterWorkspaceでエラーが返った: %v", err)
 	}
 	want := []string{"tmux -L paracell-paracell-myapp has-session -t =paracell-myapp-123"}
@@ -529,9 +530,9 @@ func TestEnterRootWorkspaceはTMUX内なら環境を更新せずswitchClientを�
 func TestCreateWorkspaceはWindow未指定ならWorkspaceだけ作る(t *testing.T) {
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
-	cell := namedWorkspaceResource("123", nil)
+	resource := namedWorkspaceResource("123", nil)
 
-	if err := adapter.CreateWorkspace(context.Background(), cell); err != nil {
+	if err := adapter.CreateWorkspace(context.Background(), resource); err != nil {
 		t.Fatalf("CreateWorkspaceでエラーが返った: %v", err)
 	}
 	want := []string{
@@ -563,12 +564,12 @@ func TestCreateWorkspaceはWindow未指定ならWorkspaceだけ作る(t *testing
 func TestCreateWorkspaceは指定Windowを作る(t *testing.T) {
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
-	cell := namedWorkspaceResource("123", []domain.WorkspaceWindow{
+	resource := namedWorkspaceResource("123", []cell.WorkspaceWindow{
 		{Name: "123:editor"},
 		{Name: "123:server"},
 	})
 
-	if err := adapter.CreateWorkspace(context.Background(), cell); err != nil {
+	if err := adapter.CreateWorkspace(context.Background(), resource); err != nil {
 		t.Fatalf("CreateWorkspaceでエラーが返った: %v", err)
 	}
 	want := []string{
@@ -603,13 +604,13 @@ func TestCreateWorkspaceは指定Windowを作る(t *testing.T) {
 func TestCreateWorkspaceはWindow作成後にCommandをEnterで実行する(t *testing.T) {
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
-	cell := namedWorkspaceResource("123", []domain.WorkspaceWindow{
+	resource := namedWorkspaceResource("123", []cell.WorkspaceWindow{
 		{Name: "123:editor", Command: "nvim ."},
 		{Name: "server"},
 		{Name: "123:test", Command: "go test ./..."},
 	})
 
-	if err := adapter.CreateWorkspace(context.Background(), cell); err != nil {
+	if err := adapter.CreateWorkspace(context.Background(), resource); err != nil {
 		t.Fatalf("CreateWorkspaceでエラーが返った: %v", err)
 	}
 	want := []string{
@@ -649,14 +650,14 @@ func TestCreateWorkspaceはWindow作成後にCommandをEnterで実行する(t *t
 func TestCreateWorkspaceは複数IssueのPopupBindingをWorkspaceごとに分離する(t *testing.T) {
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
-	cells := []domain.WorkspaceResource{
+	cells := []cell.WorkspaceResource{
 		namedWorkspaceResource("123", nil),
 		namedWorkspaceResource("456", nil),
 	}
 
-	for _, cell := range cells {
-		if err := adapter.CreateWorkspace(context.Background(), cell); err != nil {
-			t.Fatalf("CreateWorkspace(%s)でエラーが返った: %v", cell.Name, err)
+	for _, resource := range cells {
+		if err := adapter.CreateWorkspace(context.Background(), resource); err != nil {
+			t.Fatalf("CreateWorkspace(%s)でエラーが返った: %v", resource.Name, err)
 		}
 	}
 
@@ -680,9 +681,9 @@ func TestCleanWorkspaceは見つからないWorkspaceをnotFound扱いにする(
 		},
 	}
 	adapter := TmuxAdapter{Runner: runner}
-	cell := namedWorkspaceResource("123", nil)
+	resource := namedWorkspaceResource("123", nil)
 
-	err := adapter.CleanWorkspace(context.Background(), cell)
+	err := adapter.CleanWorkspace(context.Background(), resource)
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("error = %v, want domain.ErrNotFound", err)
 	}
@@ -703,7 +704,7 @@ func legacyCellRunner() *fakeRunner {
 func TestCreateWorkspaceは専用serverだけに作りdefaultServerを触らない(t *testing.T) {
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
-	if err := adapter.CreateWorkspace(context.Background(), namedWorkspaceResource("123", []domain.WorkspaceWindow{{Name: "a", Command: "ls"}, {Name: "b"}})); err != nil {
+	if err := adapter.CreateWorkspace(context.Background(), namedWorkspaceResource("123", []cell.WorkspaceWindow{{Name: "a", Command: "ls"}, {Name: "b"}})); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range append(append([]string(nil), runner.calls...), runner.environmentCalls...) {

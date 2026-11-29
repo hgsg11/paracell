@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 const (
@@ -33,7 +33,7 @@ type gatewayInspection struct {
 	NetworkSettings dockerNetworkSettings `json:"NetworkSettings"`
 }
 
-func gatewayLabels(resources domain.ContainerResources, containerName string, role string, bindings map[string][]dockerPortBinding) map[string]string {
+func gatewayLabels(resources cell.ContainerResources, containerName string, role string, bindings map[string][]dockerPortBinding) map[string]string {
 	ports := publishedTCPPorts(bindings)
 	if len(ports) == 0 {
 		return nil
@@ -41,7 +41,7 @@ func gatewayLabels(resources domain.ContainerResources, containerName string, ro
 
 	project := gatewayHostLabel(resources.Project)
 	cellName := gatewayHostLabel(resources.CellName)
-	serviceRole := gatewayHostLabel(domain.SafeResourceName(role, "service"))
+	serviceRole := gatewayHostLabel(cell.SafeResourceName(role, "service"))
 	if project == "" || cellName == "" || serviceRole == "" {
 		return nil
 	}

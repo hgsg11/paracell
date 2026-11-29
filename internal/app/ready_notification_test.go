@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/adapter/state"
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 // prepareNotifierProject writes a project that notifies through a fake
 // terminal-notifier and stores one Cell "123". It returns the file the fake
 // notifier appends its calls to.
-func prepareNotifierProject(t *testing.T, dir string, notifierExitCode int, installNotifier bool) (string, state.SQLiteCellAdapter, domain.CellGroup) {
+func prepareNotifierProject(t *testing.T, dir string, notifierExitCode int, installNotifier bool) (string, state.SQLiteCellAdapter, cell.CellGroup) {
 	t.Helper()
 	t.Setenv("PARACELL_CELL", "123")
 	t.Setenv("PARACELL_ROOT", "")
@@ -35,11 +36,11 @@ func prepareNotifierProject(t *testing.T, dir string, notifierExitCode int, inst
 	if err := os.WriteFile(filepath.Join(dir, "paracell.yaml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	group, err := domain.NewCellGroup("group-cell-1", "123", "myapp", "default", domain.Git, domain.None, domain.TerminalNotifierNotification, "")
+	group, err := cell.NewCellGroup("group-cell-1", "123", "myapp", "default", template.Git, template.None, template.TerminalNotifierNotification, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cell, err := domain.NewCommanderCell("cell-1", group.ID, domain.NewWorkspace(domain.Tmux, nil))
+	commander, err := cell.NewCommanderCell("cell-1", group.ID, cell.NewWorkspace(template.Tmux, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func prepareNotifierProject(t *testing.T, dir string, notifierExitCode int, inst
 		t.Fatal(err)
 	}
 	store := state.NewSQLiteCellAdapter(filepath.Join(dir, ".paracell", "state.db"))
-	if err := store.SaveCells(context.Background(), []domain.CellGroup{group}, []domain.CommanderCell{cell}); err != nil {
+	if err := store.SaveCells(context.Background(), []cell.CellGroup{group}, []cell.CommanderCell{commander}); err != nil {
 		t.Fatal(err)
 	}
 	return calls, store, group
@@ -100,7 +101,7 @@ func TestPendingは通知しない(t *testing.T) {
 		t.Fatalf("pending notified: %v", err)
 	}
 	cells, err := store.LoadCells(context.Background())
-	if err != nil || cells.Commanders[0].Status != domain.Pending {
+	if err != nil || cells.Commanders[0].Status != cell.Pending {
 		t.Fatalf("cells = %#v, %v", cells, err)
 	}
 }

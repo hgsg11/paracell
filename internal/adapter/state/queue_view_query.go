@@ -5,7 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/service"
 	"github.com/hgsg11/paracell/internal/query"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
@@ -23,7 +24,7 @@ func (a SQLiteCellAdapter) ListQueueViews(ctx context.Context) ([]query.QueueVie
 			Issue: entry.Issue, Note: entry.Request.Note, State: query.QueueStateWaiting,
 			Modify: pathValues(entry.Plan.Modify), Create: pathValues(entry.Plan.Create),
 		}
-		if _, running := domain.FindQueueEntryCellGroupService(set.Groups, entry.ID); running {
+		if _, running := service.FindQueueEntryCellGroupService(set.Groups, entry.ID); running {
 			view.State = query.QueueStateRunning
 		} else {
 			for _, blocker := range set.Queue.Blockers(entry.ID) {
@@ -44,7 +45,7 @@ func (a SQLiteCellAdapter) ListPlannedPaths(ctx context.Context, prefix string) 
 	for _, entry := range set.Queue.Entries {
 		for _, kind := range []struct {
 			name  string
-			paths []domain.WorkspacePath
+			paths []queue.WorkspacePath
 		}{{query.PlannedPathModify, entry.Plan.Modify}, {query.PlannedPathCreate, entry.Plan.Create}} {
 			for _, path := range kind.paths {
 				if strings.HasPrefix(path.Value, prefix) {
@@ -69,7 +70,7 @@ func (a SQLiteCellAdapter) loadForQuery(ctx context.Context) (usecase.CellSet, e
 	return loadCells(ctx, db)
 }
 
-func pathValues(paths []domain.WorkspacePath) []string {
+func pathValues(paths []queue.WorkspacePath) []string {
 	values := make([]string, 0, len(paths))
 	for _, path := range paths {
 		values = append(values, path.Value)

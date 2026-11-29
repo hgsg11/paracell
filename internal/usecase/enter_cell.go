@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 type EnterCellInput struct {
@@ -29,7 +29,7 @@ func (u EnterCellUseCase) Execute(ctx context.Context, input EnterCellInput) (*e
 		return nil, err
 	}
 	driver := group.ResourceDrivers(commander.Workspace.Driver).Workspace
-	if driver != domain.Tmux {
+	if driver != template.Tmux {
 		return nil, fmt.Errorf("unsupported session driver %q", driver)
 	}
 	workspace, err := u.WorkspaceFactory.Workspace(driver)

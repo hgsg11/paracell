@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/hgsg11/paracell/internal/adapter/system"
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 type RunSpec struct {
@@ -144,12 +145,12 @@ func dockerResourceName(name string) string {
 
 // normalizeDockerResources lowercases the Docker resources paracell owns. Dependency
 // items keep their name because it refers to an existing Compose service.
-func normalizeDockerResources(resources domain.ContainerResources) domain.ContainerResources {
+func normalizeDockerResources(resources cell.ContainerResources) cell.ContainerResources {
 	normalized := resources
 	normalized.Network = dockerResourceName(resources.Network)
-	normalized.Items = make([]domain.ContainerResource, len(resources.Items))
+	normalized.Items = make([]cell.ContainerResource, len(resources.Items))
 	for i, item := range resources.Items {
-		if item.Mode != domain.Dependency {
+		if item.Mode != template.Dependency {
 			item.Name = dockerResourceName(item.Name)
 		}
 		normalized.Items[i] = item
@@ -159,7 +160,7 @@ func normalizeDockerResources(resources domain.ContainerResources) domain.Contai
 
 // CreateContainers returns the networks of each container keyed by the
 // ContainerResource name the domain built, before Docker normalization.
-func (a DockerCLIAdapter) CreateContainers(ctx context.Context, resources domain.ContainerResources) (networks map[string][]string, returnErr error) {
+func (a DockerCLIAdapter) CreateContainers(ctx context.Context, resources cell.ContainerResources) (networks map[string][]string, returnErr error) {
 	originalNames := make(map[string]string, len(resources.Items))
 	for _, item := range resources.Items {
 		originalNames[dockerResourceName(item.Name)] = item.Name
@@ -188,7 +189,7 @@ func (a DockerCLIAdapter) CreateContainers(ctx context.Context, resources domain
 	}
 	for _, service := range sortedContainerResources(resources.Items) {
 		source := service.SourceContainer
-		if service.Mode == domain.Dependency {
+		if service.Mode == template.Dependency {
 			resolved, err := a.resolveComposeService(ctx, source)
 			if err != nil {
 				return nil, err
@@ -199,12 +200,12 @@ func (a DockerCLIAdapter) CreateContainers(ctx context.Context, resources domain
 		if err != nil {
 			return nil, err
 		}
-		if service.Mode == domain.Dependency {
+		if service.Mode == template.Dependency {
 			networks[source] = sortedNetworkNames(inspection.NetworkSettings.Networks)
 		} else {
 			networks[originalNames[service.Name]] = sortedNetworkNames(inspection.NetworkSettings.Networks)
 		}
-		if service.Mode == domain.Dependency {
+		if service.Mode == template.Dependency {
 			aliases := isolatedNetworkAliases(inspection.NetworkSettings.Networks)
 			if len(aliases) == 0 {
 				return nil, fmt.Errorf("dependency container %q has no usable network aliases", source)
@@ -223,7 +224,7 @@ func (a DockerCLIAdapter) CreateContainers(ctx context.Context, resources domain
 			return nil, err
 		}
 		networkAliases := isolatedNetworkAliases(inspection.NetworkSettings.Networks)
-		networkAliases = appendNetworkAlias(networkAliases, domain.SafeResourceName(source, "service"))
+		networkAliases = appendNetworkAlias(networkAliases, cell.SafeResourceName(source, "service"))
 		labels := map[string]string{
 			composeProjectLabel: network,
 			composeServiceLabel: source,
@@ -290,7 +291,7 @@ func sortedNetworkNames(networks map[string]dockerNetwork) []string {
 	return names
 }
 
-func mergeEnvironment(source []string, overrides []domain.Environment) []string {
+func mergeEnvironment(source []string, overrides []template.Environment) []string {
 	merged := append([]string(nil), source...)
 	if len(overrides) == 0 {
 		return merged
@@ -370,7 +371,7 @@ func (a DockerCLIAdapter) inspectContainer(ctx context.Context, source string) (
 // prepareMounts returns the mounts of a copied container. A mount declared in
 // the template's files replaces the source container's mount at the same path,
 // and its source is relative to the TargetCell's worktree.
-func (a DockerCLIAdapter) prepareMounts(ctx context.Context, volumeScope string, cellDirectory string, service domain.ContainerResource, inspection containerInspection, preparedVolumes map[string]struct{}) ([]string, error) {
+func (a DockerCLIAdapter) prepareMounts(ctx context.Context, volumeScope string, cellDirectory string, service cell.ContainerResource, inspection containerInspection, preparedVolumes map[string]struct{}) ([]string, error) {
 	composeMounts, err := a.resolveComposeMounts(ctx, inspection.Config.Labels)
 	if err != nil {
 		return nil, err
@@ -401,7 +402,7 @@ func (a DockerCLIAdapter) prepareMounts(ctx context.Context, volumeScope string,
 // the same CellGroup that copy the same service share the copied volume, so a
 // volume is copied only once per CreateContainers call; copying it again would
 // overwrite what an already started container wrote.
-func (a DockerCLIAdapter) copyMounts(ctx context.Context, volumeScope string, cellDirectory string, service domain.ContainerResource, mounts []dockerMount, composeMounts *composeMountPlan, preparedVolumes map[string]struct{}) ([]string, error) {
+func (a DockerCLIAdapter) copyMounts(ctx context.Context, volumeScope string, cellDirectory string, service cell.ContainerResource, mounts []dockerMount, composeMounts *composeMountPlan, preparedVolumes map[string]struct{}) ([]string, error) {
 	out := make([]string, 0, len(mounts))
 	for _, mount := range mounts {
 		if mount.Type == "volume" && mount.Name != "" {
@@ -576,7 +577,7 @@ func copiedVolumeName(scope string, container string, destination string) string
 	if name == "" {
 		name = "root"
 	}
-	return dockerResourceName(domain.SafeResourceName(scope+"-"+container+"-"+name, "volume"))
+	return dockerResourceName(cell.SafeResourceName(scope+"-"+container+"-"+name, "volume"))
 }
 
 func isolatedNetworkAliases(networks map[string]dockerNetwork) []string {
@@ -610,8 +611,8 @@ func appendNetworkAlias(aliases []string, alias string) []string {
 	return aliases
 }
 
-func sortedContainerResources(resources []domain.ContainerResource) []domain.ContainerResource {
-	items := append([]domain.ContainerResource(nil), resources...)
+func sortedContainerResources(resources []cell.ContainerResource) []cell.ContainerResource {
+	items := append([]cell.ContainerResource(nil), resources...)
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].SourceContainer != items[j].SourceContainer {
 			return items[i].SourceContainer < items[j].SourceContainer
@@ -621,11 +622,11 @@ func sortedContainerResources(resources []domain.ContainerResource) []domain.Con
 	return items
 }
 
-func (a DockerCLIAdapter) CleanContainers(ctx context.Context, resources domain.ContainerResources) error {
+func (a DockerCLIAdapter) CleanContainers(ctx context.Context, resources cell.ContainerResources) error {
 	resources = normalizeDockerResources(resources)
 	var cleanupErr error
 	for _, service := range sortedContainerResources(resources.Items) {
-		if service.Mode == domain.Dependency {
+		if service.Mode == template.Dependency {
 			continue
 		}
 		if err := a.Runner.Run(ctx, "docker", "rm", "-f", service.Name); err != nil && !isMissingDockerResourceError(err) {
@@ -634,7 +635,7 @@ func (a DockerCLIAdapter) CleanContainers(ctx context.Context, resources domain.
 	}
 	if network := resources.Network; network != "" {
 		for _, service := range sortedContainerResources(resources.Items) {
-			if service.Mode != domain.Dependency {
+			if service.Mode != template.Dependency {
 				continue
 			}
 			source, err := a.resolveComposeService(ctx, service.SourceContainer)

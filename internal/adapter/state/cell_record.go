@@ -1,6 +1,9 @@
 package state
 
-import "github.com/hgsg11/paracell/internal/domain"
+import (
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/template"
+)
 
 // cellRecord is the JSON stored in the record column of one cells row: one
 // CellGroup and the Cells that belong to it. The adapter owns this shape so that
@@ -77,7 +80,7 @@ type dependencyRecord struct {
 	Container   containerRecord `json:"container"`
 }
 
-func newCellRecord(group domain.CellGroup, commander domain.CommanderCell, targets []domain.TargetCell, dependencies []domain.DependencyCell) cellRecord {
+func newCellRecord(group cell.CellGroup, commander cell.CommanderCell, targets []cell.TargetCell, dependencies []cell.DependencyCell) cellRecord {
 	record := cellRecord{
 		CellGroup: &cellGroupRecord{
 			ID: group.ID, QueueEntryID: group.QueueEntryID, Note: group.Note, Issue: group.Issue, Project: group.Project, Template: group.Template,
@@ -111,7 +114,7 @@ func newCellRecord(group domain.CellGroup, commander domain.CommanderCell, targe
 	return record
 }
 
-func newContainerRecord(container domain.Container) containerRecord {
+func newContainerRecord(container cell.Container) containerRecord {
 	record := containerRecord{SourceContainer: container.SourceContainer, Mode: string(container.Mode)}
 	if len(container.Network) > 0 {
 		record.Network = append([]string(nil), container.Network...)
@@ -121,43 +124,43 @@ func newContainerRecord(container domain.Container) containerRecord {
 
 // restore rebuilds the domain models of one row. The factories validate the raw
 // values; Target and Dependency Cells keep their existing restore functions.
-func (r cellRecord) restore(version uint64) (domain.CellGroup, domain.CommanderCell, []domain.TargetCell, []domain.DependencyCell, error) {
+func (r cellRecord) restore(version uint64) (cell.CellGroup, cell.CommanderCell, []cell.TargetCell, []cell.DependencyCell, error) {
 	raw := r.CellGroup
-	group, err := domain.CellGroupFactory{}.Restore(raw.ID, raw.QueueEntryID, raw.Issue, raw.Project, raw.Template, raw.Note, raw.SourceDriver, raw.ContainerDriver, raw.NotificationDriver, raw.Creation.Status, raw.Creation.FailedStage, raw.Creation.LastError)
+	group, err := cell.CellGroupFactory{}.Restore(raw.ID, raw.QueueEntryID, raw.Issue, raw.Project, raw.Template, raw.Note, raw.SourceDriver, raw.ContainerDriver, raw.NotificationDriver, raw.Creation.Status, raw.Creation.FailedStage, raw.Creation.LastError)
 	if err != nil {
-		return domain.CellGroup{}, domain.CommanderCell{}, nil, nil, err
+		return cell.CellGroup{}, cell.CommanderCell{}, nil, nil, err
 	}
-	windows := make([]domain.RestoredWorkspaceWindow, 0, len(r.Commander.Workspace.Windows))
+	windows := make([]cell.RestoredWorkspaceWindow, 0, len(r.Commander.Workspace.Windows))
 	for _, window := range r.Commander.Workspace.Windows {
-		windows = append(windows, domain.RestoredWorkspaceWindow{Name: window.Name, Command: window.Command})
+		windows = append(windows, cell.RestoredWorkspaceWindow{Name: window.Name, Command: window.Command})
 	}
-	commander, err := domain.CommanderCellFactory{}.Restore(r.Commander.ID, r.Commander.CellGroupID, r.Commander.Workspace.Driver, windows, r.Commander.Status, r.Commander.Progress, version)
+	commander, err := cell.CommanderCellFactory{}.Restore(r.Commander.ID, r.Commander.CellGroupID, r.Commander.Workspace.Driver, windows, r.Commander.Status, r.Commander.Progress, version)
 	if err != nil {
-		return domain.CellGroup{}, domain.CommanderCell{}, nil, nil, err
+		return cell.CellGroup{}, cell.CommanderCell{}, nil, nil, err
 	}
-	targets := make([]domain.TargetCell, 0, len(r.Targets))
+	targets := make([]cell.TargetCell, 0, len(r.Targets))
 	for _, stored := range r.Targets {
-		target, err := domain.RestoreTargetCell(stored.toDomain())
+		target, err := cell.RestoreTargetCell(stored.toDomain())
 		if err != nil {
-			return domain.CellGroup{}, domain.CommanderCell{}, nil, nil, err
+			return cell.CellGroup{}, cell.CommanderCell{}, nil, nil, err
 		}
 		targets = append(targets, target)
 	}
-	dependencies := make([]domain.DependencyCell, 0, len(r.Dependencies))
+	dependencies := make([]cell.DependencyCell, 0, len(r.Dependencies))
 	for _, stored := range r.Dependencies {
-		dependency, err := domain.RestoreDependencyCell(domain.DependencyCell{ID: stored.ID, CellGroupID: stored.CellGroupID, Name: stored.Name, Container: stored.Container.toDomain()})
+		dependency, err := cell.RestoreDependencyCell(cell.DependencyCell{ID: stored.ID, CellGroupID: stored.CellGroupID, Name: stored.Name, Container: stored.Container.toDomain()})
 		if err != nil {
-			return domain.CellGroup{}, domain.CommanderCell{}, nil, nil, err
+			return cell.CellGroup{}, cell.CommanderCell{}, nil, nil, err
 		}
 		dependencies = append(dependencies, dependency)
 	}
 	return group, commander, targets, dependencies, nil
 }
 
-func (r targetRecord) toDomain() domain.TargetCell {
-	target := domain.TargetCell{ID: r.ID, CellGroupID: r.CellGroupID, Name: r.Name}
+func (r targetRecord) toDomain() cell.TargetCell {
+	target := cell.TargetCell{ID: r.ID, CellGroupID: r.CellGroupID, Name: r.Name}
 	if r.Source != nil {
-		target.Source = &domain.Source{Path: r.Source.Path, Base: r.Source.Base, Branch: r.Source.Branch}
+		target.Source = &cell.Source{Path: r.Source.Path, Base: r.Source.Base, Branch: r.Source.Branch}
 	}
 	for _, container := range r.Containers {
 		value := container.toDomain()
@@ -166,6 +169,6 @@ func (r targetRecord) toDomain() domain.TargetCell {
 	return target
 }
 
-func (r containerRecord) toDomain() domain.Container {
-	return domain.Container{Network: append([]string(nil), r.Network...), SourceContainer: r.SourceContainer, Mode: domain.Mode(r.Mode)}
+func (r containerRecord) toDomain() cell.Container {
+	return cell.Container{Network: append([]string(nil), r.Network...), SourceContainer: r.SourceContainer, Mode: template.Mode(r.Mode)}
 }

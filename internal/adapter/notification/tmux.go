@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/hgsg11/paracell/internal/adapter/system"
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 type TmuxNotifier struct {
@@ -15,7 +15,7 @@ type TmuxNotifier struct {
 
 func NewTmuxNotifier(runner system.Runner) TmuxNotifier { return TmuxNotifier{Runner: runner} }
 
-func (n TmuxNotifier) NotifyReady(ctx context.Context, resource domain.WorkspaceResource, message string) error {
+func (n TmuxNotifier) NotifyReady(ctx context.Context, resource cell.WorkspaceResource, message string) error {
 	if message == "" {
 		return nil
 	}
@@ -35,7 +35,7 @@ func (n TmuxNotifier) NotifyReady(ctx context.Context, resource domain.Workspace
 	}
 	// The root session lives on the default server; its clients get the
 	// message too. A missing root session or server is not an error.
-	rootClients, err := n.listClients(ctx, "", domain.RootWorkspaceName(resource.Project))
+	rootClients, err := n.listClients(ctx, "", cell.RootWorkspaceName(resource.Project))
 	if err != nil {
 		return nil
 	}

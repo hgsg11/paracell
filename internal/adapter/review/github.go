@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"github.com/hgsg11/paracell/internal/adapter/system"
-	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
@@ -31,7 +32,7 @@ func NewGitHubAdapter(runner system.Runner, root string) GitHubAdapter {
 	return GitHubAdapter{Runner: runner, Root: root}
 }
 
-func (a GitHubAdapter) InspectSource(ctx context.Context, source domain.SourceResource) (usecase.SourceChanges, error) {
+func (a GitHubAdapter) InspectSource(ctx context.Context, source cell.SourceResource) (usecase.SourceChanges, error) {
 	worktree := a.worktreePath(source)
 	status, err := a.Runner.Output(ctx, "git", "-C", worktree, "status", "--porcelain")
 	if err != nil {
@@ -46,11 +47,11 @@ func (a GitHubAdapter) InspectSource(ctx context.Context, source domain.SourceRe
 
 // Push sends the branch to origin. The branch belongs to the Cell, so a
 // rewritten history is pushed as long as nobody else pushed in between.
-func (a GitHubAdapter) Push(ctx context.Context, source domain.SourceResource) error {
+func (a GitHubAdapter) Push(ctx context.Context, source cell.SourceResource) error {
 	return a.Runner.Run(ctx, "git", "-C", a.worktreePath(source), "push", "--force-with-lease", "-u", originRemote, source.Branch)
 }
 
-func (a GitHubAdapter) OpenPullRequest(ctx context.Context, source domain.SourceResource, issue string, title string, body string) (string, error) {
+func (a GitHubAdapter) OpenPullRequest(ctx context.Context, source cell.SourceResource, issue string, title string, body string) (string, error) {
 	gh, err := a.gh(source)
 	if err != nil {
 		return "", err
@@ -73,7 +74,7 @@ func (a GitHubAdapter) OpenPullRequest(ctx context.Context, source domain.Source
 	return pullRequestNumber(output)
 }
 
-func (a GitHubAdapter) PullRequest(ctx context.Context, source domain.SourceResource, number string) (usecase.PullRequestReport, error) {
+func (a GitHubAdapter) PullRequest(ctx context.Context, source cell.SourceResource, number string) (usecase.PullRequestReport, error) {
 	gh, err := a.gh(source)
 	if err != nil {
 		return usecase.PullRequestReport{}, err
@@ -85,7 +86,7 @@ func (a GitHubAdapter) PullRequest(ctx context.Context, source domain.SourceReso
 	return parsePullRequest(output)
 }
 
-func (a GitHubAdapter) MergePullRequest(ctx context.Context, source domain.SourceResource, number string, method usecase.MergeMethod) error {
+func (a GitHubAdapter) MergePullRequest(ctx context.Context, source cell.SourceResource, number string, method usecase.MergeMethod) error {
 	gh, err := a.gh(source)
 	if err != nil {
 		return err
@@ -98,7 +99,7 @@ func (a GitHubAdapter) MergePullRequest(ctx context.Context, source domain.Sourc
 	return gh.Run(ctx, "gh", "pr", "merge", number, "--"+string(method))
 }
 
-func (a GitHubAdapter) gh(source domain.SourceResource) (system.Runner, error) {
+func (a GitHubAdapter) gh(source cell.SourceResource) (system.Runner, error) {
 	runner, ok := a.Runner.(system.DirRunner)
 	if !ok {
 		return nil, fmt.Errorf("the GitHub review adapter requires a runner that can change directory")
@@ -106,7 +107,7 @@ func (a GitHubAdapter) gh(source domain.SourceResource) (system.Runner, error) {
 	return runner.InDir(a.worktreePath(source)), nil
 }
 
-func (a GitHubAdapter) worktreePath(source domain.SourceResource) string {
+func (a GitHubAdapter) worktreePath(source cell.SourceResource) string {
 	if filepath.IsAbs(source.WorktreePath) || a.Root == "" {
 		return source.WorktreePath
 	}
@@ -188,46 +189,46 @@ func parsePullRequest(output string) (usecase.PullRequestReport, error) {
 	var report usecase.PullRequestReport
 	switch raw.State {
 	case "OPEN":
-		report.Status.State = domain.PullRequestOpen
+		report.Status.State = review.PullRequestOpen
 	case "MERGED":
-		report.Status.State = domain.PullRequestMerged
+		report.Status.State = review.PullRequestMerged
 	case "CLOSED":
-		report.Status.State = domain.PullRequestClosed
+		report.Status.State = review.PullRequestClosed
 	default:
 		return usecase.PullRequestReport{}, fmt.Errorf("unsupported pull request state %q", raw.State)
 	}
 	// The latest approving or blocking review of each author stands; a
 	// dismissed review withdraws it.
 	standing := map[string]string{}
-	for _, review := range raw.Reviews {
-		if review.SubmittedAt == nil || review.State == "PENDING" {
+	for _, submitted := range raw.Reviews {
+		if submitted.SubmittedAt == nil || submitted.State == "PENDING" {
 			continue
 		}
-		switch review.State {
+		switch submitted.State {
 		case "APPROVED", "CHANGES_REQUESTED":
-			standing[review.Author.Login] = review.State
+			standing[submitted.Author.Login] = submitted.State
 		case "DISMISSED":
-			delete(standing, review.Author.Login)
+			delete(standing, submitted.Author.Login)
 		}
 		verdict := usecase.VerdictCommented
-		switch review.State {
+		switch submitted.State {
 		case "APPROVED":
 			verdict = usecase.VerdictApproved
 		case "CHANGES_REQUESTED":
 			verdict = usecase.VerdictChangesRequested
 		}
-		report.Events = append(report.Events, usecase.ReviewEvent{Kind: usecase.ReviewEventReview, Verdict: verdict, At: *review.SubmittedAt})
+		report.Events = append(report.Events, usecase.ReviewEvent{Kind: usecase.ReviewEventReview, Verdict: verdict, At: *submitted.SubmittedAt})
 	}
 	for _, comment := range raw.Comments {
 		report.Events = append(report.Events, usecase.ReviewEvent{Kind: usecase.ReviewEventComment, At: comment.CreatedAt})
 	}
-	report.Status.Approval = domain.ApprovalNone
+	report.Status.Approval = review.ApprovalNone
 	for _, state := range standing {
 		if state == "CHANGES_REQUESTED" {
-			report.Status.Approval = domain.ApprovalChangesRequested
+			report.Status.Approval = review.ApprovalChangesRequested
 			break
 		}
-		report.Status.Approval = domain.ApprovalApproved
+		report.Status.Approval = review.ApprovalApproved
 	}
 	return report, nil
 }
