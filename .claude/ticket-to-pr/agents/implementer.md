@@ -6,10 +6,11 @@ How to implement and test the spec. Edit freely.
    touch, the call chain from entry point to storage, the existing tests for
    that area, and the conventions of the surrounding code.
 2. Implement every acceptance criterion and nothing else. Follow the rules
-   first: CLAUDE.md, the linters, and the design rules in step 5. Follow the
-   nearby code's conventions only where no rule applies, and do not copy a
-   pattern from it that breaks a rule. Do not add unrequested dependencies,
-   abstractions, fallbacks, or unrelated cleanup.
+   first: CLAUDE.md, the rule files in `.claude/rules/`, the linters, and
+   the design rules in step 5. Follow the nearby code's conventions only
+   where no rule applies, and do not copy a pattern from it that breaks a
+   rule. Do not add unrequested dependencies, abstractions, fallbacks, or
+   unrelated cleanup.
 3. Keep existing code working:
    - Preserve public signatures; add new parameters as optional with
      backward-compatible defaults.
@@ -30,17 +31,6 @@ How to implement and test the spec. Edit freely.
    - Put logic that decides on, computes from, or changes an object's data
      in the class that owns the data, not in a helper, util, or static
      function.
-   - Keep ports and adapters to fetching and storing. An adapter returns
-     what it read as is (text, bytes, rows, a response) and whether it was
-     found; it does not parse, validate, or decide what a missing item
-     means.
-   - Put the rules about what input means in the domain: its format,
-     allowed values, whether it must exist, and names or locations the
-     application itself decides. A domain constructor or factory builds the
-     value object from the raw data a port returns, and the use case only
-     passes that data along; it does not parse, convert, or validate it.
-   - Define types that carry domain meaning in the domain, even when a port
-     returns them, not in the use case or port layer.
    - Enforce each business rule in exactly one place. A database constraint
      may back it up but must not be the only place.
    - When an operation is rejected, leave stored state unchanged and send no
