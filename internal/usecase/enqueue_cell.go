@@ -6,6 +6,7 @@ import (
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/service"
 	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
@@ -71,11 +72,9 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	}
 	note := ""
 	if input.Note != nil {
-		if note, err = cell.NormalizeCellNote(*input.Note); err != nil {
-			return EnqueueCellOutput{}, err
-		}
+		note = *input.Note
 	}
-	request, err := queue.NewForkRequest(input.Template, input.Prefix, input.Command, note, cell.NormalizeCellNote)
+	request, err := queue.NewForkRequest(input.Template, input.Prefix, input.Command, note)
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
@@ -86,13 +85,11 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	entryID := u.IDs.NewID()
 	var output EnqueueCellOutput
 	if err := u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
-		if err := cell.EnsureCommanderCellUniqueService(latest.Groups, input.Issue, name); err != nil {
-			return CellSet{}, err
-		}
-		entry, err := latest.Queue.Enqueue(entryID, input.Issue, cell.CellNameOf, plan, request, existing)
+		next, entry, err := service.EnqueueCellService(latest.Queue, latest.Groups, entryID, input.Issue, plan, request, existing)
 		if err != nil {
 			return CellSet{}, err
 		}
+		latest.Queue = next
 		output = EnqueueCellOutput{Entry: entry}
 		for _, blocker := range latest.Queue.Blockers(entry.ID) {
 			output.BlockedBy = append(output.BlockedBy, blocker.Issue)

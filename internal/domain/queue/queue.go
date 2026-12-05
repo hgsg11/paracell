@@ -31,17 +31,12 @@ func NewQueue() Queue {
 	return Queue{}
 }
 
-// CellNameOf returns the name of the Cell that an issue forks into. The cell
-// module owns the naming rule, so the Queue takes it as an argument instead of
-// importing cell.
-type CellNameOf func(issue string) string
-
 // Enqueue validates the entry against the unfinished entries and the paths that
-// exist on disk, then appends it with the next Sequence. No two unfinished
-// entries may fork into the same Cell name. A modify path must exist on disk or
-// be created by another entry; a create path must exist in neither. Every path
-// violation is reported in one error.
-func (q *Queue) Enqueue(id, issue string, cellNameOf CellNameOf, plan ChangePlan, request ForkRequest, existing ExistingPaths) (QueueEntry, error) {
+// exist on disk, then appends it with the next Sequence. A modify path must
+// exist on disk or be created by another entry; a create path must exist in
+// neither. Every path violation is reported in one error. The rules that span
+// the Queue and the Cells are in service.EnqueueCellService.
+func (q *Queue) Enqueue(id, issue string, plan ChangePlan, request ForkRequest, existing ExistingPaths) (QueueEntry, error) {
 	if id == "" || issue == "" {
 		return QueueEntry{}, fmt.Errorf("queue entry id and issue are required")
 	}
@@ -51,7 +46,6 @@ func (q *Queue) Enqueue(id, issue string, cellNameOf CellNameOf, plan ChangePlan
 	if request.Template == "" {
 		return QueueEntry{}, fmt.Errorf("queue entry %q requires a fork request", issue)
 	}
-	name := cellNameOf(issue)
 	var sequence uint64
 	creators := map[WorkspacePath]string{}
 	for _, entry := range q.Entries {
@@ -60,9 +54,6 @@ func (q *Queue) Enqueue(id, issue string, cellNameOf CellNameOf, plan ChangePlan
 		}
 		if entry.Issue == issue {
 			return QueueEntry{}, fmt.Errorf("queue entry for issue %q already exists", issue)
-		}
-		if cellNameOf(entry.Issue) == name {
-			return QueueEntry{}, fmt.Errorf("queue entry with cell name %q already exists", name)
 		}
 		sequence = max(sequence, entry.Sequence)
 		for _, p := range entry.Plan.Create {

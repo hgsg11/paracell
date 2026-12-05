@@ -18,10 +18,10 @@ type RestoredQueueEntry struct {
 // QueueFactory rebuilds the persisted Queue from raw values.
 type QueueFactory struct{}
 
-// Restore validates each entry's paths and fork request, normalizing its note
-// with noteRule, and checks that the IDs, issues, and sequences are unique. It
-// does not check the paths against the disk: that happens only at enqueue.
-func (QueueFactory) Restore(raw []RestoredQueueEntry, noteRule NoteRule) (Queue, error) {
+// Restore validates each entry's paths and fork request, and checks that the
+// IDs, issues, and sequences are unique. It does not check the paths against
+// the disk: that happens only at enqueue.
+func (QueueFactory) Restore(raw []RestoredQueueEntry) (Queue, error) {
 	queue := NewQueue()
 	ids, issues, sequences := map[string]bool{}, map[string]bool{}, map[uint64]bool{}
 	for _, stored := range raw {
@@ -44,7 +44,7 @@ func (QueueFactory) Restore(raw []RestoredQueueEntry, noteRule NoteRule) (Queue,
 		if err != nil {
 			return Queue{}, fmt.Errorf("restore queue entry %q: %w", stored.ID, err)
 		}
-		request, err := NewForkRequest(stored.Template, stored.Prefix, stored.Command, stored.Note, noteRule)
+		request, err := NewForkRequest(stored.Template, stored.Prefix, stored.Command, stored.Note)
 		if err != nil {
 			return Queue{}, fmt.Errorf("restore queue entry %q: %w", stored.ID, err)
 		}

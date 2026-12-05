@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/service"
 )
 
 const (
@@ -84,7 +84,7 @@ func loadQueue(ctx context.Context, queryer stateQueryer) (queue.Queue, error) {
 	if err := paths.Err(); err != nil {
 		return queue.Queue{}, fmt.Errorf("iterate queue entry paths: %w", err)
 	}
-	return queue.QueueFactory{}.Restore(raw, cell.NormalizeCellNote)
+	return service.RestoreQueueService(raw)
 }
 
 // applyQueueChanges deletes the entries that left the Queue and inserts the new

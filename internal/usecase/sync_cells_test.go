@@ -27,7 +27,7 @@ func queueWithWaiting(t *testing.T, idsAndIssues ...string) queue.Queue {
 		t.Fatal(err)
 	}
 	for i := 0; i < len(idsAndIssues); i += 2 {
-		if _, err := q.Enqueue(idsAndIssues[i], idsAndIssues[i+1], cell.CellNameOf, plan, queue.ForkRequest{Template: "feat"}, queue.NewExistingPaths([]queue.WorkspacePath{path})); err != nil {
+		if _, err := q.Enqueue(idsAndIssues[i], idsAndIssues[i+1], plan, queue.ForkRequest{Template: "feat"}, queue.NewExistingPaths([]queue.WorkspacePath{path})); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -59,7 +59,7 @@ func newSyncPorts(t *testing.T) (*fakePorts, *fakeReview) {
 	}
 	plan, _ := queue.NewChangePlan([]queue.WorkspacePath{b}, nil)
 	for _, entry := range [][2]string{{"entry-176", "176"}, {"entry-178", "178"}} {
-		if _, err := ports.cells.Queue.Enqueue(entry[0], entry[1], cell.CellNameOf, plan, queue.ForkRequest{Template: "feat"}, queue.NewExistingPaths([]queue.WorkspacePath{b})); err != nil {
+		if _, err := ports.cells.Queue.Enqueue(entry[0], entry[1], plan, queue.ForkRequest{Template: "feat"}, queue.NewExistingPaths([]queue.WorkspacePath{b})); err != nil {
 			t.Fatal(err)
 		}
 	}

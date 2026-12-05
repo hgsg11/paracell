@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/adapter/state"
-	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/queue"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
@@ -88,7 +87,7 @@ func TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す(t *t
 	if err := store.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
 		path, _ := queue.NewWorkspacePath("a.go")
 		plan, _ := queue.NewChangePlan([]queue.WorkspacePath{path}, nil)
-		if _, err := set.Queue.Enqueue("e1", "1", cell.CellNameOf, plan, queue.ForkRequest{Template: "default"}, queue.NewExistingPaths([]queue.WorkspacePath{path})); err != nil {
+		if _, err := set.Queue.Enqueue("e1", "1", plan, queue.ForkRequest{Template: "default"}, queue.NewExistingPaths([]queue.WorkspacePath{path})); err != nil {
 			return set, err
 		}
 		set.Groups = append(set.Groups, running.Group)

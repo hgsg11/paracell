@@ -33,12 +33,12 @@ func enqueueState(t *testing.T, adapter SQLiteCellAdapter, id, issue string, mod
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := queue.NewForkRequest("feat", "fix", "run", note, cell.NormalizeCellNote)
+	request, err := queue.NewForkRequest("feat", "fix", "run", note)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := adapter.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
-		_, err := set.Queue.Enqueue(id, issue, cell.CellNameOf, plan, request, queue.NewExistingPaths(queueTestPaths(t, modify...)))
+		_, err := set.Queue.Enqueue(id, issue, plan, request, queue.NewExistingPaths(queueTestPaths(t, modify...)))
 		return set, err
 	}); err != nil {
 		t.Fatal(err)
