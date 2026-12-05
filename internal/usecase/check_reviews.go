@@ -41,20 +41,17 @@ func (u CheckReviewsUseCase) Execute(ctx context.Context) (map[string]review.Rev
 	return outcomes, err
 }
 
-// reviewCheck is where the pull requests of one Cell with a Review stand.
 type reviewCheck struct {
-	Group   cell.CellGroup
-	Outcome review.ReviewOutcome
+	Group    cell.CellGroup
+	TicketID string
+	Outcome  review.ReviewOutcome
 }
 
-// checkReviews asks the provider about every Review in the set, in state
-// order. A Cell whose pull requests cannot be read is left out and reported in
-// the joined error, so the others are still checked.
 func checkReviews(ctx context.Context, port ReviewPort, set CellSet) ([]reviewCheck, error) {
 	var checked []reviewCheck
 	var checkErr error
 	for _, rev := range set.Reviews {
-		group, ok := set.group(rev.CellGroupID)
+		group, ok := set.ticketGroup(rev.TicketID)
 		if !ok {
 			continue
 		}
@@ -69,7 +66,7 @@ func checkReviews(ctx context.Context, port ReviewPort, set CellSet) ([]reviewCh
 			checkErr = errors.Join(checkErr, fmt.Errorf("cell %s: %w", name, err))
 			continue
 		}
-		checked = append(checked, reviewCheck{Group: group, Outcome: review.DecideReviewOutcome(pullRequestStatuses(reports))})
+		checked = append(checked, reviewCheck{Group: group, TicketID: rev.TicketID, Outcome: review.DecideReviewOutcome(pullRequestStatuses(reports))})
 	}
 	return checked, checkErr
 }

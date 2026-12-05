@@ -18,8 +18,7 @@ type cellRecord struct {
 
 type cellGroupRecord struct {
 	ID                 string         `json:"id"`
-	QueueEntryID       string         `json:"queueEntryId,omitempty"`
-	Note               string         `json:"note"`
+	TicketID           string         `json:"ticketId,omitempty"`
 	Issue              string         `json:"issue"`
 	Project            string         `json:"project"`
 	Template           string         `json:"template"`
@@ -40,7 +39,6 @@ type commanderRecord struct {
 	CellGroupID string          `json:"cellGroupId"`
 	Workspace   workspaceRecord `json:"workspace"`
 	Status      string          `json:"status"`
-	Progress    string          `json:"progress"`
 }
 
 type workspaceRecord struct {
@@ -83,14 +81,14 @@ type dependencyRecord struct {
 func newCellRecord(group cell.CellGroup, commander cell.CommanderCell, targets []cell.TargetCell, dependencies []cell.DependencyCell) cellRecord {
 	record := cellRecord{
 		CellGroup: &cellGroupRecord{
-			ID: group.ID, QueueEntryID: group.QueueEntryID, Note: group.Note, Issue: group.Issue, Project: group.Project, Template: group.Template,
+			ID: group.ID, TicketID: group.TicketID, Issue: group.Issue, Project: group.Project, Template: group.Template,
 			NotificationDriver: string(group.NotificationDriver), SourceDriver: string(group.SourceDriver), ContainerDriver: string(group.ContainerDriver),
 			Creation: creationRecord{Status: string(group.Creation.Status), FailedStage: string(group.Creation.FailedStage), LastError: group.Creation.LastError},
 		},
 		Commander: commanderRecord{
 			ID: commander.ID, CellGroupID: commander.CellGroupID,
 			Workspace: workspaceRecord{Driver: string(commander.Workspace.Driver)},
-			Status:    string(commander.Status), Progress: string(commander.Progress),
+			Status:    string(commander.Status),
 		},
 	}
 	for _, window := range commander.Workspace.Windows {
@@ -122,11 +120,9 @@ func newContainerRecord(container cell.Container) containerRecord {
 	return record
 }
 
-// restore rebuilds the domain models of one row. The factories validate the raw
-// values; Target and Dependency Cells keep their existing restore functions.
 func (r cellRecord) restore(version uint64) (cell.CellGroup, cell.CommanderCell, []cell.TargetCell, []cell.DependencyCell, error) {
 	raw := r.CellGroup
-	group, err := cell.CellGroupFactory{}.Restore(raw.ID, raw.QueueEntryID, raw.Issue, raw.Project, raw.Template, raw.Note, raw.SourceDriver, raw.ContainerDriver, raw.NotificationDriver, raw.Creation.Status, raw.Creation.FailedStage, raw.Creation.LastError)
+	group, err := cell.CellGroupFactory{}.Restore(raw.ID, raw.TicketID, raw.Issue, raw.Project, raw.Template, raw.SourceDriver, raw.ContainerDriver, raw.NotificationDriver, raw.Creation.Status, raw.Creation.FailedStage, raw.Creation.LastError)
 	if err != nil {
 		return cell.CellGroup{}, cell.CommanderCell{}, nil, nil, err
 	}
@@ -134,7 +130,7 @@ func (r cellRecord) restore(version uint64) (cell.CellGroup, cell.CommanderCell,
 	for _, window := range r.Commander.Workspace.Windows {
 		windows = append(windows, cell.RestoredWorkspaceWindow{Name: window.Name, Command: window.Command})
 	}
-	commander, err := cell.CommanderCellFactory{}.Restore(r.Commander.ID, r.Commander.CellGroupID, r.Commander.Workspace.Driver, windows, r.Commander.Status, r.Commander.Progress, version)
+	commander, err := cell.CommanderCellFactory{}.Restore(r.Commander.ID, r.Commander.CellGroupID, r.Commander.Workspace.Driver, windows, r.Commander.Status, version)
 	if err != nil {
 		return cell.CellGroup{}, cell.CommanderCell{}, nil, nil, err
 	}

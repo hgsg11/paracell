@@ -9,9 +9,11 @@ import (
 	"github.com/hgsg11/paracell/internal/domain"
 	"github.com/hgsg11/paracell/internal/domain/agent"
 	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/queue"
 	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/domain/template"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
 type ConfigPort interface {
@@ -41,16 +43,15 @@ type CellPort interface {
 	UpdateCells(context.Context, func(CellSet) (CellSet, error)) error
 }
 
-// CellSet is a state snapshot of CellGroups, the runtime Cells associated
-// with them by CellGroup ID, the Reviews in progress, and the project's Queue.
-// One UpdateCells saves all of them in the same transaction.
 type CellSet struct {
 	Groups       []cell.CellGroup
 	Commanders   []cell.CommanderCell
 	Targets      []cell.TargetCell
 	Dependencies []cell.DependencyCell
 	Reviews      []review.Review
-	Queue        queue.Queue
+	Tickets      []ticket.DevelopmentTicket
+	Plans        plan.Plans
+	QueueEntries []queue.QueueEntry
 }
 
 func NewCellSet(groups []cell.CellGroup, commanders []cell.CommanderCell, targets []cell.TargetCell, dependencies []cell.DependencyCell) CellSet {
@@ -98,10 +99,9 @@ func (s CellSet) cellByGroupID(id string) (cell.CommanderCell, cell.CellGroup, e
 	return cell.CommanderCell{}, cell.CellGroup{}, fmt.Errorf("cell group %q not found", id)
 }
 
-// review returns the Review of the CellGroup.
-func (s CellSet) review(cellGroupID string) (review.Review, bool) {
+func (s CellSet) review(ticketID string) (review.Review, bool) {
 	for _, r := range s.Reviews {
-		if r.CellGroupID == cellGroupID {
+		if r.TicketID == ticketID {
 			return r, true
 		}
 	}
@@ -119,9 +119,59 @@ func (s CellSet) replaceReview(r review.Review) error {
 	return fmt.Errorf("review %q: %w", r.ID, domain.ErrNotFound)
 }
 
-// removeReview removes the Review of the CellGroup, if there is one.
-func (s *CellSet) removeReview(cellGroupID string) {
-	s.Reviews = review.WithoutCellGroupReview(s.Reviews, cellGroupID)
+func (s *CellSet) removeReview(ticketID string) {
+	s.Reviews = review.WithoutTicketReview(s.Reviews, ticketID)
+}
+
+func (s CellSet) groupTicket(group cell.CellGroup) (ticket.DevelopmentTicket, error) {
+	if group.TicketID == "" {
+		return ticket.DevelopmentTicket{}, fmt.Errorf("cell %s was forked without a ticket", group.Name().Value)
+	}
+	found, ok := ticket.FindTicket(s.Tickets, group.TicketID)
+	if !ok {
+		return ticket.DevelopmentTicket{}, fmt.Errorf("ticket %q of cell %s: %w", group.TicketID, group.Name().Value, domain.ErrNotFound)
+	}
+	return found, nil
+}
+
+func (s CellSet) ticketGroup(ticketID string) (cell.CellGroup, bool) {
+	for _, group := range s.Groups {
+		if ticketID != "" && group.TicketID == ticketID {
+			return group, true
+		}
+	}
+	return cell.CellGroup{}, false
+}
+
+func (s CellSet) openTicket(issue string) (ticket.DevelopmentTicket, bool) {
+	for _, t := range s.Tickets {
+		if t.Issue == issue && t.IsOpen() {
+			return t, true
+		}
+	}
+	return ticket.DevelopmentTicket{}, false
+}
+
+func (s CellSet) replaceTicket(t ticket.DevelopmentTicket) error {
+	for i := range s.Tickets {
+		if s.Tickets[i].ID == t.ID {
+			s.Tickets[i] = t
+			return nil
+		}
+	}
+	return fmt.Errorf("ticket %q: %w", t.ID, domain.ErrNotFound)
+}
+
+func (s CellSet) ticketIssues(plans []plan.Plan) ([]string, error) {
+	issues := make([]string, 0, len(plans))
+	for _, p := range plans {
+		found, ok := ticket.FindTicket(s.Tickets, p.TicketID)
+		if !ok {
+			return nil, fmt.Errorf("ticket %q of plan: %w", p.TicketID, domain.ErrNotFound)
+		}
+		issues = append(issues, found.Issue)
+	}
+	return issues, nil
 }
 
 // replaceCommander replaces the CommanderCell that has the same ID.
@@ -160,15 +210,9 @@ type CellDirectoryPort interface {
 	RemoveCellDirectory(ctx context.Context, cellDirectory string) error
 }
 
-// WorkspaceFilePort looks at the files in the workspace, the directory that
-// holds paracell.yaml.
 type WorkspaceFilePort interface {
-	// ExistingPaths returns the paths that exist on disk as files. A directory
-	// counts as missing.
-	ExistingPaths(ctx context.Context, paths []queue.WorkspacePath) (queue.ExistingPaths, error)
-	// ReadFile returns the content of the file at path as is, and whether it
-	// exists. A missing file is not an error.
-	ReadFile(ctx context.Context, path queue.WorkspacePath) (content string, exists bool, err error)
+	ExistingPaths(ctx context.Context, paths []plan.WorkspacePath) (plan.ExistingPaths, error)
+	DeclaredPaths(ctx context.Context, issue string) (modify []string, create []string, err error)
 }
 
 type ContainerPort interface {
@@ -181,7 +225,6 @@ type WorkspacePort interface {
 	CleanWorkspace(context.Context, cell.WorkspaceResource) error
 	// EnterCommand prepares the cell session and returns the command that moves this terminal to it.
 	EnterCommand(context.Context, cell.WorkspaceResource) (*exec.Cmd, error)
-	UpdateStatusLabel(context.Context, cell.WorkspaceResource) error
 	EnterWorkspace(context.Context, cell.WorkspaceResource) error
 	EnterRootWorkspace(context.Context, string) error
 	ExitWorkspace(context.Context) error

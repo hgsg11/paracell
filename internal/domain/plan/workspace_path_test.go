@@ -1,7 +1,6 @@
-package queue
+package plan
 
 import (
-	"reflect"
 	"testing"
 )
 
@@ -47,39 +46,6 @@ func TestExistingPathsは与えたパスだけを含む(t *testing.T) {
 	}
 }
 
-func TestNewChangePlanは重複を除き両方にあるパスと空の宣言を拒否する(t *testing.T) {
-	a, b, c := mustPath(t, "a.go"), mustPath(t, "b.go"), mustPath(t, "c.go")
-	plan, err := NewChangePlan([]WorkspacePath{a, b, a}, []WorkspacePath{c, c})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(plan.Modify, []WorkspacePath{a, b}) || !reflect.DeepEqual(plan.Create, []WorkspacePath{c}) {
-		t.Fatalf("plan = %#v", plan)
-	}
-	if !reflect.DeepEqual(plan.Paths(), []WorkspacePath{a, b, c}) {
-		t.Fatalf("paths = %#v", plan.Paths())
-	}
-	if _, err := NewChangePlan([]WorkspacePath{a}, []WorkspacePath{a}); err == nil {
-		t.Fatal("path in both lists accepted")
-	}
-	if _, err := NewChangePlan(nil, nil); err == nil {
-		t.Fatal("empty plan accepted")
-	}
-}
-
-func TestChangePlanOverlapsは種類に関係なく共通のパスで重なる(t *testing.T) {
-	a, b, c := mustPath(t, "a.go"), mustPath(t, "b.go"), mustPath(t, "c.go")
-	modifyA := mustPlan(t, []WorkspacePath{a}, nil)
-	createA := mustPlan(t, nil, []WorkspacePath{a})
-	other := mustPlan(t, []WorkspacePath{b}, []WorkspacePath{c})
-	if !modifyA.Overlaps(createA) || !createA.Overlaps(modifyA) {
-		t.Fatal("modify and create of the same path do not overlap")
-	}
-	if modifyA.Overlaps(other) || other.Overlaps(createA) {
-		t.Fatal("disjoint plans overlap")
-	}
-}
-
 func mustPath(t *testing.T, value string) WorkspacePath {
 	t.Helper()
 	path, err := NewWorkspacePath(value)
@@ -87,13 +53,4 @@ func mustPath(t *testing.T, value string) WorkspacePath {
 		t.Fatal(err)
 	}
 	return path
-}
-
-func mustPlan(t *testing.T, modify []WorkspacePath, create []WorkspacePath) ChangePlan {
-	t.Helper()
-	plan, err := NewChangePlan(modify, create)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return plan
 }

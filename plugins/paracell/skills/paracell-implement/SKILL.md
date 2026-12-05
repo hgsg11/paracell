@@ -9,7 +9,7 @@ Use this skill to implement an identified development ticket from inside a Parac
 
 ## Inspect the Cell Environment First
 
-Before reading the ticket, find out where you are and what the cell contains. Use the `paracell` skill only for this inspection: read its configuration reference (`references/configuration.md`) to interpret what you find, and do not run its dispatch workflow or any lifecycle operation (`fork`, `clean`, `annotate`) from inside the cell.
+Before reading the ticket, find out where you are and what the cell contains. Use the `paracell` skill only for this inspection: read its configuration reference (`references/configuration.md`) to interpret what you find, and do not run its dispatch workflow or any lifecycle operation (`fork`, `queue`, `clean`) from inside the cell.
 
 1. Read `PARACELL_CELL` (the current cell name) and `PARACELL_ROOT` (the project root). If `PARACELL_CELL` is empty, you are not in a cell; stop and report that instead of implementing.
 2. Run `paracell ls` from `PARACELL_ROOT` and find the row for the current cell: its template, creation status, and any failed stage.
@@ -52,17 +52,17 @@ When it is `github`, Paracell pushes, opens the PRs, and waits for the review; a
 
 1. Commit every change. `paracell review` fails while any worktree has uncommitted changes.
 2. Write the PR body to a file outside the worktrees (for example in a temporary directory). Paracell appends the ticket closing reference (`Closes #<issue>` on GitHub), so you do not need to add it.
-3. Run `paracell review --title "<title>" --body-file <file>` **in the background** (for example with Bash `run_in_background`), then end your turn. It opens one PR per target that has commits, moves the cell to in review, and waits without using tokens. Claude Code wakes you with its output when it exits.
+3. Run `paracell review --title "<title>" --body-file <file>` **in the background** (for example with Bash `run_in_background`), then end your turn. It opens one PR per target that has commits, moves the cell's development ticket to in review, and waits without using tokens. Claude Code wakes you with its output when it exits.
 4. When you are woken, follow the output:
    - New reviews or comments: read them with `gh` (for example `gh pr view <number> --comments`), run `paracell implement`, fix following the coding rules of Workflow step 3, commit, and run `paracell review` (no arguments after the first time) in the background again. Describe what you addressed in the commit messages.
    - Every PR approved: report that the PRs wait for a person to merge, and stop. `paracell review` does not merge.
    - Merged or closed: report the result.
-   - Partly merged and partly closed: stop; a person decides with `paracell merged` or `paracell abandon`.
+   - Partly merged and partly closed, or closed while a later ticket depends on the files this one creates: stop; a person decides with `paracell merged` or `paracell abandon`.
 5. If the background command is cut off by a time limit, run `paracell review` (no arguments) in the background again; it resumes waiting without delivering an event twice.
 
 Never write comments, reviews, or replies on the PRs yourself: Paracell treats every new comment as review feedback, so your own comment would wake you again in a loop. Put responses in commit messages instead.
 
-When `providers.review` is `none` or omitted, commit and push the intended changes, then create or update a review-ready PR against the appropriate base branch with the provider's tools. Reference or close the ticket using the provider's supported syntax. For GitHub Issues, use the appropriate GitHub closing keyword such as `Closes #123`; do not use GitHub syntax for other providers. Right after creating the PR, run `paracell review` to move the cell to in review. When review comments send you back, run `paracell implement` before editing and `paracell review` again after pushing the fixes.
+When `providers.review` is `none` or omitted, commit and push the intended changes, then create or update a review-ready PR against the appropriate base branch with the provider's tools. Reference or close the ticket using the provider's supported syntax. For GitHub Issues, use the appropriate GitHub closing keyword such as `Closes #123`; do not use GitHub syntax for other providers. Right after creating the PR, run `paracell review` to move the cell's ticket to in review. When review comments send you back, run `paracell implement` before editing and `paracell review` again after pushing the fixes.
 
 Do not run `paracell merge`, `paracell merged`, `paracell abandon`, or `paracell sync` from inside the cell; a person runs those from outside.
 

@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/plan"
 )
 
 func TestExistingPathsはファイルだけをあるとしディレクトリと無いパスを除く(t *testing.T) {
@@ -22,9 +24,9 @@ func TestExistingPathsはファイルだけをあるとしディレクトリと�
 	if err := os.Symlink("missing-target", filepath.Join(root, "link.go")); err != nil {
 		t.Fatal(err)
 	}
-	var paths []queue.WorkspacePath
+	var paths []plan.WorkspacePath
 	for _, value := range []string{"file.go", "dir/nested.go", "dir", "missing.go", "file.go/child.go", "link.go"} {
-		path, err := queue.NewWorkspacePath(value)
+		path, err := plan.NewWorkspacePath(value)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -42,49 +44,66 @@ func TestExistingPathsはファイルだけをあるとしディレクトリと�
 	}
 }
 
-func TestReadFileは内容をそのまま返しファイルを残す(t *testing.T) {
-	// Arrange
-	root := t.TempDir()
+func writeDeclaredPaths(t *testing.T, root string, issue string, content string) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, ".paracell", "plans"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".paracell", "plans", "1.paths"), []byte("# c\nmodify a.go\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".paracell", "plans", issue+".paths"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path, _ := queue.NewWorkspacePath(".paracell/plans/1.paths")
+}
 
-	// Act
-	content, exists, err := NewFilesystemAdapter(root).ReadFile(context.Background(), path)
+func TestDeclaredPathsは空行とコメント行を無視して種類ごとにパスを検証せず返しファイルを残す(t *testing.T) {
+	root := t.TempDir()
+	writeDeclaredPaths(t, root, "1", "# c\n\nmodify a.go\n  create   /abs.go  \nmodify ../b.go\n")
 
-	// Assert
-	if err != nil || !exists || content != "# c\nmodify a.go\n" {
-		t.Fatalf("ReadFile = %q, %v, %v", content, exists, err)
+	modify, create, err := NewFilesystemAdapter(root).DeclaredPaths(context.Background(), "1")
+
+	if err != nil || !reflect.DeepEqual(modify, []string{"a.go", "../b.go"}) || !reflect.DeepEqual(create, []string{"/abs.go"}) {
+		t.Fatalf("DeclaredPaths = %#v, %#v, %v", modify, create, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, ".paracell", "plans", "1.paths")); err != nil {
 		t.Fatalf("file removed: %v", err)
 	}
 }
 
-func TestReadFileは無いファイルをエラーにせず無いと返し何も作らない(t *testing.T) {
-	for _, value := range []string{".paracell/plans/7.paths", "file.go/child.go"} {
-		t.Run(value, func(t *testing.T) {
-			// Arrange
-			root := t.TempDir()
-			if err := os.WriteFile(filepath.Join(root, "file.go"), nil, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			path, _ := queue.NewWorkspacePath(value)
+func TestDeclaredPathsは宣言ファイルがなければエラーにせず空を返し何も作らない(t *testing.T) {
+	root := t.TempDir()
 
-			// Act
-			content, exists, err := NewFilesystemAdapter(root).ReadFile(context.Background(), path)
+	modify, create, err := NewFilesystemAdapter(root).DeclaredPaths(context.Background(), "7")
 
-			// Assert
-			if err != nil || exists || content != "" {
-				t.Fatalf("ReadFile = %q, %v, %v", content, exists, err)
-			}
-			if _, err := os.Stat(filepath.Join(root, ".paracell")); !os.IsNotExist(err) {
-				t.Fatalf(".paracell created: %v", err)
-			}
-		})
+	if err != nil || modify != nil || create != nil {
+		t.Fatalf("DeclaredPaths = %#v, %#v, %v", modify, create, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".paracell")); !os.IsNotExist(err) {
+		t.Fatalf(".paracell created: %v", err)
+	}
+}
+
+func TestDeclaredPathsは読めない行をすべてファイルのパスと行番号と書式つきのエラーにする(t *testing.T) {
+	root := t.TempDir()
+	writeDeclaredPaths(t, root, "1", "modify a.go\nrename b.go\ncreate\n")
+
+	modify, create, err := NewFilesystemAdapter(root).DeclaredPaths(context.Background(), "1")
+
+	if err == nil || modify != nil || create != nil {
+		t.Fatalf("DeclaredPaths = %#v, %#v, %v", modify, create, err)
+	}
+	for _, want := range []string{`.paracell/plans/1.paths:2: kind "rename"`, ".paracell/plans/1.paths:3: create has no path", "modify internal/usecase/sync_cells.go"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not contain %q", err, want)
+		}
+	}
+}
+
+func TestDeclaredPathsはファイル名にできないissueをワークスペースの外を読まずに拒否する(t *testing.T) {
+	root := t.TempDir()
+	for _, issue := range []string{"", "a/b", `a\b`, "..", "x..y"} {
+		modify, create, err := NewFilesystemAdapter(root).DeclaredPaths(context.Background(), issue)
+
+		if err == nil || modify != nil || create != nil {
+			t.Fatalf("DeclaredPaths(%q) = %#v, %#v, %v", issue, modify, create, err)
+		}
 	}
 }

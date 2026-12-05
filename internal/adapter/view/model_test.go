@@ -25,7 +25,7 @@ var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // already safe resource names, so the Cell name equals the issue.
 func viewTestCell(id string, issue string, templateName string) query.CellView {
 	_ = id
-	return query.CellView{Name: issue, Label: issue, Template: templateName, Status: "ready", Progress: "in_progress", CreationStatus: "ready"}
+	return query.CellView{Name: issue, Label: issue, Template: templateName, Status: "ready", Progress: "implementing", CreationStatus: "ready"}
 }
 
 func TestModelはjで選択を下げる(t *testing.T) {
@@ -148,7 +148,7 @@ func TestModelViewは現在のCellにだけ中点マーカーを表示する(t *
 	}
 }
 
-func TestModelViewはNoteだけを表示してStatusを維持する(t *testing.T) {
+func TestModelView_AC11_チケットのタイトルだけを表示してStatusを維持する(t *testing.T) {
 	cell := viewTestCell("cell-1", "123", "default")
 	cell.Label = "API実装中"
 	cell.Status = "pending"
@@ -156,7 +156,7 @@ func TestModelViewはNoteだけを表示してStatusを維持する(t *testing.T
 
 	got := model.View()
 	if !strings.Contains(got, "API実装中") {
-		t.Fatalf("note missing: %q", got)
+		t.Fatalf("title missing: %q", got)
 	}
 	if strings.Contains(got, "123") || strings.Contains(got, " | ") {
 		t.Fatalf("cell name or separator should not appear: %q", got)
@@ -1313,6 +1313,11 @@ func TestModelはmを2回押すと確認してmerge済みにする(t *testing.T)
 		t.Fatalf("mark abandoned was called for %q", name)
 		return nil
 	}
+	model.Reload = func() ([]query.CellView, error) {
+		reloaded := viewTestCell("cell-1", "123", "default")
+		reloaded.Progress, reloaded.Finished = "merged", true
+		return []query.CellView{viewTestCell("cell-0", "122", "default"), reloaded}, nil
+	}
 	got, cmd := pressKey(t, model, 'm')
 	if cmd != nil || len(merged) != 0 {
 		t.Fatal("the first m ran the handler without confirmation")
@@ -1324,12 +1329,12 @@ func TestModelはmを2回押すと確認してmerge済みにする(t *testing.T)
 	if cmd == nil {
 		t.Fatal("the second m returned no command")
 	}
-	if got.AwaitingProgress != "" || got.Cells[1].Progress != "in_progress" {
+	if got.AwaitingProgress != "" || got.Cells[1].Progress != "implementing" {
 		t.Fatalf("model changed before the handler finished: %#v", got)
 	}
 	updated, _ := got.Update(cmd())
 	got = updated.(Model)
-	if len(merged) != 1 || merged[0] != "123" || got.Cells[1].Progress != "merged" || got.Cells[0].Progress != "in_progress" {
+	if len(merged) != 1 || merged[0] != "123" || got.Cells[1].Progress != "merged" || got.Cells[0].Progress != "implementing" {
 		t.Fatalf("merged calls = %#v, cells = %#v", merged, got.Cells)
 	}
 	if !strings.Contains(got.View(), "merged") || got.Error != "" || got.Result.Action != ActionNone {
@@ -1346,14 +1351,19 @@ func TestModelはaを2回押すと確認して中止にする(t *testing.T) {
 		abandoned = append(abandoned, name)
 		return nil
 	}
+	model.Reload = func() ([]query.CellView, error) {
+		reloaded := viewTestCell("cell-1", "123", "default")
+		reloaded.Progress, reloaded.Finished = "excluded", true
+		return []query.CellView{reloaded}, nil
+	}
 	got, _ := pressKey(t, model, 'a')
-	if !strings.Contains(got.View(), "mark 123 abandoned? press a again (cannot be undone)") {
+	if !strings.Contains(got.View(), "mark 123 excluded? press a again (cannot be undone)") {
 		t.Fatalf("confirmation not shown: %q", got.View())
 	}
 	got, cmd := pressKey(t, got, 'a')
 	updated, _ := got.Update(cmd())
 	got = updated.(Model)
-	if len(abandoned) != 1 || abandoned[0] != "123" || got.Cells[0].Progress != "abandoned" || !strings.Contains(got.View(), "abandon") {
+	if len(abandoned) != 1 || abandoned[0] != "123" || got.Cells[0].Progress != "excluded" || !strings.Contains(got.View(), "exclude") {
 		t.Fatalf("abandoned calls = %#v, cells = %#v", abandoned, got.Cells)
 	}
 }
@@ -1375,7 +1385,7 @@ func TestModelは確認中に別キーを押すとmergeと中止を取り消す(
 	}
 	got, _ = pressKey(t, got, 'm')
 	got, cmd = pressKey(t, got, 'a')
-	if cmd != nil || got.AwaitingProgress != "abandoned" {
+	if cmd != nil || got.AwaitingProgress != "excluded" {
 		t.Fatalf("m then a: awaiting = %q, want the abandon confirmation", got.AwaitingProgress)
 	}
 	if strings.Contains(got.View(), "merged?") {
@@ -1384,10 +1394,10 @@ func TestModelは確認中に別キーを押すとmergeと中止を取り消す(
 }
 
 func TestModelは終端のCellにmとaを押すとエラーにする(t *testing.T) {
-	for _, progress := range []string{"merged", "abandoned"} {
+	for _, progress := range []string{"merged", "excluded"} {
 		for _, key := range []rune{'m', 'a'} {
 			cell := viewTestCell("cell-1", "123", "default")
-			cell.Progress = progress
+			cell.Progress, cell.Finished = progress, true
 			model := NewModel([]query.CellView{cell})
 			model.MarkMerged = func(name string) error {
 				t.Fatalf("mark merged was called for %q", name)
@@ -1406,7 +1416,7 @@ func TestModelは終端のCellにmとaを押すとエラーにする(t *testing.
 func TestModelはGoRootをmerge済みにも中止にもできない(t *testing.T) {
 	model := NewModel([]query.CellView{viewTestCell("cell-1", "123", "default")})
 	model.Focus = FocusExit
-	for key, want := range map[rune]string{'m': "go root cannot be marked merged", 'a': "go root cannot be marked abandoned"} {
+	for key, want := range map[rune]string{'m': "go root cannot be marked merged", 'a': "go root cannot be marked excluded"} {
 		got, cmd := pressKey(t, model, key)
 		if cmd != nil || got.AwaitingProgress != "" || got.Error != want {
 			t.Fatalf("%c: error = %q, awaiting = %q", key, got.Error, got.AwaitingProgress)
@@ -1421,7 +1431,7 @@ func TestModelは進み具合キーの失敗をエラー欄に出し表示を変
 	got, cmd := pressKey(t, got, 'm')
 	updated, _ := got.Update(cmd())
 	got = updated.(Model)
-	if got.Error != "cell cannot move from merged to merged" || got.Cells[0].Progress != "in_progress" {
+	if got.Error != "cell cannot move from merged to merged" || got.Cells[0].Progress != "implementing" {
 		t.Fatalf("error = %q, cells = %#v", got.Error, got.Cells)
 	}
 }
@@ -1431,22 +1441,42 @@ func TestModelは進み具合キーのHandlerがなければエラーにする(t
 	got, _ := pressKey(t, model, 'a')
 	got, cmd := pressKey(t, got, 'a')
 	updated, _ := got.Update(cmd())
-	if got := updated.(Model); got.Error != "mark abandoned handler is not configured" || got.Cells[0].Progress != "in_progress" {
+	if got := updated.(Model); got.Error != "mark excluded handler is not configured" || got.Cells[0].Progress != "implementing" {
 		t.Fatalf("model = %#v", got)
 	}
 }
 
-func TestModelは進み具合キー処理中に一覧が変わっても同じ名前のCellを更新する(t *testing.T) {
+func TestModelは進み具合キーが成功すると読み直した一覧の進み具合と終端を表示する(t *testing.T) {
 	model := NewModel([]query.CellView{viewTestCell("cell-1", "123", "default"), viewTestCell("cell-2", "456", "webapp")})
 	model.Selected = 1
 	model.MarkMerged = func(string) error { return nil }
+	reloaded := viewTestCell("cell-2", "456", "webapp")
+	reloaded.Progress, reloaded.Finished = "merged", true
+	model.Reload = func() ([]query.CellView, error) {
+		return []query.CellView{viewTestCell("cell-1", "123", "default"), reloaded}, nil
+	}
 	got, _ := pressKey(t, model, 'm')
 	got, cmd := pressKey(t, got, 'm')
-	got.Cells = []query.CellView{viewTestCell("cell-2", "456", "webapp"), viewTestCell("cell-1", "123", "default")}
+
 	updated, _ := got.Update(cmd())
+
 	got = updated.(Model)
-	if got.Cells[0].Progress != "merged" || got.Cells[1].Progress != "in_progress" {
+	if got.Cells[1].Progress != "merged" || !got.Cells[1].Finished || got.Cells[0].Progress != "implementing" || got.Cells[0].Finished {
 		t.Fatalf("cells = %#v", got.Cells)
+	}
+}
+
+func TestModelは進み具合キーの後の読み直しに失敗するとエラー欄に出す(t *testing.T) {
+	model := NewModel([]query.CellView{viewTestCell("cell-1", "123", "default")})
+	model.MarkMerged = func(string) error { return nil }
+	model.Reload = func() ([]query.CellView, error) { return nil, errors.New("load cells failed") }
+	got, _ := pressKey(t, model, 'm')
+	got, cmd := pressKey(t, got, 'm')
+
+	updated, _ := got.Update(cmd())
+
+	if got := updated.(Model); got.Error != "load cells failed" || got.Cells[0].Progress != "implementing" {
+		t.Fatalf("model = %#v", got)
 	}
 }
 
@@ -1457,7 +1487,7 @@ func TestModelはEnterで進み具合を変えない(t *testing.T) {
 		return nil
 	}
 	next, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if cmd != nil || next.(Model).Cells[0].Progress != "in_progress" {
+	if cmd != nil || next.(Model).Cells[0].Progress != "implementing" {
 		t.Fatalf("enter changed the progress: %#v", next)
 	}
 }

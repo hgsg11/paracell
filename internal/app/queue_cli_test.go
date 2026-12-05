@@ -4,24 +4,29 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/adapter/state"
-	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
-// The paths come only from the declaration file.
-func TestQueueコマンドはfork系のオプションだけを解析しmodifyとcreateを受け付けない(t *testing.T) {
-	cmd, err := ParseCommand([]string{"queue", "173", "--template", "feat", "--note", "n", "--prefix", "fix", "--command", "run"})
+func TestQueueコマンドはタイトルを必須にしfork系のオプションだけを解析する(t *testing.T) {
+	cmd, err := ParseCommand([]string{"queue", "173", "--template", "feat", "--title", "開発チケット", "--prefix", "fix", "--command", "run"})
+
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cmd.Kind != CommandQueue || cmd.Issue != "173" || cmd.Template != "feat" || cmd.Prefix != "fix" || cmd.Command != "run" || cmd.Note == nil || *cmd.Note != "n" {
+	if cmd.Kind != CommandQueue || cmd.Issue != "173" || cmd.Template != "feat" || cmd.Prefix != "fix" || cmd.Command != "run" || cmd.Title == nil || *cmd.Title != "開発チケット" {
 		t.Fatalf("cmd = %#v", cmd)
 	}
 	for _, args := range [][]string{
+		{"queue", "173", "--template", "feat"},
+		{"queue", "173", "--template", "feat", "--title", "t", "--note", "n"},
+		{"queue", "173", "--template", "feat", "--title", "t", "--title", "u"},
+		{"queue", "173", "--title", "t"},
 		{"queue", "173", "--template", "feat", "--modify", "a.go"},
 		{"queue", "173", "--template", "feat", "--create", "b.go"},
 		{"queue", "173", "--modify", "a.go"},
@@ -60,9 +65,13 @@ func TestPlannedとDequeueとSyncコマンドを解析できる(t *testing.T) {
 	}
 }
 
-// TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す runs the queue
-// commands, none of which forks: the first entry is already running as a Cell.
-func TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す(t *testing.T) {
+type queueCLIProject struct {
+	dir   string
+	store state.SQLiteCellAdapter
+}
+
+func newQueueCLIProject(t *testing.T) queueCLIProject {
+	t.Helper()
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
 	config := []byte("project:\n  name: myapp\nproviders:\n  source: git\n  workspace: tmux\ntemplates:\n  default:\n    commanderCell:\n      name: workspace\n      workspace:\n        windows: []\n")
@@ -72,103 +81,109 @@ func TestRunはQueueで待ちを作りPlannedとLsで見せDequeueで消す(t *t
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	writePlan := func(issue string, content string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Join(dir, ".paracell", "plans"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, ".paracell", "plans", issue+".paths"), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.MkdirAll(filepath.Join(dir, ".paracell", "plans"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
-	running := appTestCell("cell-1", "1", "default")
-	running.Group.QueueEntryID = "e1"
-	if err := store.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
-		path, _ := queue.NewWorkspacePath("a.go")
-		plan, _ := queue.NewChangePlan([]queue.WorkspacePath{path}, nil)
-		if _, err := set.Queue.Enqueue("e1", "1", plan, queue.ForkRequest{Template: "default"}, queue.NewExistingPaths([]queue.WorkspacePath{path})); err != nil {
+	return queueCLIProject{dir: dir, store: state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}}
+}
+
+func (p queueCLIProject) queue(t *testing.T, issue string, title string, declaration string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(p.dir, ".paracell", "plans", issue+".paths"), []byte(declaration), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output, err := captureStdout(func() error {
+		return Run(context.Background(), []string{"queue", issue, "--template", "default", "--title", title}, p.dir)
+	})
+	if err != nil {
+		t.Fatalf("queue %s: %v", issue, err)
+	}
+	return output
+}
+
+func (p queueCLIProject) startFirstTicket(t *testing.T) {
+	t.Helper()
+	if err := p.store.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
+		running := appTestCell("cell-1", "1", "default")
+		running.Group.TicketID = set.Tickets[0].ID
+		if err := set.Tickets[0].Implementing(); err != nil {
 			return set, err
 		}
+		set.QueueEntries = nil
 		set.Groups = append(set.Groups, running.Group)
 		set.Commanders = append(set.Commanders, running.Commander)
 		return set, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
 
-	// The declaration file is read, comments and blank lines
-	// are skipped, and the file stays after the queue.
-	writePlan("2", "# #2\n\nmodify a.go\ncreate  b.go\n")
-	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", "2", "--template", "default", "--note", "second"}, dir)
-	})
-	if err != nil || output != "waiting 2 for 1\n" {
-		t.Fatalf("queue output = %q, err = %v", output, err)
+func TestRunはQueueで待ちを作りPlannedとLsでタイトルと待つ相手を見せる(t *testing.T) {
+	project := newQueueCLIProject(t)
+	readyOutput := project.queue(t, "1", "first", "modify a.go\n")
+	project.startFirstTicket(t)
+
+	waitingOutput := project.queue(t, "2", "second", "# #2\n\nmodify a.go\ncreate  b.go\n")
+	planned, plannedErr := captureStdout(func() error { return Run(context.Background(), []string{"planned", "b"}, project.dir) })
+	list, listErr := captureStdout(func() error { return Run(context.Background(), []string{"ls"}, project.dir) })
+
+	if readyOutput != "ready 1 (paracell sync starts it)\n" || waitingOutput != "waiting 2 for 1\n" {
+		t.Fatalf("queue outputs = %q, %q", readyOutput, waitingOutput)
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".paracell", "plans", "2.paths")); err != nil {
+	if _, err := os.Stat(filepath.Join(project.dir, ".paracell", "plans", "2.paths")); err != nil {
 		t.Fatalf("declaration file removed: %v", err)
 	}
-	writePlan("4", "create c.go\n")
-	output, err = captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", "4", "--template", "default"}, dir)
-	})
-	if err != nil || output != "ready 4 (paracell sync starts it)\n" {
-		t.Fatalf("queue ready output = %q, err = %v", output, err)
+	if plannedErr != nil || planned != "KIND\tPATH\tISSUE\tTITLE\ncreate\tb.go\t2\tsecond\n" {
+		t.Fatalf("planned output = %q, err = %v", planned, plannedErr)
 	}
-	if err := Run(context.Background(), []string{"dequeue", "4"}, dir); err != nil {
-		t.Fatal(err)
+	if listErr != nil || !strings.Contains(list, "\nfirst\tdefault\t") || !strings.HasSuffix(list, "\nWAITING\tTITLE\tBLOCKED_BY\n2\tsecond\t1\n") {
+		t.Fatalf("ls output = %q, err = %v", list, listErr)
 	}
-	writePlan("3", "modify missing.go\ncreate a.go\n")
-	if _, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", "3", "--template", "default"}, dir)
-	}); err == nil || !strings.Contains(err.Error(), `modify "missing.go"`) || !strings.Contains(err.Error(), `create "a.go"`) {
-		t.Fatalf("invalid queue error = %v", err)
-	}
-	// Without the declaration file, the error tells where to write and how.
-	if _, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", "5", "--template", "default"}, dir)
-	}); err == nil || !strings.Contains(err.Error(), ".paracell/plans/5.paths") || !strings.Contains(err.Error(), "modify ") {
-		t.Fatalf("missing declaration error = %v", err)
-	}
-	// A malformed line names the file and line, and nothing is queued.
-	writePlan("6", "modify d.go\nedit e.go\n")
-	if _, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", "6", "--template", "default"}, dir)
-	}); err == nil || !strings.Contains(err.Error(), ".paracell/plans/6.paths:2:") {
-		t.Fatalf("malformed declaration error = %v", err)
-	}
-	// A file without any declaration is rejected with its path, and nothing is queued.
-	writePlan("7", "# nothing yet\n")
-	if _, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", "7", "--template", "default"}, dir)
-	}); err == nil || !strings.Contains(err.Error(), ".paracell/plans/7.paths") {
-		t.Fatalf("empty declaration error = %v", err)
-	}
+}
 
-	output, err = captureStdout(func() error { return Run(context.Background(), []string{"planned", "b"}, dir) })
-	if err != nil || output != "KIND\tPATH\tISSUE\tNOTE\ncreate\tb.go\t2\tsecond\n" {
-		t.Fatalf("planned output = %q, err = %v", output, err)
-	}
-	output, err = captureStdout(func() error { return Run(context.Background(), []string{"ls"}, dir) })
-	if err != nil || !strings.HasSuffix(output, "\nWAITING\tNOTE\tBLOCKED_BY\n2\tsecond\t1\n") {
-		t.Fatalf("ls output = %q, err = %v", output, err)
-	}
+func TestRunはDequeueで待っているチケットを実装対象外にし実装中のチケットは拒否する(t *testing.T) {
+	project := newQueueCLIProject(t)
+	project.queue(t, "1", "first", "modify a.go\n")
+	project.startFirstTicket(t)
+	project.queue(t, "2", "second", "modify a.go\ncreate b.go\n")
 
-	if err := Run(context.Background(), []string{"dequeue", "1"}, dir); err == nil || !strings.Contains(err.Error(), "paracell merged") {
-		t.Fatalf("dequeue running error = %v", err)
-	}
-	if err := Run(context.Background(), []string{"dequeue", "2"}, dir); err != nil {
-		t.Fatal(err)
-	}
-	set, err := store.LoadCells(context.Background())
-	if err != nil || len(set.Queue.Entries) != 1 || set.Queue.Entries[0].Issue != "1" || len(set.Groups) != 1 {
-		t.Fatalf("queue = %#v, groups = %#v, %v", set.Queue, set.Groups, err)
-	}
+	runningErr := Run(context.Background(), []string{"dequeue", "1"}, project.dir)
+	waitingErr := Run(context.Background(), []string{"dequeue", "2"}, project.dir)
+	syncOutput, syncErr := captureStdout(func() error { return Run(context.Background(), []string{"sync"}, project.dir) })
 
-	// Only 1 is left and it is running, so sync has nothing to do.
-	output, err = captureStdout(func() error { return Run(context.Background(), []string{"sync"}, dir) })
-	if err != nil || output != "nothing to sync\n" {
-		t.Fatalf("sync output = %q, err = %v", output, err)
+	if runningErr == nil || !strings.Contains(runningErr.Error(), "paracell merged") {
+		t.Fatalf("dequeue running error = %v", runningErr)
+	}
+	if waitingErr != nil {
+		t.Fatal(waitingErr)
+	}
+	set, err := project.store.LoadCells(context.Background())
+	if err != nil || len(set.QueueEntries) != 0 || len(set.Plans.Items) != 1 || len(set.Groups) != 1 {
+		t.Fatalf("entries = %#v, plans = %#v, groups = %#v, %v", set.QueueEntries, set.Plans, set.Groups, err)
+	}
+	if got, want := appTicketStatuses(t, project.store), []ticket.TicketStatus{ticket.Implementing, ticket.Excluded}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("statuses = %v, want %v", got, want)
+	}
+	if syncErr != nil || syncOutput != "nothing to sync\n" {
+		t.Fatalf("sync output = %q, err = %v", syncOutput, syncErr)
+	}
+}
+
+func TestRunはDequeue_AC8_で依存している後続があれば拒否しissueを表示する(t *testing.T) {
+	project := newQueueCLIProject(t)
+	project.queue(t, "1", "t1", "create new.go\n")
+	project.queue(t, "2", "t2", "modify new.go\n")
+
+	err := Run(context.Background(), []string{"dequeue", "1"}, project.dir)
+
+	if err == nil || !strings.Contains(err.Error(), "issues 2") {
+		t.Fatalf("error = %v", err)
+	}
+	set, err := project.store.LoadCells(context.Background())
+	if err != nil || len(set.Plans.Items) != 2 || len(set.QueueEntries) != 2 {
+		t.Fatalf("plans = %#v, entries = %#v, %v", set.Plans, set.QueueEntries, err)
+	}
+	if got, want := appTicketStatuses(t, project.store), []ticket.TicketStatus{ticket.Waiting, ticket.Waiting}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("statuses = %v, want %v", got, want)
 	}
 }

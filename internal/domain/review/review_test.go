@@ -7,11 +7,11 @@ import (
 
 func TestNewReviewはPRが1つ以上でTargetが重ならないことを確かめる(t *testing.T) {
 	refs := []PullRequestRef{{TargetCellID: "t1", Number: "180"}, {TargetCellID: "t2", Number: "12"}}
-	review, err := NewReview("r1", "g1", refs)
+	review, err := NewReview("r1", "ticket-1", refs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if review.ID != "r1" || review.CellGroupID != "g1" || len(review.PullRequests) != 2 || !review.HandledUntil.IsZero() {
+	if review.ID != "r1" || review.TicketID != "ticket-1" || len(review.PullRequests) != 2 || !review.HandledUntil.IsZero() {
 		t.Fatalf("review = %#v", review)
 	}
 	refs[0].Number = "999"
@@ -24,20 +24,20 @@ func TestNewReviewはPRが1つ以上でTargetが重ならないことを確か�
 		"empty number":     {{TargetCellID: "t1"}},
 		"empty target":     {{Number: "1"}},
 	} {
-		if _, err := NewReview("r1", "g1", input); err == nil {
+		if _, err := NewReview("r1", "ticket-1", input); err == nil {
 			t.Fatalf("%s: no error", name)
 		}
 	}
-	if _, err := NewReview("", "g1", []PullRequestRef{{TargetCellID: "t1", Number: "1"}}); err == nil {
+	if _, err := NewReview("", "ticket-1", []PullRequestRef{{TargetCellID: "t1", Number: "1"}}); err == nil {
 		t.Fatal("empty id: no error")
 	}
 	if _, err := NewReview("r1", "", []PullRequestRef{{TargetCellID: "t1", Number: "1"}}); err == nil {
-		t.Fatal("empty CellGroup: no error")
+		t.Fatal("empty ticket: no error")
 	}
 }
 
 func TestReviewのAcknowledgeはHandledUntilを進めるだけで戻さない(t *testing.T) {
-	review, err := NewReview("r1", "g1", []PullRequestRef{{TargetCellID: "t1", Number: "1"}})
+	review, err := NewReview("r1", "ticket-1", []PullRequestRef{{TargetCellID: "t1", Number: "1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,15 +58,18 @@ func TestReviewのAcknowledgeはHandledUntilを進めるだけで戻さない(t 
 
 func TestReviewFactoryは保存された値を検証して復元する(t *testing.T) {
 	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
-	review, err := ReviewFactory{}.Restore("r1", "g1", []RestoredPullRequestRef{{TargetCellID: "t1", Number: "7"}}, at)
+	review, err := ReviewFactory{}.Restore("r1", "ticket-1", []RestoredPullRequestRef{{TargetCellID: "t1", Number: "7"}}, at, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !review.HandledUntil.Equal(at) || review.PullRequests[0] != (PullRequestRef{TargetCellID: "t1", Number: "7"}) {
+	if !review.HandledUntil.Equal(at) || review.Version != 3 || review.PullRequests[0] != (PullRequestRef{TargetCellID: "t1", Number: "7"}) {
 		t.Fatalf("review = %#v", review)
 	}
-	if _, err := (ReviewFactory{}).Restore("r1", "g1", nil, at); err == nil {
+	if _, err := (ReviewFactory{}).Restore("r1", "ticket-1", nil, at, 1); err == nil {
 		t.Fatal("restoring a review without pull requests returned no error")
+	}
+	if _, err := (ReviewFactory{}).Restore("r1", "ticket-1", []RestoredPullRequestRef{{TargetCellID: "t1", Number: "7"}}, at, 0); err == nil {
+		t.Fatal("restoring a review without a version returned no error")
 	}
 }
 
@@ -115,18 +118,18 @@ func TestIsReviewApprovedは開いているPRがすべてApproveされたとき�
 	}
 }
 
-func TestWithoutCellGroupReviewは指定したCellGroupのReviewだけを除き元のスライスを変えない(t *testing.T) {
-	first, err := NewReview("r1", "g1", []PullRequestRef{{TargetCellID: "t1", Number: "1"}})
+func TestWithoutTicketReviewは指定したチケットのReviewだけを除き元のスライスを変えない(t *testing.T) {
+	first, err := NewReview("r1", "ticket-1", []PullRequestRef{{TargetCellID: "t1", Number: "1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := NewReview("r2", "g2", []PullRequestRef{{TargetCellID: "t2", Number: "2"}})
+	second, err := NewReview("r2", "ticket-2", []PullRequestRef{{TargetCellID: "t2", Number: "2"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	reviews := []Review{first, second}
 
-	kept := WithoutCellGroupReview(reviews, "g1")
+	kept := WithoutTicketReview(reviews, "ticket-1")
 
 	if len(kept) != 1 || kept[0].ID != "r2" {
 		t.Fatalf("kept = %#v", kept)
@@ -134,7 +137,7 @@ func TestWithoutCellGroupReviewは指定したCellGroupのReviewだけを除き�
 	if len(reviews) != 2 || reviews[0].ID != "r1" {
 		t.Fatalf("reviews were changed: %#v", reviews)
 	}
-	if got := WithoutCellGroupReview(reviews, "missing"); len(got) != 2 {
-		t.Fatalf("missing group removed reviews: %#v", got)
+	if got := WithoutTicketReview(reviews, "missing"); len(got) != 2 {
+		t.Fatalf("missing ticket removed reviews: %#v", got)
 	}
 }

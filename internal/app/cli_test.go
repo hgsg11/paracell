@@ -18,7 +18,9 @@ import (
 	"github.com/hgsg11/paracell/internal/adapter/system"
 	viewadapter "github.com/hgsg11/paracell/internal/adapter/view"
 	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/service"
 	"github.com/hgsg11/paracell/internal/domain/template"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/query"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
@@ -53,16 +55,12 @@ func (s *prepareWorkspace) EnterCommand(ctx context.Context, resource cell.Works
 	s.prepared = resource
 	return exec.CommandContext(ctx, "tmux", "enter", resource.Name), nil
 }
-func (*prepareWorkspace) UpdateStatusLabel(context.Context, cell.WorkspaceResource) error {
-	return nil
-}
 func (*prepareWorkspace) EnterWorkspace(context.Context, cell.WorkspaceResource) error { return nil }
 func (*prepareWorkspace) EnterRootWorkspace(context.Context, string) error {
 	return nil
 }
 func (*prepareWorkspace) ExitWorkspace(context.Context) error { return nil }
 
-// appCell is an unsaved CellGroup and its CommanderCell.
 type appCell struct {
 	Group     cell.CellGroup
 	Commander cell.CommanderCell
@@ -77,6 +75,41 @@ func appTestCell(id string, issue string, templateName string) appCell {
 	group, _ := cell.NewCellGroup("group-"+id, issue, "myapp", templateName, sourceDriver, template.None, template.NoNotification, "")
 	commander, _ := cell.NewCommanderCell(id, group.ID, cell.NewWorkspace(workspaceDriver, nil))
 	return appCell{Group: group, Commander: commander}
+}
+
+func saveTicketedAppCells(t *testing.T, store state.SQLiteCellAdapter, cells ...appCell) {
+	t.Helper()
+	if err := store.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
+		for _, c := range cells {
+			created, err := ticket.NewDevelopmentTicket("ticket-"+c.Commander.ID, c.Group.Issue, "title of "+c.Group.Issue)
+			if err != nil {
+				return set, err
+			}
+			if err := created.Implementing(); err != nil {
+				return set, err
+			}
+			c.Group.TicketID = created.ID
+			set.Tickets = append(set.Tickets, created)
+			set.Groups = append(set.Groups, c.Group)
+			set.Commanders = append(set.Commanders, c.Commander)
+		}
+		return set, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func appTicketStatuses(t *testing.T, store state.SQLiteCellAdapter) []ticket.TicketStatus {
+	t.Helper()
+	cells, err := store.LoadCells(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var statuses []ticket.TicketStatus
+	for _, current := range cells.Tickets {
+		statuses = append(statuses, current.Status)
+	}
+	return statuses
 }
 
 func saveAppCells(store state.SQLiteCellAdapter, cells ...appCell) error {
@@ -151,14 +184,10 @@ func TestForkコマンドはcommand付きで解析できる(t *testing.T) {
 	}
 }
 
-func TestForkコマンドはOptionsの任意順序とNoteを解析できる(t *testing.T) {
+func TestForkコマンドはOptionsの任意順序を解析できる(t *testing.T) {
 	options := [][]string{
-		{"--template", "webapp", "--command", "make test", "--note", "PostgreSQL案"},
-		{"--template", "webapp", "--note", "PostgreSQL案", "--command", "make test"},
-		{"--command", "make test", "--template", "webapp", "--note", "PostgreSQL案"},
-		{"--command", "make test", "--note", "PostgreSQL案", "--template", "webapp"},
-		{"--note", "PostgreSQL案", "--template", "webapp", "--command", "make test"},
-		{"--note", "PostgreSQL案", "--command", "make test", "--template", "webapp"},
+		{"--template", "webapp", "--command", "make test"},
+		{"--command", "make test", "--template", "webapp"},
 	}
 	for _, optionArgs := range options {
 		args := append([]string{"fork", "123"}, optionArgs...)
@@ -166,7 +195,7 @@ func TestForkコマンドはOptionsの任意順序とNoteを解析できる(t *t
 		if err != nil {
 			t.Fatalf("args %#v: %v", args, err)
 		}
-		if cmd.Template != "webapp" || cmd.Command != "make test" || cmd.Note == nil || *cmd.Note != "PostgreSQL案" {
+		if cmd.Template != "webapp" || cmd.Command != "make test" {
 			t.Fatalf("args %#v parsed as %#v", args, cmd)
 		}
 	}
@@ -174,9 +203,10 @@ func TestForkコマンドはOptionsの任意順序とNoteを解析できる(t *t
 
 func TestForkコマンドは重複不足未知OptionをUsageErrorにする(t *testing.T) {
 	tests := [][]string{
-		{"fork", "123", "--template", "webapp", "--note", "a", "--note", "b"},
-		{"fork", "123", "--template", "webapp", "--note"},
+		{"fork", "123", "--template", "webapp", "--command", "a", "--command", "b"},
+		{"fork", "123", "--template", "webapp", "--command"},
 		{"fork", "123", "--template", "webapp", "--label", "x"},
+		{"fork", "123", "--template", "webapp", "--note", "x"},
 	}
 	for _, args := range tests {
 		_, err := ParseCommand(args)
@@ -186,23 +216,11 @@ func TestForkコマンドは重複不足未知OptionをUsageErrorにする(t *te
 	}
 }
 
-func TestAnnotateコマンドを解析して不正Optionを拒否する(t *testing.T) {
-	cmd, err := ParseCommand([]string{"annotate", "123", "--note", "API実装中"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cmd.Kind != CommandAnnotate || cmd.Cell != "123" || cmd.Note == nil || *cmd.Note != "API実装中" {
-		t.Fatalf("command = %#v", cmd)
-	}
-	for _, args := range [][]string{
-		{"annotate", "123", "--note"},
-		{"annotate", "123", "--label", "x"},
-		{"annotate", "123", "--note", "x", "--note", "y"},
-	} {
-		_, err := ParseCommand(args)
-		if err == nil || !strings.Contains(err.Error(), annotateUsage) {
-			t.Fatalf("args %#v error = %v", args, err)
-		}
+func TestAnnotateコマンドはなくなっている(t *testing.T) {
+	_, err := ParseCommand([]string{"annotate", "123", "--note", "API実装中"})
+
+	if err == nil || !strings.Contains(err.Error(), "unsupported command") {
+		t.Fatalf("error = %v", err)
 	}
 }
 
@@ -399,7 +417,7 @@ func TestRunはHelpでUsageを出力する(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "usage: paracell [init|fork|queue|planned|dequeue|sync|annotate|ls|view|clean|pending|ready|review|implement|merge|merged|abandon|exit|version|help]\n"
+	want := "usage: paracell [init|fork|queue|planned|dequeue|sync|ls|view|clean|pending|ready|review|implement|merge|merged|abandon|exit|version|help]\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -477,14 +495,18 @@ func TestRunはCLI解析エラーもProjectログへ保存する(t *testing.T) {
 	}
 }
 
-func TestRunはLsでStateのCell一覧を出力する(t *testing.T) {
+func TestRunはLs_AC11_でチケットのタイトルとステータスを出しチケットのないCellはCell名を出す(t *testing.T) {
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
-	noted := appTestCell("cell-1", "123", "default")
-	_ = noted.Group.SetNote("PostgreSQL案")
-	if err := saveAppCells(store, noted, appTestCell("cell-2", "456", "webapp")); err != nil {
-		t.Fatalf("state保存でエラーが返った: %v", err)
+	saveTicketedAppCells(t, store, appTestCell("cell-1", "123", "default"))
+	if err := store.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
+		forked := appTestCell("cell-2", "456", "webapp")
+		set.Groups = append(set.Groups, forked.Group)
+		set.Commanders = append(set.Commanders, forked.Commander)
+		return set, nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	output, err := captureStdout(func() error {
@@ -494,39 +516,9 @@ func TestRunはLsでStateのCell一覧を出力する(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\nPostgreSQL案\tdefault\tready\tready\tin_progress\t-\t-\t-\n456\twebapp\tready\tready\tin_progress\t-\t-\t-\n"
+	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\ntitle of 123\tdefault\tready\tready\timplementing\t-\t-\t-\n456\twebapp\tready\tready\t-\t-\t-\t-\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
-	}
-}
-
-func TestRunはAnnotateでStateを更新しTmuxWorkspaceなしを成功扱いにする(t *testing.T) {
-	t.Setenv("PARACELL_ROOT", "")
-	dir := t.TempDir()
-	config := []byte("project:\n  name: myapp\nproviders:\n  source: git\n  workspace: tmux\ntemplates: {}\n")
-	if err := os.WriteFile(filepath.Join(dir, "paracell.yaml"), config, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
-	if err := saveAppCells(store, appTestCell("cell-1", "123", "default")); err != nil {
-		t.Fatal(err)
-	}
-	binDir := t.TempDir()
-	tmuxPath := filepath.Join(binDir, "tmux")
-	if err := os.WriteFile(tmuxPath, []byte("#!/bin/sh\necho \"can't find session\" >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	if err := Run(context.Background(), []string{"annotate", "123", "--note", "  API\t実装\n中  "}, dir); err != nil {
-		t.Fatalf("Run annotate returned error: %v", err)
-	}
-	cells, err := store.LoadCells(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cells.Commanders) != 1 || cells.Groups[0].Note != "API 実装 中" {
-		t.Fatalf("cells = %#v", cells)
 	}
 }
 
@@ -569,7 +561,7 @@ func TestRunはCellSource内からLsしてもProjectRootのStateを読む(t *tes
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\n123\tdefault\tready\tready\tin_progress\t-\t-\t-\n456\twebapp\tready\tready\tin_progress\t-\t-\t-\n"
+	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\n123\tdefault\tready\tready\t-\t-\t-\t-\n456\twebapp\tready\tready\t-\t-\t-\t-\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -591,7 +583,7 @@ func TestRunはPARACELLROOTがあればProject外からLsしてもProjectRootの
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\n123\tdefault\tready\tready\tin_progress\t-\t-\t-\n456\twebapp\tready\tready\tin_progress\t-\t-\t-\n"
+	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\n123\tdefault\tready\tready\t-\t-\t-\t-\n456\twebapp\tready\tready\t-\t-\t-\t-\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -672,8 +664,8 @@ templates:
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	want := []query.CellView{
-		{Name: "123", Label: "123", Template: "default", Status: "ready", Progress: "in_progress", CreationStatus: "ready"},
-		{Name: "456", Label: "456", Template: "webapp", Status: "ready", Progress: "in_progress", CreationStatus: "ready"},
+		{Name: "123", Label: "123", Template: "default", Status: "ready", CreationStatus: "ready"},
+		{Name: "456", Label: "456", Template: "webapp", Status: "ready", CreationStatus: "ready"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("cells = %#v, want %#v", got, want)
@@ -819,14 +811,13 @@ templates:
 	defer func() { runFork = originalFork }()
 
 	var called bool
-	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, templateName string, prefix string, command string, note *string, root string) (cell.CommanderCell, error) {
+	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, templateName string, prefix string, command string, root string) (cell.CommanderCell, error) {
 		_ = ctx
 		_ = cfg
 		_ = source
 		_ = container
 		_ = session
 		_ = cells
-		_ = note
 		_ = root
 		called = true
 		if issue != "123" {
@@ -890,14 +881,13 @@ templates:
 	originalFork := runFork
 	defer func() { runFork = originalFork }()
 
-	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, templateName string, prefix string, command string, note *string, root string) (cell.CommanderCell, error) {
+	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, templateName string, prefix string, command string, root string) (cell.CommanderCell, error) {
 		_ = ctx
 		_ = cfg
 		_ = cells
 		_ = issue
 		_ = templateName
 		_ = command
-		_ = note
 		_ = root
 		sourceFactory, ok := source.(provider.Factory)
 		if !ok {
@@ -1234,9 +1224,7 @@ func TestRunはViewのmerge済みと中止をCell名でStateに保存する(t *t
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
-	if err := saveAppCells(store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp")); err != nil {
-		t.Fatal(err)
-	}
+	saveTicketedAppCells(t, store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp"))
 	if err := os.WriteFile(filepath.Join(dir, "paracell.yaml"), []byte("project:\n  name: myapp\nproviders:\n  source: git\n  workspace: tmux\ntemplates: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1258,7 +1246,7 @@ func TestRunはViewのmerge済みと中止をCell名でStateに保存する(t *t
 	if errs[0] != nil || errs[1] != nil || errs[2] == nil || errs[3] == nil || errs[4] == nil {
 		t.Fatalf("errors = %v", errs)
 	}
-	if len(views) != 2 || views[0].Progress != "abandoned" || views[1].Progress != "merged" {
+	if len(views) != 2 || views[0].Progress != "excluded" || views[1].Progress != "merged" || views[0].Label != "title of 123" {
 		t.Fatalf("views = %#v", views)
 	}
 }
@@ -1477,27 +1465,16 @@ func TestRunはReviewとImplementでPARACELL_CELLの進み具合を更新する(
 	dir := t.TempDir()
 	t.Setenv("PARACELL_CELL", "456")
 	t.Setenv("PARACELL_ROOT", "")
-	// Without providers.review, review only marks the Cell in review.
 	config := []byte("project:\n  name: myapp\nproviders:\n  source: git\n  workspace: tmux\ntemplates: {}\n")
 	if err := os.WriteFile(filepath.Join(dir, "paracell.yaml"), config, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
-	if err := saveAppCells(store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp")); err != nil {
-		t.Fatal(err)
-	}
-	progress := func() [2]cell.CellProgress {
-		t.Helper()
-		cells, err := store.LoadCells(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return [2]cell.CellProgress{cells.Commanders[0].Progress, cells.Commanders[1].Progress}
-	}
+	saveTicketedAppCells(t, store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp"))
 	if err := Run(context.Background(), []string{"review"}, dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := progress(); got != [2]cell.CellProgress{cell.InProgress, cell.InReview} {
+	if got := appTicketStatuses(t, store); !reflect.DeepEqual(got, []ticket.TicketStatus{ticket.Implementing, ticket.InReview}) {
 		t.Fatalf("after review = %v", got)
 	}
 	if err := Run(context.Background(), []string{"review"}, dir); err == nil {
@@ -1506,7 +1483,7 @@ func TestRunはReviewとImplementでPARACELL_CELLの進み具合を更新する(
 	if err := Run(context.Background(), []string{"implement"}, dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := progress(); got != [2]cell.CellProgress{cell.InProgress, cell.InProgress} {
+	if got := appTicketStatuses(t, store); !reflect.DeepEqual(got, []ticket.TicketStatus{ticket.Implementing, ticket.Implementing}) {
 		t.Fatalf("after implement = %v", got)
 	}
 	t.Setenv("PARACELL_CELL", "")
@@ -1522,9 +1499,7 @@ func TestRunはMergedとAbandonをCellの外から名前で記録しclean可能�
 	t.Setenv("PARACELL_CELL", "")
 	t.Setenv("PARACELL_ROOT", "")
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
-	if err := saveAppCells(store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp")); err != nil {
-		t.Fatal(err)
-	}
+	saveTicketedAppCells(t, store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp"))
 	if err := Run(context.Background(), []string{"merged", "123"}, dir); err != nil {
 		t.Fatal(err)
 	}
@@ -1535,17 +1510,17 @@ func TestRunはMergedとAbandonをCellの外から名前で記録しclean可能�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cells.Commanders[0].Progress != cell.Merged || cells.Commanders[1].Progress != cell.Abandoned {
-		t.Fatalf("cells = %#v", cells.Commanders)
+	if cells.Tickets[0].Status != ticket.Merged || cells.Tickets[1].Status != ticket.Excluded {
+		t.Fatalf("tickets = %#v", cells.Tickets)
 	}
 	for _, args := range [][]string{{"abandon", "123"}, {"merged", "456"}, {"merged", "missing"}} {
 		if err := Run(context.Background(), args, dir); err == nil {
 			t.Fatalf("%v returned no error", args)
 		}
 	}
-	for _, commander := range cells.Commanders {
-		if err := commander.EnsureCanBeCleaned(); err != nil {
-			t.Fatalf("%s cannot be cleaned: %v", commander.ID, err)
+	for _, group := range cells.Groups {
+		if err := service.EnsureCellCleanableService(group, cells.Tickets); err != nil {
+			t.Fatalf("%s cannot be cleaned: %v", group.ID, err)
 		}
 	}
 }

@@ -9,7 +9,9 @@ import (
 
 	"github.com/hgsg11/paracell/internal/domain"
 	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/review"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
 // DefaultReviewPollInterval is how often a waiting review asks the provider.
@@ -39,7 +41,6 @@ type RequestReviewUseCase struct {
 	Report func(line string)
 }
 
-// Execute returns the short text that tells the agent what to do next.
 func (u RequestReviewUseCase) Execute(ctx context.Context, input RequestReviewInput) (string, error) {
 	templates, err := u.Config.Load(ctx)
 	if err != nil {
@@ -57,19 +58,23 @@ func (u RequestReviewUseCase) Execute(ctx context.Context, input RequestReviewIn
 	if err != nil {
 		return "", err
 	}
-	commander, group, err := set.resolve(input.Cell)
+	_, group, err := set.resolve(input.Cell)
 	if err != nil {
 		return "", err
 	}
-	if commander.Progress.IsTerminal() {
-		return "", fmt.Errorf("cell %s is already %s", group.Name().Value, commander.Progress)
+	current, err := set.groupTicket(group)
+	if err != nil {
+		return "", err
+	}
+	if current.Status.IsTerminal() {
+		return "", fmt.Errorf("cell %s is already %s", group.Name().Value, current.Status)
 	}
 	sources := reviewSources(group, set.Targets)
 	changes, err := inspectSources(ctx, port, sources)
 	if err != nil {
 		return "", err
 	}
-	if existing, ok := set.review(group.ID); ok {
+	if existing, ok := set.review(current.ID); ok {
 		if input.Title != nil || input.Body != nil {
 			return "", errors.New("the pull requests are already open: run paracell review without --title and --body-file")
 		}
@@ -80,16 +85,16 @@ func (u RequestReviewUseCase) Execute(ctx context.Context, input RequestReviewIn
 		if input.Title == nil || input.Body == nil {
 			return "", errors.New("the first paracell review requires --title and --body-file")
 		}
-		if err := u.openReview(ctx, port, group, sources, changes, *input.Title, *input.Body); err != nil {
+		if err := u.openReview(ctx, port, group, current.ID, sources, changes, *input.Title, *input.Body); err != nil {
 			return "", err
 		}
 	}
-	if commander.Progress == cell.InProgress {
-		if _, _, err := updateCommander(ctx, u.Cells, group.ID, (*cell.CommanderCell).MarkInReview); err != nil {
+	if current.Status == ticket.Implementing {
+		if _, err := changeCellTicket(ctx, u.Cells, group.ID, reviewTicket); err != nil {
 			return "", err
 		}
 	}
-	return u.wait(ctx, port, group.ID)
+	return u.wait(ctx, port, current.ID)
 }
 
 // inspectSources fails when any worktree has uncommitted changes, and returns
@@ -113,10 +118,7 @@ func inspectSources(ctx context.Context, port ReviewPort, sources []reviewSource
 	return changes, nil
 }
 
-// openReview pushes every worktree with commits, opens a pull request for each,
-// and saves the Review. A pull request that is already open is reused, so a
-// rerun after a failed save does not open a second one.
-func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, group cell.CellGroup, sources []reviewSource, changes []SourceChanges, title string, body string) error {
+func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, group cell.CellGroup, ticketID string, sources []reviewSource, changes []SourceChanges, title string, body string) error {
 	var refs []review.PullRequestRef
 	for i, source := range sources {
 		if !changes[i].Committed {
@@ -139,12 +141,12 @@ func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, g
 	if len(refs) == 0 {
 		return errors.New("no target has commits to review")
 	}
-	created, err := review.NewReview(u.IDs.NewID(), group.ID, refs)
+	created, err := review.NewReview(u.IDs.NewID(), ticketID, refs)
 	if err != nil {
 		return err
 	}
 	return u.Cells.UpdateCells(ctx, func(set CellSet) (CellSet, error) {
-		if _, exists := set.review(group.ID); exists {
+		if _, exists := set.review(ticketID); exists {
 			return CellSet{}, fmt.Errorf("cell %s already has a review", group.Name().Value)
 		}
 		set.Reviews = append(set.Reviews, created)
@@ -167,13 +169,10 @@ func (u RequestReviewUseCase) pushReview(ctx context.Context, port ReviewPort, r
 	return nil
 }
 
-// wait polls the provider until the review ends, every open pull request is
-// approved, or new reviews or comments arrive. It never merges: a person merges
-// with paracell merge or on the provider.
-func (u RequestReviewUseCase) wait(ctx context.Context, port ReviewPort, groupID string) (string, error) {
+func (u RequestReviewUseCase) wait(ctx context.Context, port ReviewPort, ticketID string) (string, error) {
 	u.report("レビューを待っている")
 	for {
-		message, done, err := u.poll(ctx, port, groupID)
+		message, done, err := u.poll(ctx, port, ticketID)
 		if err != nil || done {
 			return message, err
 		}
@@ -183,18 +182,18 @@ func (u RequestReviewUseCase) wait(ctx context.Context, port ReviewPort, groupID
 	}
 }
 
-func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, groupID string) (string, bool, error) {
+func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, ticketID string) (string, bool, error) {
 	set, err := u.Cells.LoadCells(ctx)
 	if err != nil {
 		return "", true, err
 	}
-	group, ok := set.group(groupID)
+	group, ok := set.ticketGroup(ticketID)
 	if !ok {
-		return "", true, fmt.Errorf("CellGroup %q: %w", groupID, domain.ErrNotFound)
+		return "", true, fmt.Errorf("cell of ticket %q: %w", ticketID, domain.ErrNotFound)
 	}
-	rev, ok := set.review(groupID)
+	rev, ok := set.review(ticketID)
 	if !ok {
-		return "レビューは終わった（Cell は merged か abandoned になった）。これ以上することはない", true, nil
+		return "レビューは終わった（チケットはマージ済みか実装対象外になった）。これ以上することはない", true, nil
 	}
 	pullRequests, err := pullRequestSources(rev, reviewSources(group, set.Targets))
 	if err != nil {
@@ -208,9 +207,13 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, groupID
 	name := group.Name().Value
 	switch review.DecideReviewOutcome(statuses) {
 	case review.ReviewMerged:
-		return u.finish(ctx, name, (*cell.CommanderCell).MarkMerged, fmt.Sprintf("PR %s はすべて merge された。Cell を merged にした。これ以上することはない", formatPullRequestNumbers(pullRequests)))
+		return u.finish(ctx, group.ID, mergeTicket, fmt.Sprintf("PR %s はすべて merge された。チケットをマージ済みにした。これ以上することはない", formatPullRequestNumbers(pullRequests)))
 	case review.ReviewClosed:
-		return u.finish(ctx, name, (*cell.CommanderCell).MarkAbandoned, fmt.Sprintf("PR %s はすべて merge されずに close された。Cell を abandoned にした。これ以上することはない", formatPullRequestNumbers(pullRequests)))
+		message, done, err := u.finish(ctx, group.ID, excludeTicket, fmt.Sprintf("PR %s はすべて merge されずに close された。チケットを実装対象外にした。これ以上することはない", formatPullRequestNumbers(pullRequests)))
+		if errors.Is(err, plan.ErrHasDependents) {
+			return fmt.Sprintf("PR %s はすべて merge されずに close されたが、%v。自動では決めない。人の判断を待つ", formatPullRequestNumbers(pullRequests), err), true, nil
+		}
+		return message, done, err
 	case review.ReviewMixed:
 		return fmt.Sprintf("PR %s の一部が merge され、残りが close された。自動では決めない。人が paracell merged %s か paracell abandon %s を選ぶのを待つ", formatPullRequestNumbers(pullRequests), name, name), true, nil
 	}
@@ -230,10 +233,8 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, groupID
 	return summary + "。gh で読んで対応し、直したら paracell implement → 修正 → commit → paracell review。PR にはコメントを書かない（対応内容は commit メッセージに書く）", true, nil
 }
 
-// finish moves the Cell to merged or abandoned with its Review and QueueEntry
-// removed. The queued Cells it released are started by paracell sync.
-func (u RequestReviewUseCase) finish(ctx context.Context, cellName string, change func(*cell.CommanderCell) error, message string) (string, bool, error) {
-	if _, err := finishCommander(ctx, u.Cells, cellName, change); err != nil {
+func (u RequestReviewUseCase) finish(ctx context.Context, groupID string, step ticketStep, message string) (string, bool, error) {
+	if _, err := changeCellTicket(ctx, u.Cells, groupID, step); err != nil {
 		return "", true, err
 	}
 	return message, true, nil

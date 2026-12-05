@@ -9,13 +9,12 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/review"
 )
 
-// reviewSchema stores one row per Review and one row per pull request of it.
-// A Review row exists only while its Cell is in review.
 var reviewSchema = []string{
 	`CREATE TABLE IF NOT EXISTS reviews (
 		id TEXT PRIMARY KEY,
-		cell_group_id TEXT NOT NULL UNIQUE,
-		handled_until TEXT NOT NULL
+		ticket_id TEXT NOT NULL UNIQUE,
+		handled_until TEXT NOT NULL,
+		version INTEGER NOT NULL
 	)`,
 	`CREATE TABLE IF NOT EXISTS review_pull_requests (
 		review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
@@ -27,18 +26,16 @@ var reviewSchema = []string{
 	)`,
 }
 
-// storedReview is one reviews row with its pull request rows, before the
-// domain validates it.
 type storedReview struct {
 	ID           string
-	CellGroupID  string
+	TicketID     string
 	HandledUntil string
+	Version      uint64
 	PullRequests []review.RestoredPullRequestRef
 }
 
-// queryReviews reads every Review row with its pull requests in position order.
 func queryReviews(ctx context.Context, queryer stateQueryer) ([]storedReview, error) {
-	rows, err := queryer.QueryContext(ctx, "SELECT id, cell_group_id, handled_until FROM reviews ORDER BY id")
+	rows, err := queryer.QueryContext(ctx, "SELECT id, ticket_id, handled_until, version FROM reviews ORDER BY id")
 	if err != nil {
 		return nil, fmt.Errorf("query reviews: %w", err)
 	}
@@ -46,7 +43,7 @@ func queryReviews(ctx context.Context, queryer stateQueryer) ([]storedReview, er
 	index := map[string]int{}
 	for rows.Next() {
 		var row storedReview
-		if err := rows.Scan(&row.ID, &row.CellGroupID, &row.HandledUntil); err != nil {
+		if err := rows.Scan(&row.ID, &row.TicketID, &row.HandledUntil, &row.Version); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scan review: %w", err)
 		}
@@ -81,7 +78,6 @@ func queryReviews(ctx context.Context, queryer stateQueryer) ([]storedReview, er
 	return stored, nil
 }
 
-// loadReviews restores every persisted Review.
 func loadReviews(ctx context.Context, queryer stateQueryer) ([]review.Review, error) {
 	stored, err := queryReviews(ctx, queryer)
 	if err != nil {
@@ -93,7 +89,7 @@ func loadReviews(ctx context.Context, queryer stateQueryer) ([]review.Review, er
 		if err != nil {
 			return nil, fmt.Errorf("restore review %q: handled time: %w", row.ID, err)
 		}
-		restored, err := review.ReviewFactory{}.Restore(row.ID, row.CellGroupID, row.PullRequests, handledUntil)
+		restored, err := review.ReviewFactory{}.Restore(row.ID, row.TicketID, row.PullRequests, handledUntil, row.Version)
 		if err != nil {
 			return nil, err
 		}
@@ -102,9 +98,6 @@ func loadReviews(ctx context.Context, queryer stateQueryer) ([]review.Review, er
 	return reviews, nil
 }
 
-// applyReviewChanges deletes the Reviews that are gone, inserts the new ones,
-// and updates the handled time of the others. The pull requests of a Review
-// never change after it is created.
 func applyReviewChanges(ctx context.Context, execer stateExecer, current []review.Review, next []review.Review) error {
 	currentByID := make(map[string]review.Review, len(current))
 	for _, r := range current {
@@ -118,34 +111,45 @@ func applyReviewChanges(ctx context.Context, execer stateExecer, current []revie
 		if _, exists := nextByID[r.ID]; exists {
 			continue
 		}
-		if _, err := execer.ExecContext(ctx, "DELETE FROM reviews WHERE id = ?", r.ID); err != nil {
+		result, err := execer.ExecContext(ctx, "DELETE FROM reviews WHERE id = ? AND version = ?", r.ID, r.Version)
+		if err != nil {
 			return fmt.Errorf("delete review %q: %w", r.ID, err)
+		}
+		if err := requireVersionedRow(result, "delete", "review", r.ID, r.Version); err != nil {
+			return err
 		}
 	}
 	for _, r := range next {
 		stored, exists := currentByID[r.ID]
 		if !exists {
+			if r.Version != 0 {
+				return fmt.Errorf("new review %q must not have a version, found %d", r.ID, r.Version)
+			}
 			if err := insertReview(ctx, execer, r); err != nil {
 				return err
 			}
 			continue
 		}
-		if stored.CellGroupID != r.CellGroupID || !reflect.DeepEqual(stored.PullRequests, r.PullRequests) {
-			return fmt.Errorf("review %q cannot change its Cell or pull requests", r.ID)
+		if stored.TicketID != r.TicketID || !reflect.DeepEqual(stored.PullRequests, r.PullRequests) {
+			return fmt.Errorf("review %q cannot change its ticket or pull requests", r.ID)
 		}
 		if stored.HandledUntil.Equal(r.HandledUntil) {
 			continue
 		}
-		if _, err := execer.ExecContext(ctx, "UPDATE reviews SET handled_until = ? WHERE id = ?", formatHandledUntil(r.HandledUntil), r.ID); err != nil {
+		result, err := execer.ExecContext(ctx, "UPDATE reviews SET handled_until = ?, version = version + 1 WHERE id = ? AND version = ?", formatHandledUntil(r.HandledUntil), r.ID, r.Version)
+		if err != nil {
 			return fmt.Errorf("update review %q: %w", r.ID, err)
+		}
+		if err := requireVersionedRow(result, "update", "review", r.ID, r.Version); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func insertReview(ctx context.Context, execer stateExecer, r review.Review) error {
-	if _, err := execer.ExecContext(ctx, "INSERT INTO reviews (id, cell_group_id, handled_until) VALUES (?, ?, ?)",
-		r.ID, r.CellGroupID, formatHandledUntil(r.HandledUntil)); err != nil {
+	if _, err := execer.ExecContext(ctx, "INSERT INTO reviews (id, ticket_id, handled_until, version) VALUES (?, ?, ?, 1)",
+		r.ID, r.TicketID, formatHandledUntil(r.HandledUntil)); err != nil {
 		return fmt.Errorf("insert review %q: %w", r.ID, err)
 	}
 	for position, pullRequest := range r.PullRequests {
@@ -172,9 +176,7 @@ func cloneReviews(reviews []review.Review) []review.Review {
 	return cloned
 }
 
-// pullRequestNumbersByGroup reads the pull request numbers of every Review by
-// CellGroup ID, without restoring the Reviews.
-func pullRequestNumbersByGroup(ctx context.Context, queryer stateQueryer) (map[string][]string, error) {
+func pullRequestNumbersByTicket(ctx context.Context, queryer stateQueryer) (map[string][]string, error) {
 	stored, err := queryReviews(ctx, queryer)
 	if err != nil {
 		return nil, err
@@ -182,7 +184,7 @@ func pullRequestNumbersByGroup(ctx context.Context, queryer stateQueryer) (map[s
 	numbers := make(map[string][]string, len(stored))
 	for _, r := range stored {
 		for _, pullRequest := range r.PullRequests {
-			numbers[r.CellGroupID] = append(numbers[r.CellGroupID], pullRequest.Number)
+			numbers[r.TicketID] = append(numbers[r.TicketID], pullRequest.Number)
 		}
 	}
 	return numbers, nil

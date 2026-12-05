@@ -21,7 +21,6 @@ type earlierCellRecord struct {
 		Version   uint64 `json:"version"`
 		CellGroup *struct {
 			ID                 string `json:"id"`
-			Note               string `json:"note"`
 			Issue              string `json:"issue"`
 			Project            string `json:"project"`
 			Template           string `json:"template"`
@@ -32,7 +31,6 @@ type earlierCellRecord struct {
 		Creation           creationRecord `json:"creation"`
 		Issue              string         `json:"issue"`
 		Project            string         `json:"project"`
-		Note               string         `json:"note"`
 		Template           string         `json:"template"`
 		SourceDriver       string         `json:"sourceDriver"`
 		ContainerDriver    string         `json:"containerDriver"`
@@ -49,10 +47,6 @@ type earlierCellRecord struct {
 	} `json:"dependencies"`
 }
 
-// decodeCellRecord reads the current record format and the two earlier formats
-// into a cellRecord of raw values. version is the row's version column; an
-// earlier format must embed the same value. Earlier rows are rewritten in the
-// current format the next time their CellGroup or Cells change.
 func decodeCellRecord(data []byte, version uint64) (cellRecord, error) {
 	var record cellRecord
 	if err := json.Unmarshal(data, &record); err != nil {
@@ -68,7 +62,6 @@ func decodeCellRecord(data []byte, version uint64) (cellRecord, error) {
 	if earlier.Commander.Version != version {
 		return cellRecord{}, fmt.Errorf("CommanderCell %q version %d does not match its state row version %d", record.Commander.ID, earlier.Commander.Version, version)
 	}
-	// The format before CellGroup stored one container per TargetCell.
 	for i := range record.Targets {
 		if len(record.Targets[i].Containers) == 0 && i < len(earlier.Targets) && earlier.Targets[i].Container != nil {
 			record.Targets[i].Containers = []containerRecord{*earlier.Targets[i].Container}
@@ -78,7 +71,7 @@ func decodeCellRecord(data []byte, version uint64) (cellRecord, error) {
 	if old.CellGroup != nil {
 		raw := old.CellGroup
 		record.CellGroup = &cellGroupRecord{
-			ID: raw.ID, Note: raw.Note, Issue: raw.Issue, Project: raw.Project, Template: raw.Template,
+			ID: raw.ID, Issue: raw.Issue, Project: raw.Project, Template: raw.Template,
 			NotificationDriver: raw.NotificationDriver, SourceDriver: raw.SourceDriver, ContainerDriver: raw.ContainerDriver,
 			Creation: old.Creation,
 		}
@@ -88,14 +81,11 @@ func decodeCellRecord(data []byte, version uint64) (cellRecord, error) {
 	return decodeRecordWithoutCellGroup(record, earlier)
 }
 
-// decodeRecordWithoutCellGroup converts the format before CellGroup. The
-// CellGroup takes the CommanderCell ID, and the legacy membership lists are
-// checked before they are replaced with CellGroup references.
 func decodeRecordWithoutCellGroup(record cellRecord, earlier earlierCellRecord) (cellRecord, error) {
 	old := earlier.Commander
 	groupID := record.Commander.ID
 	record.CellGroup = &cellGroupRecord{
-		ID: groupID, Note: old.Note, Issue: old.Issue, Project: old.Project, Template: old.Template,
+		ID: groupID, Issue: old.Issue, Project: old.Project, Template: old.Template,
 		NotificationDriver: old.NotificationDriver, SourceDriver: old.SourceDriver, ContainerDriver: old.ContainerDriver,
 		Creation: old.Creation,
 	}

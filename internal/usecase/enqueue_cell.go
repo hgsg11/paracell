@@ -5,23 +5,23 @@ import (
 	"fmt"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/queue"
 	"github.com/hgsg11/paracell/internal/domain/service"
 	"github.com/hgsg11/paracell/internal/domain/template"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
 type EnqueueCellInput struct {
 	Issue    string
+	Title    string
 	Template string
 	Prefix   string
 	Command  string
-	Note     *string
 }
 
-// EnqueueCellOutput tells the issues of the entries the new one waits for.
-// Without any, the next paracell sync starts it.
 type EnqueueCellOutput struct {
-	Entry     queue.QueueEntry
+	Ticket    ticket.DevelopmentTicket
 	BlockedBy []string
 }
 
@@ -32,13 +32,15 @@ type EnqueueCellUseCase struct {
 	IDs    IDGenerator
 }
 
-// Execute reads the declaration of the issue, validates it, and adds it to
-// the Queue. It does not start the entry; paracell sync does.
 func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput) (EnqueueCellOutput, error) {
 	if input.Issue == "" {
 		return EnqueueCellOutput{}, fmt.Errorf("issue is required")
 	}
-	// Reject what fork would reject at start, before the entry waits.
+	ticketID := u.IDs.NewID()
+	waiting, err := ticket.NewDevelopmentTicket(ticketID, input.Issue, input.Title)
+	if err != nil {
+		return EnqueueCellOutput{}, err
+	}
 	cfg, err := u.Config.Load(ctx)
 	if err != nil {
 		return EnqueueCellOutput{}, err
@@ -58,42 +60,44 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	if resolved.Commander == nil {
 		return EnqueueCellOutput{}, fmt.Errorf("template %q does not define a CommanderCell", input.Template)
 	}
-	file, err := queue.NewChangePlanFilePath(input.Issue)
+	modify, create, err := u.Files.DeclaredPaths(ctx, waiting.Issue)
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
-	content, exists, err := u.Files.ReadFile(ctx, file)
+	declared, err := plan.NewPlan(ticketID, modify, create)
+	if err != nil {
+		return EnqueueCellOutput{}, fmt.Errorf("declared paths of issue %s: %w", waiting.Issue, err)
+	}
+	request, err := queue.NewForkRequest(input.Template, input.Prefix, input.Command)
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
-	plan, err := queue.NewDeclaredChangePlan(file, content, exists)
+	existing, err := u.Files.ExistingPaths(ctx, declared.Paths())
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
-	note := ""
-	if input.Note != nil {
-		note = *input.Note
-	}
-	request, err := queue.NewForkRequest(input.Template, input.Prefix, input.Command, note)
+	entry, err := queue.NewQueueEntry(u.IDs.NewID(), ticketID, request)
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
-	existing, err := u.Files.ExistingPaths(ctx, plan.Paths())
-	if err != nil {
-		return EnqueueCellOutput{}, err
-	}
-	entryID := u.IDs.NewID()
 	var output EnqueueCellOutput
 	if err := u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
-		next, entry, err := service.EnqueueCellService(latest.Queue, latest.Groups, entryID, input.Issue, plan, request, existing)
+		if err := service.EnsureTicketUniqueService(latest.Tickets, input.Issue); err != nil {
+			return CellSet{}, err
+		}
+		if err := cell.EnsureCommanderCellUniqueService(latest.Groups, input.Issue, name); err != nil {
+			return CellSet{}, err
+		}
+		if _, err := latest.Plans.Add(declared, existing); err != nil {
+			return CellSet{}, fmt.Errorf("issue %s: %w", input.Issue, err)
+		}
+		latest.QueueEntries = append(latest.QueueEntries, entry)
+		latest.Tickets = append(latest.Tickets, waiting)
+		blockedBy, err := latest.ticketIssues(latest.Plans.Blockers(ticketID))
 		if err != nil {
 			return CellSet{}, err
 		}
-		latest.Queue = next
-		output = EnqueueCellOutput{Entry: entry}
-		for _, blocker := range latest.Queue.Blockers(entry.ID) {
-			output.BlockedBy = append(output.BlockedBy, blocker.Issue)
-		}
+		output = EnqueueCellOutput{Ticket: waiting, BlockedBy: blockedBy}
 		return latest, nil
 	}); err != nil {
 		return EnqueueCellOutput{}, err

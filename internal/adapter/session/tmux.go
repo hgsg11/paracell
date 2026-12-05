@@ -179,19 +179,6 @@ func (a TmuxAdapter) configureCellWorkspace(ctx context.Context, socket string, 
 	return a.configureWorkspace(ctx, socket, resource.Name, resource.Project, resource.DisplayLabel, windowTargets)
 }
 
-func (a TmuxAdapter) UpdateStatusLabel(ctx context.Context, resource cell.WorkspaceResource) error {
-	socket := a.locateCellSocket(ctx, resource)
-	err := a.run(ctx, socket, "set-option", "-t", resource.Name, "@paracell-status-label", resource.DisplayLabel)
-	if err == nil {
-		_, err = a.normalizeWindowNames(ctx, socket, resource.Name, resource.DisplayLabel)
-		return err
-	}
-	if strings.Contains(strings.ToLower(err.Error()), "can't find session") {
-		return fmt.Errorf("%w: %v", domain.ErrNotFound, err)
-	}
-	return err
-}
-
 func (a TmuxAdapter) configureWorkspace(ctx context.Context, socket string, target string, project string, label string, windowTargets []string) error {
 	keyTable := "paracell-" + target
 	if err := a.run(ctx, socket, "set-option", "-t", target, "@paracell-project", project); err != nil {

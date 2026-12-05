@@ -5,18 +5,20 @@ the ports and adapters. They apply to code a change adds or modifies.
 
 ## Ports and adapters only fetch and store
 
-- An adapter returns what it read as is (text, bytes, rows, a response) and
-  whether it was found. It does not parse, validate, or decide what a missing
-  item means.
-- A use case passes the raw data a port returns to a domain constructor or
-  factory. It does not parse, convert, or validate that data itself.
+- An adapter fetches and stores. When it owns an external format, such as
+  the lines of a file it reads, it decides where that data lives and reads
+  its syntax into plain values, as `workspacefile.DeclaredPaths` reads
+  `modify` and `create` lines into path strings. It does not check what the
+  values mean, and it returns a missing item as empty or not found without
+  deciding what that means.
+- A use case passes the plain values a port returns to a domain constructor
+  or factory. It does not parse, convert, or validate them itself.
 
 ## Rules about what input means live in the domain
 
-- The format of input, its allowed values, whether it must exist, and the
-  names or locations the application itself decides are domain rules. Put
-  them in a domain `New` function or factory, so a value that breaks them
-  cannot be built.
+- The allowed values of input and whether it must exist are domain rules.
+  Put them in a domain `New` function or factory, so a value that breaks
+  them cannot be built, as `plan.NewPlan` checks the declared paths.
 - Define types that carry domain meaning in the domain, even when a port
   returns them, not in the use case or port layer.
 
@@ -67,7 +69,7 @@ the ports and adapters. They apply to code a change adds or modifies.
 - When a value with a rule is only a string or another single plain value,
   do not define a type for it. Keep it as that plain value and enforce the
   rule in a `New` function that returns it, or in the `New` function or
-  factory of the object that holds it. `cell.NormalizeCellNote` is an
-  example.
+  factory of the object that holds it. The title that
+  `ticket.NewDevelopmentTicket` normalizes is an example.
 - Define a type only when it holds more than one value or has operations of
   its own.

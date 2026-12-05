@@ -13,7 +13,6 @@ func TestEnterCellはCell名からWorkspaceへ入るコマンドを返す(t *tes
 	ctx := context.Background()
 	ports := newFakePorts()
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "webapp"})
-	_ = ports.cells.Groups[0].SetNote("検証中")
 
 	cmd, err := (EnterCellUseCase{Cells: ports, WorkspaceFactory: ports}).Execute(ctx, EnterCellInput{Cell: "123"})
 	if err != nil {
@@ -26,7 +25,7 @@ func TestEnterCellはCell名からWorkspaceへ入るコマンドを返す(t *tes
 	if !reflect.DeepEqual(ports.calls, wantCalls) {
 		t.Fatalf("呼び出し順 = %#v, want %#v", ports.calls, wantCalls)
 	}
-	if ports.workspaceResource.DisplayLabel != "検証中" || ports.workspaceResource.WorkingDirectory != ".paracell/cells/123" {
+	if ports.workspaceResource.DisplayLabel != "123" || ports.workspaceResource.WorkingDirectory != ".paracell/cells/123" {
 		t.Fatalf("resource = %#v", ports.workspaceResource)
 	}
 }

@@ -44,10 +44,6 @@ func prepareNotifierProject(t *testing.T, dir string, notifierExitCode int, inst
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Shell metacharacters must remain part of the single message argument.
-	if err := group.SetNote("done; $(echo unsafe)"); err != nil {
-		t.Fatal(err)
-	}
 	store := state.NewSQLiteCellAdapter(filepath.Join(dir, ".paracell", "state.db"))
 	if err := store.SaveCells(context.Background(), []cell.CellGroup{group}, []cell.CommanderCell{commander}); err != nil {
 		t.Fatal(err)

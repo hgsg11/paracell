@@ -8,41 +8,59 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/queue"
 	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/domain/template"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
-// queueWithWaiting returns a Queue whose entries all modify a.go, in order, so
-// each waits for the one before.
-func queueWithWaiting(t *testing.T, idsAndIssues ...string) queue.Queue {
+func pathsOf(t *testing.T, values []string) []plan.WorkspacePath {
 	t.Helper()
-	q := queue.NewQueue()
-	path, err := queue.NewWorkspacePath("a.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := queue.NewChangePlan([]queue.WorkspacePath{path}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < len(idsAndIssues); i += 2 {
-		if _, err := q.Enqueue(idsAndIssues[i], idsAndIssues[i+1], plan, queue.ForkRequest{Template: "feat"}, queue.NewExistingPaths([]queue.WorkspacePath{path})); err != nil {
+	var paths []plan.WorkspacePath
+	for _, value := range values {
+		path, err := plan.NewWorkspacePath(value)
+		if err != nil {
 			t.Fatal(err)
 		}
+		paths = append(paths, path)
 	}
-	return q
+	return paths
 }
 
-// newSyncPorts returns ports with Cells 175 and 176 in review, PR #180 on the
-// api target of 175 and PR #190 on the target of 176, each started from a
-// queue entry that 177 and 178 wait for.
+func planTicket(t *testing.T, set *CellSet, ticketID string, modify []string, create []string) {
+	t.Helper()
+	item, err := plan.NewPlan(ticketID, modify, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set.Plans.Add(item, plan.NewExistingPaths(pathsOf(t, modify))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func addWaitingTicket(t *testing.T, set *CellSet, ticketID string, issue string, modify []string, create []string) {
+	t.Helper()
+	waiting, err := ticket.DevelopmentTicketFactory{}.Restore(ticketID, issue, "title of "+issue, string(ticket.Waiting), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := queue.QueueEntryFactory{}.Restore("entry-"+issue, ticketID, "feat", "", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.Tickets = append(set.Tickets, waiting)
+	set.QueueEntries = append(set.QueueEntries, entry)
+	planTicket(t, set, ticketID, modify, create)
+}
+
 func newSyncPorts(t *testing.T) (*fakePorts, *fakeReview) {
 	t.Helper()
 	ports, reviewer := newReviewPorts(t)
 	second := newUsecaseCellSet(t, [3]string{"cell-2", "176", "feat"})
 	ports.cells.Groups = append(ports.cells.Groups, second.Groups...)
 	ports.cells.Commanders = append(ports.cells.Commanders, second.Commanders...)
+	ports.cells.Tickets = append(ports.cells.Tickets, second.Tickets...)
 	source, err := cell.NewSource("api", "origin/main", "feat/176")
 	if err != nil {
 		t.Fatal(err)
@@ -52,28 +70,18 @@ func newSyncPorts(t *testing.T) (*fakePorts, *fakeReview) {
 		t.Fatal(err)
 	}
 	ports.cells.Targets = append(ports.cells.Targets, target)
-	ports.cells.Queue = queueWithWaiting(t, "entry-175", "175", "entry-177", "177")
-	b, err := queue.NewWorkspacePath("b.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, _ := queue.NewChangePlan([]queue.WorkspacePath{b}, nil)
-	for _, entry := range [][2]string{{"entry-176", "176"}, {"entry-178", "178"}} {
-		if _, err := ports.cells.Queue.Enqueue(entry[0], entry[1], plan, queue.ForkRequest{Template: "feat"}, queue.NewExistingPaths([]queue.WorkspacePath{b})); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ports.cells.Groups[0].QueueEntryID = "entry-175"
-	ports.cells.Groups[1].QueueEntryID = "entry-176"
-	for i := range ports.cells.Commanders {
-		ports.cells.Commanders[i].Progress = cell.InReview
-	}
-	for _, r := range []struct{ id, group, target, number string }{{"review-1", "group-cell-1", "t-api", "180"}, {"review-2", "group-cell-2", "t-176", "190"}} {
+	planTicket(t, &ports.cells, "ticket-cell-1", []string{"a.go"}, nil)
+	planTicket(t, &ports.cells, "ticket-cell-2", []string{"b.go"}, nil)
+	addWaitingTicket(t, &ports.cells, "ticket-177", "177", []string{"a.go"}, nil)
+	addWaitingTicket(t, &ports.cells, "ticket-178", "178", []string{"b.go"}, nil)
+	ports.setTicketStatus(t, "175", ticket.InReview)
+	ports.setTicketStatus(t, "176", ticket.InReview)
+	for _, r := range []struct{ id, ticketID, target, number string }{{"review-1", "ticket-cell-1", "t-api", "180"}, {"review-2", "ticket-cell-2", "t-176", "190"}} {
 		ref, err := review.NewPullRequestRef(r.target, r.number)
 		if err != nil {
 			t.Fatal(err)
 		}
-		saved, err := review.NewReview(r.id, r.group, []review.PullRequestRef{ref})
+		saved, err := review.NewReview(r.id, r.ticketID, []review.PullRequestRef{ref})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,54 +92,48 @@ func newSyncPorts(t *testing.T) (*fakePorts, *fakeReview) {
 
 func newSync(ports *fakePorts, reviewer *fakeReview) SyncCellsUseCase {
 	fork := newForkCellUseCase(ports)
-	// Skip the IDs of the Cells already in review.
 	fork.IDs = &sequenceIDGenerator{next: 100}
 	return SyncCellsUseCase{Config: ports, Cells: ports, ReviewFactory: reviewer, Clean: newCleanCellUseCase(ports), Fork: fork}
 }
 
-func progressOf(ports *fakePorts, issue string) cell.CellProgress {
+func hasCell(ports *fakePorts, issue string) bool {
 	for _, group := range ports.cells.Groups {
-		if group.Issue != issue {
-			continue
-		}
-		for _, commander := range ports.cells.Commanders {
-			if commander.CellGroupID == group.ID {
-				return commander.Progress
-			}
+		if group.Issue == issue {
+			return true
 		}
 	}
-	return ""
+	return false
 }
 
-func issuesOf(entries []queue.QueueEntry) []string {
-	var issues []string
-	for _, entry := range entries {
-		issues = append(issues, entry.Issue)
-	}
-	return issues
+func statusOf(t *testing.T, ports *fakePorts, issue string) ticket.TicketStatus {
+	t.Helper()
+	return ports.ticketOf(t, issue).Status
 }
 
-func TestSyncは全部mergeならmerged全部closeならabandonedにしReviewとエントリを消して後続を開始する(t *testing.T) {
+func TestSync_AC7_全部mergeならマージ済み全部closeなら実装対象外にしPlanとReviewを外して後続を開始する(t *testing.T) {
 	ports, reviewer := newSyncPorts(t)
 	reviewer.reports["180"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
 	reviewer.reports["190"] = []PullRequestReport{stateReport(review.PullRequestClosed)}
 
 	output, err := newSync(ports, reviewer).Execute(context.Background())
+
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(output.Merged, []string{"175"}) || !reflect.DeepEqual(output.Abandoned, []string{"176"}) || len(output.Undecided) != 0 || len(output.Failed) != 0 {
+	if !reflect.DeepEqual(output.Merged, []string{"175"}) || !reflect.DeepEqual(output.Excluded, []string{"176"}) || len(output.Undecided) != 0 || len(output.Failed) != 0 {
 		t.Fatalf("output = %#v", output)
 	}
-	if got := issuesOf(output.Started); !reflect.DeepEqual(got, []string{"177", "178"}) {
+	if got := startedTicketIssues(output.Started); !reflect.DeepEqual(got, []string{"177", "178"}) {
 		t.Fatalf("started = %#v", got)
 	}
-	// 175 is merged and then cleaned, so it leaves the state.
-	if !reflect.DeepEqual(output.Cleaned, []string{"175"}) || progressOf(ports, "175") != "" || progressOf(ports, "176") != cell.Abandoned || len(ports.cells.Reviews) != 0 {
+	if !reflect.DeepEqual(output.Cleaned, []string{"175"}) || hasCell(ports, "175") || statusOf(t, ports, "175") != ticket.Merged || statusOf(t, ports, "176") != ticket.Excluded || len(ports.cells.Reviews) != 0 {
 		t.Fatalf("output = %#v, state = %#v", output, ports.cells)
 	}
-	if got := issuesOf(ports.cells.Queue.Entries); !reflect.DeepEqual(got, []string{"177", "178"}) {
-		t.Fatalf("queue = %#v", got)
+	if _, ok := ports.cells.Plans.Plan("ticket-cell-1"); ok {
+		t.Fatalf("merged ticket keeps its plan: %#v", ports.cells.Plans)
+	}
+	if statusOf(t, ports, "177") != ticket.Implementing || statusOf(t, ports, "178") != ticket.Implementing || len(ports.cells.QueueEntries) != 0 {
+		t.Fatalf("tickets = %#v, entries = %#v", ports.cells.Tickets, ports.cells.QueueEntries)
 	}
 	if len(reviewer.calls) != 0 {
 		t.Fatalf("sync called the provider beyond reading: %q", reviewer.calls)
@@ -146,7 +148,7 @@ func TestSyncはopenとApprove済みと混在では何もせず混在を人の�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(output.Merged)+len(output.Abandoned)+len(output.Undecided)+len(output.Started) != 0 {
+	if len(output.Merged)+len(output.Excluded)+len(output.Undecided)+len(output.Started) != 0 {
 		t.Fatalf("output = %#v", output)
 	}
 	for _, call := range reviewer.calls {
@@ -165,10 +167,10 @@ func TestSyncはopenとApprove済みと混在では何もせず混在を人の�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(output.Undecided, []string{"175"}) || len(output.Merged)+len(output.Abandoned)+len(output.Started) != 0 {
+	if !reflect.DeepEqual(output.Undecided, []string{"175"}) || len(output.Merged)+len(output.Excluded)+len(output.Started) != 0 {
 		t.Fatalf("output = %#v", output)
 	}
-	if progressOf(ports, "175") != cell.InReview || len(ports.cells.Reviews) != 2 {
+	if statusOf(t, ports, "175") != ticket.InReview || len(ports.cells.Reviews) != 2 {
 		t.Fatalf("mixed outcome changed the state: %#v", ports.cells)
 	}
 }
@@ -177,7 +179,6 @@ func TestSyncは何度実行しても同じで先に終端にされたCellには
 	ports, reviewer := newSyncPorts(t)
 	reviewer.reports["180"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
 	reviewer.reports["190"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
-	// paracell abandon finished 176 before sync, while its PR was merged on GitHub.
 	if _, err := (MarkCellAbandonedUseCase{Cells: ports}).Execute(context.Background(), MarkCellAbandonedInput{Cell: "176"}); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +187,7 @@ func TestSyncは何度実行しても同じで先に終端にされたCellには
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(first.Merged, []string{"175"}) || len(first.Abandoned) != 0 || progressOf(ports, "176") != cell.Abandoned {
+	if !reflect.DeepEqual(first.Merged, []string{"175"}) || len(first.Excluded) != 0 || statusOf(t, ports, "176") != ticket.Excluded {
 		t.Fatalf("first = %#v", first)
 	}
 	cells := copyCellSet(ports.cells)
@@ -198,16 +199,15 @@ func TestSyncは何度実行しても同じで先に終端にされたCellには
 		t.Fatalf("second sync changed something: %#v", second)
 	}
 
-	// A Cell finished by another process between the check and the update is left alone.
 	ports, reviewer = newSyncPorts(t)
 	reviewer.reports["180"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
-	finished, err := finishReviewed(context.Background(), ports, "group-cell-1", (*cell.CommanderCell).MarkMerged)
+	finished, err := finishReviewed(context.Background(), ports, "ticket-cell-1", mergeTicket)
 	if err != nil || !finished {
 		t.Fatalf("finished = %v, err = %v", finished, err)
 	}
-	finished, err = finishReviewed(context.Background(), ports, "group-cell-1", (*cell.CommanderCell).MarkAbandoned)
-	if err != nil || finished || progressOf(ports, "175") != cell.Merged {
-		t.Fatalf("finished = %v, err = %v, progress = %s", finished, err, progressOf(ports, "175"))
+	finished, err = finishReviewed(context.Background(), ports, "ticket-cell-1", excludeTicket)
+	if err != nil || finished || statusOf(t, ports, "175") != ticket.Merged {
+		t.Fatalf("finished = %v, err = %v, status = %s", finished, err, statusOf(t, ports, "175"))
 	}
 }
 
@@ -215,8 +215,6 @@ func TestSyncはReview設定がなければPRを見ずにエントリの開始�
 	ports, reviewer := newSyncPorts(t)
 	ports.config.ReviewDriverType = template.NoReview
 	reviewer.reports["180"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
-	// Without a provider nothing finishes 175 and 176, so 177 and 178 keep waiting;
-	// release 178 by hand to see an entry start.
 	if _, err := (MarkCellAbandonedUseCase{Cells: ports}).Execute(context.Background(), MarkCellAbandonedInput{Cell: "176"}); err != nil {
 		t.Fatal(err)
 	}
@@ -224,10 +222,10 @@ func TestSyncはReview設定がなければPRを見ずにエントリの開始�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := issuesOf(output.Started); !reflect.DeepEqual(got, []string{"178"}) || len(output.Merged) != 0 {
+	if got := startedTicketIssues(output.Started); !reflect.DeepEqual(got, []string{"178"}) || len(output.Merged) != 0 {
 		t.Fatalf("output = %#v", output)
 	}
-	if reviewer.polls["180"] != 0 || progressOf(ports, "175") != cell.InReview {
+	if reviewer.polls["180"] != 0 || statusOf(t, ports, "175") != ticket.InReview {
 		t.Fatalf("sync read PRs without a provider: polls = %v", reviewer.polls)
 	}
 }
@@ -240,16 +238,14 @@ func TestSyncはPRを取得できないCellがあっても他のCellとエント
 	if err == nil || !strings.Contains(err.Error(), "cell 175") || !strings.Contains(err.Error(), "rate limited") {
 		t.Fatalf("error = %v", err)
 	}
-	if !reflect.DeepEqual(output.Merged, []string{"176"}) || !reflect.DeepEqual(issuesOf(output.Started), []string{"178"}) {
+	if !reflect.DeepEqual(output.Merged, []string{"176"}) || !reflect.DeepEqual(startedTicketIssues(output.Started), []string{"178"}) {
 		t.Fatalf("output = %#v", output)
 	}
-	if progressOf(ports, "175") != cell.InReview {
-		t.Fatalf("progress = %s", progressOf(ports, "175"))
+	if statusOf(t, ports, "175") != ticket.InReview {
+		t.Fatalf("status = %s", statusOf(t, ports, "175"))
 	}
 }
 
-// failingCleanSource fails to remove the worktrees whose path contains worktree
-// and passes every other source call to the fake ports.
 type failingCleanSource struct {
 	*fakePorts
 	worktree string
@@ -283,11 +279,9 @@ func indexOf(calls []string, call string, last bool) int {
 	return found
 }
 
-// Sync cleans the Cell it merged and the one merged before it, then forks.
 func TestSyncはこのSyncでmergedにしたCellも事前にmergedだったCellもcleanしてからエントリを開始する(t *testing.T) {
 	ports, reviewer := newSyncPorts(t)
 	reviewer.reports["180"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
-	// paracell merged finished 176 before sync, so sync does not read its PR.
 	if _, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "176"}); err != nil {
 		t.Fatal(err)
 	}
@@ -300,10 +294,10 @@ func TestSyncはこのSyncでmergedにしたCellも事前にmergedだったCell�
 	if !reflect.DeepEqual(output.Merged, []string{"175"}) || !reflect.DeepEqual(output.Cleaned, []string{"175", "176"}) || len(output.CleanFailed) != 0 {
 		t.Fatalf("output = %#v", output)
 	}
-	if got := issuesOf(output.Started); !reflect.DeepEqual(got, []string{"177", "178"}) {
+	if got := startedTicketIssues(output.Started); !reflect.DeepEqual(got, []string{"177", "178"}) {
 		t.Fatalf("started = %#v", got)
 	}
-	if progressOf(ports, "175") != "" || progressOf(ports, "176") != "" || len(ports.cells.Groups) != 2 {
+	if hasCell(ports, "175") || hasCell(ports, "176") || len(ports.cells.Groups) != 2 {
 		t.Fatalf("merged Cells stay in the state: %#v", ports.cells.Groups)
 	}
 	if lastClean, firstCreate := indexOf(ports.calls, "celldir:remove", true), indexOf(ports.calls, "source:create", false); lastClean < 0 || firstCreate < 0 || lastClean > firstCreate {
@@ -311,24 +305,24 @@ func TestSyncはこのSyncでmergedにしたCellも事前にmergedだったCell�
 	}
 }
 
-// Sync leaves abandoned, in progress, and in review Cells alone.
-func TestSyncはabandonedと実装中とレビュー中のCellをcleanしない(t *testing.T) {
+func TestSyncは実装対象外と実装中とレビュー中のチケットのCellをcleanしない(t *testing.T) {
 	ports, reviewer := newSyncPorts(t)
 	reviewer.reports["180"] = []PullRequestReport{openReport(review.ApprovalNone)}
 	reviewer.reports["190"] = []PullRequestReport{stateReport(review.PullRequestClosed)}
 	third := newUsecaseCellSet(t, [3]string{"cell-3", "179", "feat"})
 	ports.cells.Groups = append(ports.cells.Groups, third.Groups...)
 	ports.cells.Commanders = append(ports.cells.Commanders, third.Commanders...)
+	ports.cells.Tickets = append(ports.cells.Tickets, third.Tickets...)
 
 	output, err := newSync(ports, reviewer).Execute(context.Background())
 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(output.Cleaned)+len(output.CleanFailed) != 0 || !reflect.DeepEqual(output.Abandoned, []string{"176"}) {
+	if len(output.Cleaned)+len(output.CleanFailed) != 0 || !reflect.DeepEqual(output.Excluded, []string{"176"}) {
 		t.Fatalf("output = %#v", output)
 	}
-	if progressOf(ports, "175") != cell.InReview || progressOf(ports, "176") != cell.Abandoned || progressOf(ports, "179") != cell.InProgress {
+	if statusOf(t, ports, "175") != ticket.InReview || statusOf(t, ports, "176") != ticket.Excluded || statusOf(t, ports, "179") != ticket.Implementing || !hasCell(ports, "175") || !hasCell(ports, "176") || !hasCell(ports, "179") {
 		t.Fatalf("state = %#v", ports.cells)
 	}
 	for _, call := range ports.calls {
@@ -338,8 +332,6 @@ func TestSyncはabandonedと実装中とレビュー中のCellをcleanしない(
 	}
 }
 
-// A failed clean is reported while the other clean and the starts go on,
-// and the Cell stays for the next sync.
 func TestSyncはcleanに失敗したCellがあっても他のCellのcleanとエントリの開始を続ける(t *testing.T) {
 	ports, reviewer := newSyncPorts(t)
 	reviewer.reports["180"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
@@ -355,30 +347,27 @@ func TestSyncはcleanに失敗したCellがあっても他のCellのcleanとエ�
 	if len(output.CleanFailed) != 1 || output.CleanFailed[0].Cell != "175" || !strings.Contains(output.CleanFailed[0].Err.Error(), "remove worktree") {
 		t.Fatalf("clean failed = %#v", output.CleanFailed)
 	}
-	if !reflect.DeepEqual(output.Cleaned, []string{"176"}) || !reflect.DeepEqual(issuesOf(output.Started), []string{"177", "178"}) {
+	if !reflect.DeepEqual(output.Cleaned, []string{"176"}) || !reflect.DeepEqual(startedTicketIssues(output.Started), []string{"177", "178"}) {
 		t.Fatalf("output = %#v", output)
 	}
-	if progressOf(ports, "175") != cell.Merged || progressOf(ports, "176") != "" {
+	if !hasCell(ports, "175") || statusOf(t, ports, "175") != ticket.Merged || hasCell(ports, "176") {
 		t.Fatalf("state = %#v", ports.cells)
 	}
 	if indexOf(ports.calls, "source:clean-failed", false) < 0 {
 		t.Fatalf("the failing worktree was not tried: %q", ports.calls)
 	}
 
-	// The next sync retries the clean, after the first one removed part of 175.
 	uc.Clean.SourceFactory = ports
 	retried, err := uc.Execute(context.Background())
 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(retried.Cleaned, []string{"175"}) || len(retried.CleanFailed) != 0 || progressOf(ports, "175") != "" {
+	if !reflect.DeepEqual(retried.Cleaned, []string{"175"}) || len(retried.CleanFailed) != 0 || hasCell(ports, "175") {
 		t.Fatalf("output = %#v, state = %#v", retried, ports.cells)
 	}
 }
 
-// failingLoadCells fails the LoadCells call numbered failOn and passes every
-// other call to the fake ports.
 type failingLoadCells struct {
 	*fakePorts
 	failOn int
@@ -394,62 +383,23 @@ func (f failingLoadCells) LoadCells(ctx context.Context) (CellSet, error) {
 	return f.fakePorts.LoadCells(ctx)
 }
 
-func TestSyncはcleanの前に状態を読めないかCellGroupがないとエラーにしてエントリの開始を続ける(t *testing.T) {
+func TestSyncはcleanの前に状態を読めなければエラーにして開始を続ける(t *testing.T) {
 	loadErr := errors.New("load cells")
-	for _, tc := range []struct {
-		name    string
-		setup   func(*fakePorts, *SyncCellsUseCase)
-		check   func(*testing.T, SyncCellsOutput, error)
-		started []string
-	}{
-		{
-			name: "missing CellGroup",
-			setup: func(ports *fakePorts, uc *SyncCellsUseCase) {
-				ports.cells.Commanders[1].Progress = cell.Merged
-				ports.cells.Groups = ports.cells.Groups[:1]
-			},
-			// entry-176 has no CellGroup any more, so sync forks it again.
-			started: []string{"176"},
-			check: func(t *testing.T, output SyncCellsOutput, err error) {
-				if len(output.CleanFailed) != 1 || output.CleanFailed[0].Cell != "group-cell-2" || output.CleanFailed[0].Err == nil {
-					t.Fatalf("clean failed = %#v", output.CleanFailed)
-				}
-				if err == nil || !strings.Contains(err.Error(), `clean cell "group-cell-2"`) {
-					t.Fatalf("error = %v", err)
-				}
-			},
-		},
-		{
-			name: "LoadCells error",
-			setup: func(ports *fakePorts, uc *SyncCellsUseCase) {
-				if _, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "175"}); err != nil {
-					t.Fatal(err)
-				}
-				// The first load reflects the Reviews; the second one cleans.
-				uc.Cells = failingLoadCells{fakePorts: ports, failOn: 2, loads: new(int), err: loadErr}
-			},
-			check: func(t *testing.T, output SyncCellsOutput, err error) {
-				if !errors.Is(err, loadErr) || len(output.Cleaned)+len(output.CleanFailed) != 0 {
-					t.Fatalf("output = %#v, err = %v", output, err)
-				}
-			},
-			// 175 is merged but not cleaned; 177 no longer waits for it.
-			started: []string{"177"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ports, reviewer := newSyncPorts(t)
-			ports.cells.Reviews = nil
-			uc := newSync(ports, reviewer)
-			tc.setup(ports, &uc)
+	ports, reviewer := newSyncPorts(t)
+	ports.cells.Reviews = nil
+	uc := newSync(ports, reviewer)
+	if _, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "175"}); err != nil {
+		t.Fatal(err)
+	}
+	uc.Cells = failingLoadCells{fakePorts: ports, failOn: 2, loads: new(int), err: loadErr}
 
-			output, err := uc.Execute(context.Background())
+	output, err := uc.Execute(context.Background())
 
-			tc.check(t, output, err)
-			if got := issuesOf(output.Started); !reflect.DeepEqual(got, tc.started) {
-				t.Fatalf("started = %#v", got)
-			}
-		})
+	if !errors.Is(err, loadErr) || len(output.Cleaned)+len(output.CleanFailed) != 0 {
+		t.Fatalf("output = %#v, err = %v", output, err)
+	}
+	if got := startedTicketIssues(output.Started); !reflect.DeepEqual(got, []string{"177"}) {
+		t.Fatalf("started = %#v", got)
 	}
 }
 
@@ -464,14 +414,13 @@ func TestSyncはmergedのCellをcleanしてもレビュー中の他のCellのRev
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(output.Cleaned, []string{"175"}) || progressOf(ports, "176") != cell.InReview {
+	if !reflect.DeepEqual(output.Cleaned, []string{"175"}) || statusOf(t, ports, "176") != ticket.InReview {
 		t.Fatalf("output = %#v, state = %#v", output, ports.cells)
 	}
-	if len(ports.cells.Reviews) != 1 || ports.cells.Reviews[0].CellGroupID != "group-cell-2" {
+	if len(ports.cells.Reviews) != 1 || ports.cells.Reviews[0].TicketID != "ticket-cell-2" {
 		t.Fatalf("reviews = %#v", ports.cells.Reviews)
 	}
 
-	// The next sync still reads the PR of 176, so its merge is reflected and cleaned.
 	reviewer.reports["190"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
 	next, err := uc.Execute(context.Background())
 
@@ -483,15 +432,15 @@ func TestSyncはmergedのCellをcleanしてもレビュー中の他のCellのRev
 	}
 }
 
-func TestSyncはmergedのCellのIDと同じissueを持つabandonedのCellをcleanしない(t *testing.T) {
+func TestSyncはマージ済みのCellのIDと同じissueを持つ実装対象外のCellをcleanしない(t *testing.T) {
 	ports, reviewer := newSyncPorts(t)
 	reviewer.reports["180"] = []PullRequestReport{openReport(review.ApprovalNone)}
 	reviewer.reports["190"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
-	// An abandoned Cell whose issue is the ID of the merged 176 comes first.
-	abandoned := newUsecaseCellSet(t, [3]string{"cell-0", "group-cell-2", "feat"})
-	abandoned.Commanders[0].Progress = cell.Abandoned
-	ports.cells.Groups = append(abandoned.Groups, ports.cells.Groups...)
-	ports.cells.Commanders = append(abandoned.Commanders, ports.cells.Commanders...)
+	excluded := newUsecaseCellSet(t, [3]string{"cell-0", "group-cell-2", "feat"})
+	excluded.Tickets[0].Status = ticket.Excluded
+	ports.cells.Groups = append(excluded.Groups, ports.cells.Groups...)
+	ports.cells.Commanders = append(excluded.Commanders, ports.cells.Commanders...)
+	ports.cells.Tickets = append(ports.cells.Tickets, excluded.Tickets...)
 
 	output, err := newSync(ports, reviewer).Execute(context.Background())
 
@@ -501,26 +450,52 @@ func TestSyncはmergedのCellのIDと同じissueを持つabandonedのCellをclea
 	if !reflect.DeepEqual(output.Cleaned, []string{"176"}) || len(output.CleanFailed) != 0 {
 		t.Fatalf("output = %#v", output)
 	}
-	if progressOf(ports, "group-cell-2") != cell.Abandoned || progressOf(ports, "176") != "" {
+	if !hasCell(ports, "group-cell-2") || hasCell(ports, "176") {
 		t.Fatalf("state = %#v", ports.cells)
 	}
 }
 
-func TestCleanはBySyncならmergedでないCellを消さず状態も変えない(t *testing.T) {
+func TestCleanはBySyncならチケットがマージ済みでないCellを消さず状態も変えない(t *testing.T) {
 	ports, _ := newSyncPorts(t)
-	ports.cells.Commanders[0].Progress = cell.Abandoned
+	ports.setTicketStatus(t, "175", ticket.Excluded)
 
 	err := newCleanCellUseCase(ports).Execute(context.Background(), CleanCellInput{Cell: "group-cell-1", BySync: true})
 
 	if err == nil || !strings.Contains(err.Error(), "not cleaned by sync") {
 		t.Fatalf("error = %v", err)
 	}
-	if progressOf(ports, "175") != cell.Abandoned || len(ports.cells.Reviews) != 2 || ports.saves != 0 {
+	if !hasCell(ports, "175") || len(ports.cells.Reviews) != 2 || ports.saves != 0 {
 		t.Fatalf("state = %#v", ports.cells)
 	}
 	for _, call := range ports.calls {
 		if call == "source:clean" || call == "celldir:remove" || call == "workspace:clean" || call == "containers:clean" {
 			t.Fatalf("clean removed resources: %q", ports.calls)
 		}
+	}
+}
+
+func TestSyncは全部closeでも依存しているPlanがあれば人の判断待ちとして報告し状態を変えない(t *testing.T) {
+	ports, reviewer := newSyncPorts(t)
+	reviewer.reports["180"] = []PullRequestReport{openReport(review.ApprovalNone)}
+	reviewer.reports["190"] = []PullRequestReport{stateReport(review.PullRequestClosed)}
+	ports.cells.Plans = plan.NewPlans()
+	planTicket(t, &ports.cells, "ticket-cell-1", []string{"a.go"}, nil)
+	planTicket(t, &ports.cells, "ticket-cell-2", nil, []string{"new.go"})
+	planTicket(t, &ports.cells, "ticket-177", []string{"a.go"}, nil)
+	planTicket(t, &ports.cells, "ticket-178", []string{"new.go"}, nil)
+
+	output, err := newSync(ports, reviewer).Execute(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(output.Held) != 1 || output.Held[0].Cell != "176" || !strings.Contains(output.Held[0].Err.Error(), "issues 178") || len(output.Excluded) != 0 {
+		t.Fatalf("output = %#v", output)
+	}
+	if statusOf(t, ports, "176") != ticket.InReview || len(ports.cells.Reviews) != 2 {
+		t.Fatalf("held ticket changed: %#v", ports.cells)
+	}
+	if _, ok := ports.cells.Plans.Plan("ticket-cell-2"); !ok {
+		t.Fatal("held ticket lost its plan")
 	}
 }

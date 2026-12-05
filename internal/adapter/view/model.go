@@ -36,10 +36,10 @@ const (
 	cellStatusPending = "pending"
 	cellStatusReady   = "ready"
 
-	cellProgressInProgress = "in_progress"
-	cellProgressInReview   = "in_review"
-	cellProgressMerged     = "merged"
-	cellProgressAbandoned  = "abandoned"
+	cellProgressImplementing = "implementing"
+	cellProgressInReview     = "in_review"
+	cellProgressMerged       = "merged"
+	cellProgressExcluded     = "excluded"
 )
 
 // Result reports the action that ended the view and the name of the Cell it acted on.
@@ -244,11 +244,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 		case "m", "a":
-			// Merged and abandoned cannot be undone, so the same key must be
-			// pressed twice.
 			progress := cellProgressMerged
 			if key == "a" {
-				progress = cellProgressAbandoned
+				progress = cellProgressExcluded
 			}
 			if m.Focus == FocusExit {
 				m.setError("go root cannot be marked " + progress)
@@ -262,7 +260,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			cell := m.Cells[m.Selected]
-			if isTerminalProgress(cell.Progress) {
+			if cell.Finished {
 				m.setError(fmt.Sprintf("cell %s is already %s and cannot be changed", cell.Name, cell.Progress))
 				return m, nil
 			}
@@ -318,13 +316,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.Error = ""
-		index := m.cellIndex(msg.name)
-		if index < 0 {
+		if m.Reload == nil {
 			return m, nil
 		}
-		// Show the change at once; the periodic reload corrects any other drift.
-		m.Cells = append([]query.CellView(nil), m.Cells...)
-		m.Cells[index].Progress = msg.progress
+		cells, err := m.Reload()
+		if err != nil {
+			m.setError(err.Error())
+			return m, nil
+		}
+		m.Cells = cells
 		return m, nil
 	case forkResultMsg:
 		if m.ForksInProgress > 0 {
@@ -410,45 +410,39 @@ func waitingEntries(entries []query.QueueView) []query.QueueView {
 	return waiting
 }
 
-// markProgressCmd runs the handler that marks the Cell merged or abandoned.
 func (m Model) markProgressCmd(name string, progress string) tea.Cmd {
 	change, handlerName := m.MarkMerged, "mark merged"
-	if progress == cellProgressAbandoned {
-		change, handlerName = m.MarkAbandoned, "mark abandoned"
+	if progress == cellProgressExcluded {
+		change, handlerName = m.MarkAbandoned, "mark excluded"
 	}
 	return func() tea.Msg {
 		if change == nil {
-			return markProgressResultMsg{name: name, err: errors.New(handlerName + " handler is not configured")}
+			return markProgressResultMsg{err: errors.New(handlerName + " handler is not configured")}
 		}
-		return markProgressResultMsg{name: name, progress: progress, err: change(name)}
+		return markProgressResultMsg{err: change(name)}
 	}
 }
 
 func progressKey(progress string) string {
-	if progress == cellProgressAbandoned {
+	if progress == cellProgressExcluded {
 		return "a"
 	}
 	return "m"
 }
 
-func isTerminalProgress(progress string) bool {
-	return progress == cellProgressMerged || progress == cellProgressAbandoned
-}
-
-// renderCellProgress shortens the progress so that the Cell row stays narrow.
 func renderCellProgress(progress string) string {
 	label := "-"
 	switch progress {
-	case cellProgressInProgress:
+	case cellProgressImplementing:
 		label = "impl"
 	case cellProgressInReview:
 		label = "review"
 	case cellProgressMerged:
 		label = "merged"
-	case cellProgressAbandoned:
-		label = "abandon"
+	case cellProgressExcluded:
+		label = "exclude"
 	}
-	return padded(label, lipgloss.Width("abandon"))
+	return padded(label, lipgloss.Width("exclude"))
 }
 
 // cellIndex returns the position of the Cell with the given name, or -1.
@@ -554,9 +548,8 @@ func renderCellsPane(m Model, width int, height int) []string {
 	return lines
 }
 
-// renderWaitingEntry shows a waiting entry and the issues it waits for.
 func renderWaitingEntry(entry query.QueueView) string {
-	label := entry.Note
+	label := entry.Title
 	if label == "" {
 		label = entry.Issue
 	}
@@ -1027,12 +1020,8 @@ type deleteResultMsg struct {
 	err  error
 }
 
-// markProgressResultMsg reports the result of the merged or abandoned key.
-// progress is the progress the Cell has when err is nil.
 type markProgressResultMsg struct {
-	name     string
-	progress string
-	err      error
+	err error
 }
 
 type refreshMsg struct{}

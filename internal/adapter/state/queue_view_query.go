@@ -2,11 +2,13 @@ package state
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
-	"github.com/hgsg11/paracell/internal/domain/queue"
-	"github.com/hgsg11/paracell/internal/domain/service"
+	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/plan"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/query"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
@@ -18,17 +20,24 @@ func (a SQLiteCellAdapter) ListQueueViews(ctx context.Context) ([]query.QueueVie
 	if err != nil {
 		return nil, err
 	}
-	views := make([]query.QueueView, 0, len(set.Queue.Entries))
-	for _, entry := range set.Queue.Entries {
-		view := query.QueueView{
-			Issue: entry.Issue, Note: entry.Request.Note, State: query.QueueStateWaiting,
-			Modify: pathValues(entry.Plan.Modify), Create: pathValues(entry.Plan.Create),
+	views := make([]query.QueueView, 0, len(set.Plans.Items))
+	for _, item := range set.Plans.Items {
+		planned, err := plannedTicket(set.Tickets, item.TicketID)
+		if err != nil {
+			return nil, err
 		}
-		if _, running := service.FindQueueEntryCellGroupService(set.Groups, entry.ID); running {
-			view.State = query.QueueStateRunning
-		} else {
-			for _, blocker := range set.Queue.Blockers(entry.ID) {
-				view.BlockedBy = append(view.BlockedBy, blocker.Issue)
+		view := query.QueueView{
+			Issue: planned.Issue, Title: planned.Title, State: query.QueueStateRunning,
+			Modify: pathValues(item.Modify), Create: pathValues(item.Create),
+		}
+		if planned.Status == ticket.Waiting {
+			view.State = query.QueueStateWaiting
+			for _, blocker := range set.Plans.Blockers(item.TicketID) {
+				blocking, err := plannedTicket(set.Tickets, blocker.TicketID)
+				if err != nil {
+					return nil, err
+				}
+				view.BlockedBy = append(view.BlockedBy, blocking.Issue)
 			}
 		}
 		views = append(views, view)
@@ -42,25 +51,34 @@ func (a SQLiteCellAdapter) ListPlannedPaths(ctx context.Context, prefix string) 
 		return nil, err
 	}
 	var views []query.PlannedPathView
-	for _, entry := range set.Queue.Entries {
+	for _, item := range set.Plans.Items {
+		planned, err := plannedTicket(set.Tickets, item.TicketID)
+		if err != nil {
+			return nil, err
+		}
 		for _, kind := range []struct {
 			name  string
-			paths []queue.WorkspacePath
-		}{{query.PlannedPathModify, entry.Plan.Modify}, {query.PlannedPathCreate, entry.Plan.Create}} {
+			paths []plan.WorkspacePath
+		}{{query.PlannedPathModify, item.Modify}, {query.PlannedPathCreate, item.Create}} {
 			for _, path := range kind.paths {
 				if strings.HasPrefix(path.Value, prefix) {
-					views = append(views, query.PlannedPathView{Kind: kind.name, Path: path.Value, Issue: entry.Issue, Note: entry.Request.Note})
+					views = append(views, query.PlannedPathView{Kind: kind.name, Path: path.Value, Issue: planned.Issue, Title: planned.Title})
 				}
 			}
 		}
 	}
-	// Entries are in enqueue order, so a stable sort keeps it within a path.
 	sort.SliceStable(views, func(i, j int) bool { return views[i].Path < views[j].Path })
 	return views, nil
 }
 
-// loadForQuery restores the Queue and the CellGroups so that the read model
-// reuses the domain rules for waiting, running, and blockers.
+func plannedTicket(tickets []ticket.DevelopmentTicket, ticketID string) (ticket.DevelopmentTicket, error) {
+	found, ok := ticket.FindTicket(tickets, ticketID)
+	if !ok {
+		return ticket.DevelopmentTicket{}, fmt.Errorf("ticket %q of plan: %w", ticketID, domain.ErrNotFound)
+	}
+	return found, nil
+}
+
 func (a SQLiteCellAdapter) loadForQuery(ctx context.Context) (usecase.CellSet, error) {
 	db, err := a.open(ctx)
 	if err != nil {
@@ -70,7 +88,7 @@ func (a SQLiteCellAdapter) loadForQuery(ctx context.Context) (usecase.CellSet, e
 	return loadCells(ctx, db)
 }
 
-func pathValues(paths []queue.WorkspacePath) []string {
+func pathValues(paths []plan.WorkspacePath) []string {
 	values := make([]string, 0, len(paths))
 	for _, path := range paths {
 		values = append(values, path.Value)

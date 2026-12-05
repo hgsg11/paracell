@@ -1,4 +1,4 @@
-package queue
+package plan
 
 import (
 	"fmt"

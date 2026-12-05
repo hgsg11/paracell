@@ -19,7 +19,6 @@ func newTestAdapter(t *testing.T) SQLiteCellAdapter {
 	return NewSQLiteCellAdapter(filepath.Join(t.TempDir(), "state.db"))
 }
 
-// persistedTestCell returns an unsaved CellGroup and its CommanderCell.
 func persistedTestCell(t *testing.T, groupID string, commanderID string, issue string) (cell.CellGroup, cell.CommanderCell) {
 	t.Helper()
 	group, err := cell.NewCellGroup(groupID, issue, "sample", "feat", template.Git, template.Docker, template.NoNotification, "")
@@ -60,9 +59,6 @@ func TestSQLiteStateは新しい形式で保存し読み込みで同じCellGroup
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, commander := persistedTestCell(t, "group-id", "id", "42")
-	if err := group.SetNote("API 実装"); err != nil {
-		t.Fatal(err)
-	}
 	group.FailCreation(cell.CreationStageContainers, errors.New("docker failed"))
 	commander.MarkPending()
 	source, _ := cell.NewSource(".", "main", "feat/42")
@@ -106,7 +102,8 @@ func TestSQLiteStateは更新のたびにSQLで版を1進め読み込みと変�
 		}
 	}
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		return set, set.Groups[0].SetNote("updated")
+		set.Groups[0].FailCreation(cell.CreationStageSource, errors.New("updated"))
+		return set, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -117,12 +114,13 @@ func TestSQLiteStateは更新のたびにSQLで版を1進め読み込みと変�
 		t.Fatalf("version = %d", version)
 	}
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		return set, set.Commanders[0].MarkMerged()
+		set.Commanders[0].MarkPending()
+		return set, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := adapter.LoadCells(ctx)
-	if err != nil || got.Commanders[0].Version != 3 || got.Commanders[0].Progress != cell.Merged || got.Groups[0].Note != "updated" {
+	if err != nil || got.Commanders[0].Version != 3 || got.Commanders[0].Status != cell.Pending || got.Groups[0].Creation.LastError != "updated" {
 		t.Fatalf("got = %#v, %v", got, err)
 	}
 }
@@ -139,11 +137,11 @@ func TestSQLiteStateは古い版のCellの保存をErrVersionConflictで拒否�
 		t.Fatal(err)
 	}
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		return set, set.Groups[0].SetNote("updated")
+		set.Groups[0].FailCreation(cell.CreationStageSource, errors.New("updated"))
+		return set, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Saving the CommanderCell read before the update (version 1) must fail.
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
 		set.Commanders[0] = stale.Commanders[0]
 		set.Commanders[0].MarkPending()
@@ -155,7 +153,7 @@ func TestSQLiteStateは古い版のCellの保存をErrVersionConflictで拒否�
 		t.Fatalf("error = %v", err)
 	}
 	got, err := adapter.LoadCells(ctx)
-	if err != nil || got.Commanders[0].Version != 2 || got.Commanders[0].Status != cell.Ready || got.Groups[0].Note != "updated" {
+	if err != nil || got.Commanders[0].Version != 2 || got.Commanders[0].Status != cell.Ready || got.Groups[0].Creation.LastError != "updated" {
 		t.Fatalf("state changed after conflict: %#v, %v", got, err)
 	}
 }
@@ -164,7 +162,7 @@ func TestSQLiteStateは版を持つ新しいCellの追加を拒否する(t *test
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, _ := persistedTestCell(t, "group-id", "id", "42")
-	restored, err := cell.CommanderCellFactory{}.Restore("id", group.ID, "tmux", nil, "ready", "in_progress", 3)
+	restored, err := cell.CommanderCellFactory{}.Restore("id", group.ID, "tmux", nil, "ready", 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,15 +188,13 @@ func TestSQLiteStateは途中で失敗した更新をすべて取り消す(t *te
 		t.Fatal(err)
 	}
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		return set, set.Groups[1].SetNote("second")
+		set.Groups[1].FailCreation(cell.CreationStageSource, errors.New("second"))
+		return set, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// The first row is written before the stale second row fails its version check.
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		if err := set.Groups[0].SetNote("first"); err != nil {
-			return set, err
-		}
+		set.Groups[0].FailCreation(cell.CreationStageSource, errors.New("first"))
 		set.Commanders[1] = stale.Commanders[1]
 		set.Commanders[1].MarkPending()
 		return set, nil
@@ -209,7 +205,7 @@ func TestSQLiteStateは途中で失敗した更新をすべて取り消す(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Groups[0].Note != "" || got.Commanders[0].Version != 1 || got.Groups[1].Note != "second" || got.Commanders[1].Status != cell.Ready {
+	if got.Groups[0].Creation.LastError != "" || got.Commanders[0].Version != 1 || got.Groups[1].Creation.LastError != "second" || got.Commanders[1].Status != cell.Ready {
 		t.Fatalf("partial update persisted: %#v", got)
 	}
 }

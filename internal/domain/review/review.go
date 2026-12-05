@@ -20,22 +20,17 @@ func NewPullRequestRef(targetCellID string, number string) (PullRequestRef, erro
 	return PullRequestRef{TargetCellID: targetCellID, Number: number}, nil
 }
 
-// Review is the aggregate root that exists while the pull requests of a Cell
-// are in review. There is at most one per CellGroup: it is created by the first
-// review request and removed when the Cell becomes merged or abandoned, so a
-// finished Review is never kept. HandledUntil is the time up to which review
-// events have been delivered to the agent.
 type Review struct {
 	ID           string
-	CellGroupID  string
+	TicketID     string
 	PullRequests []PullRequestRef
 	HandledUntil time.Time
+	Version      uint64
 }
 
-// NewReview requires at least one pull request and at most one per TargetCell.
-func NewReview(id string, cellGroupID string, pullRequests []PullRequestRef) (Review, error) {
-	if id == "" || cellGroupID == "" {
-		return Review{}, fmt.Errorf("review id and CellGroup reference are required")
+func NewReview(id string, ticketID string, pullRequests []PullRequestRef) (Review, error) {
+	if id == "" || ticketID == "" {
+		return Review{}, fmt.Errorf("review id and ticket reference are required")
 	}
 	if len(pullRequests) == 0 {
 		return Review{}, fmt.Errorf("review requires at least one pull request")
@@ -51,7 +46,7 @@ func NewReview(id string, cellGroupID string, pullRequests []PullRequestRef) (Re
 		}
 		targets[validated.TargetCellID] = struct{}{}
 	}
-	return Review{ID: id, CellGroupID: cellGroupID, PullRequests: append([]PullRequestRef(nil), pullRequests...)}, nil
+	return Review{ID: id, TicketID: ticketID, PullRequests: append([]PullRequestRef(nil), pullRequests...)}, nil
 }
 
 // Acknowledge records that the events up to until were delivered. It only
@@ -64,12 +59,10 @@ func (r *Review) Acknowledge(until time.Time) error {
 	return nil
 }
 
-// WithoutCellGroupReview returns a new slice of the reviews without the Review
-// of the CellGroup. It leaves reviews unchanged.
-func WithoutCellGroupReview(reviews []Review, cellGroupID string) []Review {
+func WithoutTicketReview(reviews []Review, ticketID string) []Review {
 	kept := make([]Review, 0, len(reviews))
 	for _, r := range reviews {
-		if r.CellGroupID != cellGroupID {
+		if r.TicketID != ticketID {
 			kept = append(kept, r)
 		}
 	}

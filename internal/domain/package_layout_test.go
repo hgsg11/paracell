@@ -22,7 +22,9 @@ var allowedDomainImports = map[string][]string{
 	"agent":    {"cell"},
 	"review":   nil,
 	"queue":    nil,
-	"service":  {"template", "cell", "agent", "review", "queue"},
+	"plan":     nil,
+	"ticket":   nil,
+	"service":  {"template", "cell", "agent", "review", "queue", "plan", "ticket"},
 }
 
 func TestDomain直下には共通エラーだけが残る(t *testing.T) {

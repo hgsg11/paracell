@@ -5,26 +5,27 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain"
+	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/review"
+	"github.com/hgsg11/paracell/internal/domain/service"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
-// SyncCellsOutput is what one paracell sync changed and what it left to a person.
 type SyncCellsOutput struct {
-	// Merged and Abandoned are the Cells sync finished, by name.
-	Merged    []string
-	Abandoned []string
-	// Undecided are the Cells whose pull requests are partly merged and partly
-	// closed; a person chooses paracell merged or paracell abandon.
-	Undecided []string
-	// Cleaned are the merged Cells sync cleaned; CleanFailed those whose clean
-	// failed and stay in the state for the next sync.
+	Merged      []string
+	Excluded    []string
+	Undecided   []string
+	Held        []CellHold
 	Cleaned     []string
 	CleanFailed []CellCleanFailure
-	// Started are the queued entries forked; Failed those whose fork failed.
-	Started []queue.QueueEntry
-	Failed  []QueueStartFailure
+	Started     []ticket.DevelopmentTicket
+	Failed      []QueueStartFailure
+}
+
+type CellHold struct {
+	Cell string
+	Err  error
 }
 
 // CellCleanFailure is a merged Cell whose clean failed, with the reason.
@@ -45,8 +46,7 @@ type SyncCellsUseCase struct {
 	Fork          ForkCellUseCase
 }
 
-// errAlreadyFinished stops a state update whose Cell was finished meanwhile.
-var errAlreadyFinished = errors.New("cell is already finished")
+var errAlreadyFinished = errors.New("ticket is already finished")
 
 // Execute finishes every Cell whose pull requests are all merged or all closed,
 // cleans every merged Cell however it was merged, then forks the startable
@@ -63,23 +63,17 @@ func (u SyncCellsUseCase) Execute(ctx context.Context) (SyncCellsOutput, error) 
 	return output, errors.Join(reviewErr, cleanErr, joinCleanFailures(output.CleanFailed), err, joinStartFailures(failures))
 }
 
-// cleanMerged cleans every Cell that sync cleans, with paracell clean. A Cell
-// whose clean fails stays in the state, so the next sync tries it again.
 func (u SyncCellsUseCase) cleanMerged(ctx context.Context, output *SyncCellsOutput) error {
 	set, err := u.Cells.LoadCells(ctx)
 	if err != nil {
 		return err
 	}
-	for _, commander := range set.Commanders {
-		if !commander.IsCleanedBySync() {
+	for _, group := range set.Groups {
+		if !service.IsCleanedBySyncService(group, set.Tickets) {
 			continue
 		}
-		// A Cell without its CellGroup is reported by the failing clean.
-		name := commander.CellGroupID
-		if group, ok := set.group(commander.CellGroupID); ok {
-			name = group.Name().Value
-		}
-		if err := u.Clean.Execute(ctx, CleanCellInput{Cell: commander.CellGroupID, BySync: true}); err != nil {
+		name := group.Name().Value
+		if err := u.Clean.Execute(ctx, CleanCellInput{Cell: group.ID, BySync: true}); err != nil {
 			output.CleanFailed = append(output.CleanFailed, CellCleanFailure{Cell: name, Err: err})
 			continue
 		}
@@ -111,19 +105,23 @@ func (u SyncCellsUseCase) reflectReviews(ctx context.Context, output *SyncCellsO
 	checked, checkErr := checkReviews(ctx, port, set)
 	for _, check := range checked {
 		name := check.Group.Name().Value
-		var change func(*cell.CommanderCell) error
+		var step ticketStep
 		switch check.Outcome {
 		case review.ReviewMerged:
-			change = (*cell.CommanderCell).MarkMerged
+			step = mergeTicket
 		case review.ReviewClosed:
-			change = (*cell.CommanderCell).MarkAbandoned
+			step = excludeTicket
 		case review.ReviewMixed:
 			output.Undecided = append(output.Undecided, name)
 			continue
 		default:
 			continue
 		}
-		finished, err := finishReviewed(ctx, u.Cells, check.Group.ID, change)
+		finished, err := finishReviewed(ctx, u.Cells, check.TicketID, step)
+		if errors.Is(err, plan.ErrHasDependents) {
+			output.Held = append(output.Held, CellHold{Cell: name, Err: err})
+			continue
+		}
 		if err != nil {
 			checkErr = errors.Join(checkErr, err)
 			continue
@@ -134,27 +132,25 @@ func (u SyncCellsUseCase) reflectReviews(ctx context.Context, output *SyncCellsO
 		if check.Outcome == review.ReviewMerged {
 			output.Merged = append(output.Merged, name)
 		} else {
-			output.Abandoned = append(output.Abandoned, name)
+			output.Excluded = append(output.Excluded, name)
 		}
 	}
 	return checkErr
 }
 
-// finishReviewed finishes the Cell like finishCommander, unless its Review is
-// already gone: paracell review, merged, or abandon finished it first.
-func finishReviewed(ctx context.Context, cells CellPort, groupID string, change func(*cell.CommanderCell) error) (bool, error) {
+func finishReviewed(ctx context.Context, cells CellPort, ticketID string, step ticketStep) (bool, error) {
 	err := cells.UpdateCells(ctx, func(set CellSet) (CellSet, error) {
-		if _, ok := set.review(groupID); !ok {
+		if _, ok := set.review(ticketID); !ok {
 			return CellSet{}, errAlreadyFinished
 		}
-		commander, group, err := set.cellByGroupID(groupID)
-		if err != nil {
-			return CellSet{}, err
+		current, ok := ticket.FindTicket(set.Tickets, ticketID)
+		if !ok {
+			return CellSet{}, fmt.Errorf("ticket %q: %w", ticketID, domain.ErrNotFound)
 		}
-		if commander.Progress.IsTerminal() {
+		if current.Status.IsTerminal() {
 			return CellSet{}, errAlreadyFinished
 		}
-		if _, err := finishInSet(&set, commander, group, change); err != nil {
+		if _, err := step(&set, current); err != nil {
 			return CellSet{}, err
 		}
 		return set, nil
