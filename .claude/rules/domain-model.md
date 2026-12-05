@@ -30,6 +30,37 @@ the ports and adapters. They apply to code a change adds or modifies.
   example.
 - The use case loads the aggregates through ports and passes them to the
   service.
+- A domain service only decides. It reads the aggregates it is given and
+  returns a result, such as a boolean, a selection, a built value, or an
+  error, without changing them. Steps that change state, such as "move the
+  ticket, then remove its plan, then delete its review", belong to the use
+  case, which calls each aggregate's operation in turn.
+
+## Domain code has functional cohesion and data coupling
+
+- Every function, method, and type in the domain has functional cohesion:
+  all of it serves one purpose. Do not put steps in it only because they
+  run in sequence, use the same data, or happen at the same time.
+- Every dependency in the domain is data coupling: a function or method
+  receives only the aggregates or values it reads, as arguments, and returns
+  its result. It does not take a flag that selects what it does, a
+  container such as `usecase.CellSet` when it reads one part, or shared
+  mutable state, and it does not change another aggregate's fields.
+- Do not split further than a purpose. A piece that has no purpose of its
+  own, or a split that makes keeping one rule true walk several objects,
+  stays together.
+
+## Every aggregate root has a version
+
+- Every aggregate root holds a version for optimistic locking, as
+  `cell.CommanderCell` holds `Version`. An aggregate root a change adds
+  gets one from the start.
+- The domain only reads the version. Only the aggregate's factory
+  `Restore` sets it, and only the state adapter advances it.
+- The state adapter writes an aggregate only when the stored version equals
+  the version the caller holds, advances it by one in the same write, and
+  otherwise fails with `domain.ErrVersionConflict`. A new, unsaved aggregate
+  has version zero.
 
 ## A single value stays a plain value
 
