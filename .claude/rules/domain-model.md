@@ -20,6 +20,17 @@ the ports and adapters. They apply to code a change adds or modifies.
 - Define types that carry domain meaning in the domain, even when a port
   returns them, not in the use case or port layer.
 
+## Rules across aggregate roots are domain services
+
+- A domain rule that needs more than one aggregate root, such as building
+  the Cells from a template, is a domain service. Do not make it a method of
+  one of the aggregates, and do not write it in a use case.
+- Write a domain service as a function named `<Operation>Service` in a
+  `*_service.go` file in the domain. `cell.InstantiateCellsService` is an
+  example.
+- The use case loads the aggregates through ports and passes them to the
+  service.
+
 ## A single value stays a plain value
 
 - When a value with a rule is only a string or another single plain value,
