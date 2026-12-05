@@ -39,12 +39,12 @@ func TestRunはspace成功で結果を返す(t *testing.T) {
 		return fakeProgram{model: model}
 	}
 
-	cells := []query.CellView{
-		viewTestCell("cell-1", "123", "default"),
+	cells := []query.TicketView{
+		implementingTicketRow("123", "default"),
 	}
-	result, err := Run(context.Background(), cells, nil, "123", func() ([]query.CellView, error) {
+	result, err := Run(context.Background(), cells, nil, "123", func() ([]query.TicketView, error) {
 		return cells, nil
-	}, nil, func(name string) tea.Cmd {
+	}, func(name string) tea.Cmd {
 		if name != "123" {
 			t.Fatalf("enter cell = %q, want %q", name, "123")
 		}
@@ -53,8 +53,8 @@ func TestRunはspace成功で結果を返す(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	if len(got.Cells) != 1 || got.Cells[0].Name != "123" {
-		t.Fatalf("cells = %#v, want %#v", got.Cells, cells)
+	if len(got.Tickets) != 1 || got.Tickets[0].Cell.Name != "123" {
+		t.Fatalf("cells = %#v, want %#v", got.Tickets, cells)
 	}
 	if got.CurrentCell != "123" {
 		t.Fatalf("current cell = %q, want %q", got.CurrentCell, "123")
@@ -82,12 +82,12 @@ func TestRunはspace失敗後もエラーを表示して継続できる(t *testi
 		})
 	}
 
-	cells := []query.CellView{
-		viewTestCell("cell-1", "123", "default"),
+	cells := []query.TicketView{
+		implementingTicketRow("123", "default"),
 	}
-	result, err := Run(context.Background(), cells, nil, "", func() ([]query.CellView, error) {
+	result, err := Run(context.Background(), cells, nil, "", func() ([]query.TicketView, error) {
 		return cells, nil
-	}, nil, func(name string) tea.Cmd {
+	}, func(name string) tea.Cmd {
 		return func() tea.Msg { return enterResultMsg{name: name, err: fmt.Errorf("attach failed")} }
 	}, func() error { return nil }, noCellAction, noCellAction, noCellAction, nil)
 	if err != nil {
@@ -122,8 +122,8 @@ func TestRunはmを2回押すとmerge済みにする(t *testing.T) {
 		})
 	}
 
-	cells := []query.CellView{
-		viewTestCell("cell-1", "123", "default"),
+	cells := []query.TicketView{
+		implementingTicketRow("123", "default"),
 	}
 	var merged []string
 	result, err := Run(
@@ -131,15 +131,14 @@ func TestRunはmを2回押すとmerge済みにする(t *testing.T) {
 		cells,
 		nil,
 		"",
-		func() ([]query.CellView, error) { return cells, nil },
-		nil,
+		func() ([]query.TicketView, error) { return cells, nil },
 		func(string) tea.Cmd { return nil },
 		func() error { return nil },
 		noCellAction,
 		func(name string) error {
 			merged = append(merged, name)
-			cells = []query.CellView{viewTestCell("cell-1", "123", "default")}
-			cells[0].Progress, cells[0].Finished = "merged", true
+			cells = []query.TicketView{implementingTicketRow("123", "default")}
+			cells[0].Status, cells[0].Finished = "merged", true
 			return nil
 		},
 		func(name string) error {
@@ -154,8 +153,8 @@ func TestRunはmを2回押すとmerge済みにする(t *testing.T) {
 	if result.Action != ActionNone {
 		t.Fatalf("action = %q, want %q", result.Action, ActionNone)
 	}
-	if len(merged) != 1 || merged[0] != "123" || final.Cells[0].Progress != "merged" {
-		t.Fatalf("mark merged calls = %#v, cells = %#v", merged, final.Cells)
+	if len(merged) != 1 || merged[0] != "123" || final.Tickets[0].Status != "merged" {
+		t.Fatalf("mark merged calls = %#v, cells = %#v", merged, final.Tickets)
 	}
 }
 func TestRunはGoRoot選択後にGoRoot処理を実行する(t *testing.T) {
@@ -178,13 +177,12 @@ func TestRunはGoRoot選択後にGoRoot処理を実行する(t *testing.T) {
 
 	result, err := Run(
 		context.Background(),
-		[]query.CellView{viewTestCell("cell-1", "123", "default")},
+		[]query.TicketView{implementingTicketRow("123", "default")},
 		nil,
 		"",
-		func() ([]query.CellView, error) {
-			return []query.CellView{viewTestCell("cell-1", "123", "default")}, nil
+		func() ([]query.TicketView, error) {
+			return []query.TicketView{implementingTicketRow("123", "default")}, nil
 		},
-		nil,
 		func(string) tea.Cmd { return nil },
 		func() error {
 			goRootCalled = true
@@ -235,11 +233,10 @@ func TestRunはFork成功後にReloadされたCellを保持する(t *testing.T) 
 		nil,
 		[]string{"default"},
 		"",
-		func() ([]query.CellView, error) {
+		func() ([]query.TicketView, error) {
 			reloaded = true
-			return []query.CellView{viewTestCell("cell-1", "123", "default")}, nil
+			return []query.TicketView{implementingTicketRow("123", "default")}, nil
 		},
-		nil,
 		func(string) tea.Cmd { return nil },
 		func() error { return nil },
 		noCellAction,
@@ -252,8 +249,8 @@ func TestRunはFork成功後にReloadされたCellを保持する(t *testing.T) 
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	if !reloaded || len(final.Cells) != 1 || final.Cells[0].Name != "123" {
-		t.Fatalf("reloaded = %t, cells = %#v", reloaded, final.Cells)
+	if !reloaded || len(final.Tickets) != 1 || final.Tickets[0].Cell.Name != "123" {
+		t.Fatalf("reloaded = %t, cells = %#v", reloaded, final.Tickets)
 	}
 }
 
