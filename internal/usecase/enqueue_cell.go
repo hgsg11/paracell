@@ -57,11 +57,11 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	if resolved.Commander == nil {
 		return EnqueueCellOutput{}, fmt.Errorf("template %q does not define a CommanderCell", input.Template)
 	}
-	file, err := queue.NewChangePlanFile(input.Issue)
+	file, err := queue.NewChangePlanFilePath(input.Issue)
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
-	content, exists, err := u.Files.ReadFile(ctx, file.Path)
+	content, exists, err := u.Files.ReadFile(ctx, file)
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}

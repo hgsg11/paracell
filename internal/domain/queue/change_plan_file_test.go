@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-func mustChangePlanFile(t *testing.T, issue string) ChangePlanFile {
+func mustChangePlanFilePath(t *testing.T, issue string) WorkspacePath {
 	t.Helper()
-	file, err := NewChangePlanFile(issue)
+	file, err := NewChangePlanFilePath(issue)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,21 +23,21 @@ func pathValues(paths []WorkspacePath) []string {
 	return values
 }
 
-func TestNewChangePlanFileはissueの宣言ファイルをplansに置く(t *testing.T) {
+func TestNewChangePlanFilePathはissueの宣言ファイルをplansに置く(t *testing.T) {
 	// Act
-	file, err := NewChangePlanFile("178")
+	file, err := NewChangePlanFilePath("178")
 
 	// Assert
-	if err != nil || file.Path.Value != ".paracell/plans/178.paths" {
-		t.Fatalf("NewChangePlanFile = %#v, %v", file, err)
+	if err != nil || file.Value != ".paracell/plans/178.paths" {
+		t.Fatalf("NewChangePlanFilePath = %#v, %v", file, err)
 	}
 }
 
-func TestNewChangePlanFileはファイル名にできないissueを拒否する(t *testing.T) {
+func TestNewChangePlanFilePathはファイル名にできないissueを拒否する(t *testing.T) {
 	for _, issue := range []string{"", "a/b", `a\b`, "..", "x..y"} {
 		t.Run(issue, func(t *testing.T) {
 			// Act
-			_, err := NewChangePlanFile(issue)
+			_, err := NewChangePlanFilePath(issue)
 
 			// Assert
 			if err == nil || !strings.Contains(err.Error(), "cannot name a change plan file") {
@@ -50,7 +50,7 @@ func TestNewChangePlanFileはファイル名にできないissueを拒否する(
 // Blank lines and comments are skipped; kind and path split on any spaces.
 func TestNewDeclaredChangePlanは空行とコメント行を無視して種類ごとにパスを読む(t *testing.T) {
 	// Arrange
-	file := mustChangePlanFile(t, "178")
+	file := mustChangePlanFilePath(t, "178")
 	content := "# #178 の宣言\n\nmodify internal/usecase/sync_cells.go\n  # indented comment\n\t\ncreate \t internal/domain/new.go\r\nmodify  b.go\n"
 
 	// Act
@@ -69,7 +69,7 @@ func TestNewDeclaredChangePlanは空行とコメント行を無視して種類�
 // The error tells where to write and how.
 func TestNewDeclaredChangePlanは宣言ファイルがなければ書くべきパスと書式を含むエラーにする(t *testing.T) {
 	// Act
-	_, err := NewDeclaredChangePlan(mustChangePlanFile(t, "7"), "", false)
+	_, err := NewDeclaredChangePlan(mustChangePlanFilePath(t, "7"), "", false)
 
 	// Assert
 	if err == nil || !strings.Contains(err.Error(), ".paracell/plans/7.paths") || !strings.Contains(err.Error(), "modify internal/") || !strings.Contains(err.Error(), "create internal/") {
@@ -84,7 +84,7 @@ func TestNewDeclaredChangePlanは書式の誤りをファイルのパスと行�
 	content := "modify a.go\nb.go\nrename c.go\ncreate\n# fine\nmodify   \ncreate /abs.go\n"
 
 	// Act
-	plan, err := NewDeclaredChangePlan(mustChangePlanFile(t, "1"), content, true)
+	plan, err := NewDeclaredChangePlan(mustChangePlanFilePath(t, "1"), content, true)
 
 	// Assert
 	if err == nil {
@@ -113,7 +113,7 @@ func TestNewDeclaredChangePlanは書式の誤りをファイルのパスと行�
 // NewChangePlan rejects; the error names the file.
 func TestNewDeclaredChangePlanは宣言のないファイルをファイルのパスつきで拒否する(t *testing.T) {
 	// Act
-	_, err := NewDeclaredChangePlan(mustChangePlanFile(t, "9"), "# only a comment\n\n", true)
+	_, err := NewDeclaredChangePlan(mustChangePlanFilePath(t, "9"), "# only a comment\n\n", true)
 
 	// Assert
 	if err == nil || !strings.HasPrefix(err.Error(), ".paracell/plans/9.paths: ") {
