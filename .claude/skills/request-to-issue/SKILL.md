@@ -37,6 +37,12 @@ Do not use this when the user already has a complete issue body and only wants i
 - The GitHub issue body must contain enough design, implementation direction, and acceptance criteria that work can proceed without separate `.md` documents.
 - The issue title and body must follow the existing `takt-plan-to-issue` template rather than inventing a new structure.
 - The issue body should be written in Japanese unless the user explicitly asks for another language.
+- When the change adds, changes, or removes classes, the issue body has a `## クラスの変更` section before `## 範囲` with:
+  - a table of the classes it adds, with their kind (aggregate root, entity, value, factory, domain service), what they hold, and their operations;
+  - a table of the classes it changes, with what they are before and after;
+  - a table of the classes it removes, with the reason;
+  - Mermaid class diagrams of the affected classes before and after.
+- When the change alters how the system behaves, the issue body has a `## 振る舞いの変化` section with Mermaid flowcharts of the flow before and after, naming the classes and operations each step uses.
 
 ## GitHub Issue Creation
 
