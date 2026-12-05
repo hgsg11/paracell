@@ -6,10 +6,11 @@ How to implement and test the spec. Edit freely.
    touch, the call chain from entry point to storage, the existing tests for
    that area, and the conventions of the surrounding code.
 2. Implement every acceptance criterion and nothing else. Follow the rules
-   first: CLAUDE.md, the linters, and the design rules in step 5. Follow the
-   nearby code's conventions only where no rule applies, and do not copy a
-   pattern from it that breaks a rule. Do not add unrequested dependencies,
-   abstractions, fallbacks, or unrelated cleanup.
+   first: CLAUDE.md, the rule files in `.claude/rules/`, the linters, and
+   the design rules in step 5. Follow the nearby code's conventions only
+   where no rule applies, and do not copy a pattern from it that breaks a
+   rule. Do not add unrequested dependencies, abstractions, fallbacks, or
+   unrelated cleanup.
 3. Keep existing code working:
    - Preserve public signatures; add new parameters as optional with
      backward-compatible defaults.

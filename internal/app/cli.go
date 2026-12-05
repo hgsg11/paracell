@@ -148,7 +148,7 @@ const usage = "usage: paracell [init|fork|queue|planned|dequeue|sync|annotate|ls
 
 const (
 	forkUsage     = "usage: paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>]"
-	queueUsage    = "usage: paracell queue <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>] [--modify <path>]... [--create <path>]..."
+	queueUsage    = "usage: paracell queue <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>]"
 	annotateUsage = "usage: paracell annotate <cell> --note <note>"
 	reviewUsage   = "usage: paracell review [--title <title> --body-file <file>]"
 	mergeUsage    = "usage: paracell merge <cell> [--squash|--rebase]"
@@ -169,9 +169,6 @@ type Command struct {
 	Note     *string
 	Cell     string
 	Force    bool
-	// Modify and Create are the paths declared by queue.
-	Modify []string
-	Create []string
 	// PathPrefix filters the paths listed by planned.
 	PathPrefix string
 	// Title and BodyFile open the pull requests on the first review.
@@ -375,8 +372,8 @@ func parseMergeCommand(args []string) (Command, error) {
 	return cmd, nil
 }
 
-// parseQueueCommand reads the fork options once each and --modify and --create
-// any number of times.
+// parseQueueCommand reads the fork options once each. The paths come from
+// the declaration file, not from the arguments.
 func parseQueueCommand(args []string) (Command, error) {
 	if len(args) < 4 || args[1] == "" || (len(args)-2)%2 != 0 {
 		return Command{}, errors.New(queueUsage)
@@ -385,12 +382,10 @@ func parseQueueCommand(args []string) (Command, error) {
 	seen := map[string]bool{}
 	for i := 2; i < len(args); i += 2 {
 		option, value := args[i], args[i+1]
-		if option != "--modify" && option != "--create" {
-			if seen[option] {
-				return Command{}, errors.New(queueUsage)
-			}
-			seen[option] = true
+		if seen[option] {
+			return Command{}, errors.New(queueUsage)
 		}
+		seen[option] = true
 		switch option {
 		case "--template":
 			if value == "" {
@@ -407,15 +402,11 @@ func parseQueueCommand(args []string) (Command, error) {
 		case "--note":
 			note := value
 			cmd.Note = &note
-		case "--modify":
-			cmd.Modify = append(cmd.Modify, value)
-		case "--create":
-			cmd.Create = append(cmd.Create, value)
 		default:
 			return Command{}, errors.New(queueUsage)
 		}
 	}
-	if cmd.Template == "" || len(cmd.Modify)+len(cmd.Create) == 0 {
+	if cmd.Template == "" {
 		return Command{}, errors.New(queueUsage)
 	}
 	return cmd, nil
@@ -490,7 +481,6 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		}
 		result, err := uc.Execute(ctx, usecase.EnqueueCellInput{
 			Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command, Note: cmd.Note,
-			Modify: cmd.Modify, Create: cmd.Create,
 		})
 		if err != nil {
 			return err

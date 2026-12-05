@@ -10,6 +10,8 @@ name the invalid state or wrong result the finding allows. Personal
 preference is not a finding. Speculative abstractions, duplicated code, and
 hidden failures belong to the AI slop review; do not report them here.
 
+- **Repository rules**: the change breaks a rule in a file under
+  `.claude/rules/`. Name the rule and the file.
 - **Invalid instances**: a constructor or factory accepts values that break
   a business rule, so an invalid object can exist.
 - **Broken invariants**: an operation that changes state can leave the

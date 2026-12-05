@@ -11,7 +11,7 @@ import (
 
 func enqueueTest(t *testing.T, q *queue.Queue, id, issue string, modify []string, create []string) queue.QueueEntry {
 	t.Helper()
-	entry, err := q.Enqueue(id, issue, cell.CellNameOf, planOf(t, modify, create), queue.ForkRequest{Template: "feat"}, queue.NewExistingPaths(nil))
+	entry, err := q.Enqueue(id, issue, planOf(t, modify, create), queue.ForkRequest{Template: "feat"}, queue.NewExistingPaths(nil))
 	if err != nil {
 		t.Fatal(err)
 	}

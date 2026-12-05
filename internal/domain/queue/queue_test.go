@@ -2,7 +2,6 @@ package queue
 
 import (
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,25 +11,9 @@ import (
 
 var testForkRequest = ForkRequest{Template: "feat"}
 
-// testCellNameOf stands in for the cell naming rule: "#1" and "1" fork into the
-// same Cell.
-func testCellNameOf(issue string) string {
-	return strings.TrimPrefix(issue, "#")
-}
-
-// testNoteRule stands in for the CellGroup note rule: it trims the note and
-// rejects one longer than 5 bytes.
-func testNoteRule(note string) (string, error) {
-	note = strings.TrimSpace(note)
-	if len(note) > 5 {
-		return "", fmt.Errorf("note %q is too long", note)
-	}
-	return note, nil
-}
-
 func enqueueTest(t *testing.T, queue *Queue, id, issue string, modify []string, create []string, existing ...string) QueueEntry {
 	t.Helper()
-	entry, err := queue.Enqueue(id, issue, testCellNameOf, planOf(t, modify, create), testForkRequest, existingOf(t, existing...))
+	entry, err := queue.Enqueue(id, issue, planOf(t, modify, create), testForkRequest, existingOf(t, existing...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +72,7 @@ func TestQueueEnqueueのmodifyはディスクか未完了のcreateにあれば�
 	queue := NewQueue()
 	enqueueTest(t, &queue, "e1", "1", nil, []string{"new.go"})
 	enqueueTest(t, &queue, "e2", "2", []string{"new.go", "disk.go"}, nil, "disk.go")
-	if _, err := queue.Enqueue("e3", "3", testCellNameOf, planOf(t, []string{"missing.go"}, nil), testForkRequest, existingOf(t)); err == nil {
+	if _, err := queue.Enqueue("e3", "3", planOf(t, []string{"missing.go"}, nil), testForkRequest, existingOf(t)); err == nil {
 		t.Fatal("modify of a missing path accepted")
 	}
 }
@@ -97,10 +80,10 @@ func TestQueueEnqueueのmodifyはディスクか未完了のcreateにあれば�
 func TestQueueEnqueueのcreateはディスクにも未完了のcreateにもなければ通る(t *testing.T) {
 	queue := NewQueue()
 	enqueueTest(t, &queue, "e1", "1", nil, []string{"new.go"})
-	if _, err := queue.Enqueue("e2", "2", testCellNameOf, planOf(t, nil, []string{"disk.go"}), testForkRequest, existingOf(t, "disk.go")); err == nil {
+	if _, err := queue.Enqueue("e2", "2", planOf(t, nil, []string{"disk.go"}), testForkRequest, existingOf(t, "disk.go")); err == nil {
 		t.Fatal("create of a path on disk accepted")
 	}
-	if _, err := queue.Enqueue("e3", "3", testCellNameOf, planOf(t, nil, []string{"new.go"}), testForkRequest, existingOf(t)); err == nil {
+	if _, err := queue.Enqueue("e3", "3", planOf(t, nil, []string{"new.go"}), testForkRequest, existingOf(t)); err == nil {
 		t.Fatal("create of a path another entry creates accepted")
 	}
 }
@@ -108,7 +91,7 @@ func TestQueueEnqueueのcreateはディスクにも未完了のcreateにもな�
 func TestQueueEnqueueは違反をまとめて1つのエラーで返す(t *testing.T) {
 	queue := NewQueue()
 	enqueueTest(t, &queue, "e1", "1", nil, []string{"queued.go"})
-	_, err := queue.Enqueue("e2", "2", testCellNameOf, planOf(t, []string{"missing.go"}, []string{"disk.go", "queued.go"}), testForkRequest, existingOf(t, "disk.go"))
+	_, err := queue.Enqueue("e2", "2", planOf(t, []string{"missing.go"}, []string{"disk.go", "queued.go"}), testForkRequest, existingOf(t, "disk.go"))
 	if err == nil {
 		t.Fatal("invalid entry accepted")
 	}
@@ -125,67 +108,30 @@ func TestQueueEnqueueは違反をまとめて1つのエラーで返す(t *testin
 func TestQueueEnqueueは同じissueとIDを拒否する(t *testing.T) {
 	queue := NewQueue()
 	enqueueTest(t, &queue, "e1", "1", nil, []string{"a.go"})
-	if _, err := queue.Enqueue("e2", "1", testCellNameOf, planOf(t, nil, []string{"b.go"}), testForkRequest, existingOf(t)); err == nil {
+	if _, err := queue.Enqueue("e2", "1", planOf(t, nil, []string{"b.go"}), testForkRequest, existingOf(t)); err == nil {
 		t.Fatal("same issue accepted")
 	}
-	if _, err := queue.Enqueue("e1", "2", testCellNameOf, planOf(t, nil, []string{"b.go"}), testForkRequest, existingOf(t)); err == nil {
+	if _, err := queue.Enqueue("e1", "2", planOf(t, nil, []string{"b.go"}), testForkRequest, existingOf(t)); err == nil {
 		t.Fatal("same id accepted")
 	}
-	if _, err := queue.Enqueue("e3", "", testCellNameOf, planOf(t, nil, []string{"b.go"}), testForkRequest, existingOf(t)); err == nil {
+	if _, err := queue.Enqueue("e3", "", planOf(t, nil, []string{"b.go"}), testForkRequest, existingOf(t)); err == nil {
 		t.Fatal("empty issue accepted")
 	}
-	if _, err := queue.Enqueue("e3", "3", testCellNameOf, planOf(t, nil, []string{"b.go"}), ForkRequest{}, existingOf(t)); err == nil {
+	if _, err := queue.Enqueue("e3", "3", planOf(t, nil, []string{"b.go"}), ForkRequest{}, existingOf(t)); err == nil {
 		t.Fatal("empty fork request accepted")
 	}
 }
 
-func TestQueueEnqueueは同じCell名になる別のissueを拒否してQueueを変えない(t *testing.T) {
-	// Arrange
-	queue := NewQueue()
-	enqueueTest(t, &queue, "e1", "1", nil, []string{"a.go"})
-
-	// Act
-	_, err := queue.Enqueue("e2", "#1", testCellNameOf, planOf(t, nil, []string{"b.go"}), testForkRequest, existingOf(t))
-
-	// Assert
-	if err == nil || !strings.Contains(err.Error(), `queue entry with cell name "1" already exists`) {
-		t.Fatalf("err = %v, want the cell name error", err)
-	}
-	if got := issuesOf(queue.Entries); !reflect.DeepEqual(got, []string{"1"}) {
-		t.Fatalf("entries = %#v", got)
-	}
-}
-
-func TestQueueEnqueueは同じissueをCell名より先にissueの重複として拒否する(t *testing.T) {
-	// Arrange
-	queue := NewQueue()
-	enqueueTest(t, &queue, "e1", "1", nil, []string{"a.go"})
-
-	// Act
-	_, err := queue.Enqueue("e2", "1", testCellNameOf, planOf(t, nil, []string{"b.go"}), testForkRequest, existingOf(t))
-
-	// Assert
-	if err == nil || !strings.Contains(err.Error(), `queue entry for issue "1" already exists`) {
-		t.Fatalf("err = %v, want the issue error", err)
-	}
-}
-
-func TestNewForkRequestはTemplateを必須にしNoteをNoteRuleで正規化する(t *testing.T) {
-	request, err := NewForkRequest("feat", "fix", "run", " n ", testNoteRule)
+func TestNewForkRequestはTemplateを必須にし値をそのまま持つ(t *testing.T) {
+	request, err := NewForkRequest("feat", "fix", "run", "n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if request != (ForkRequest{Template: "feat", Prefix: "fix", Command: "run", Note: "n"}) {
 		t.Fatalf("request = %#v", request)
 	}
-	if request, err := NewForkRequest("feat", "", "", "", testNoteRule); err != nil || request.Note != "" {
-		t.Fatalf("empty note: request = %#v, err = %v", request, err)
-	}
-	if _, err := NewForkRequest("", "", "", "", testNoteRule); err == nil {
+	if _, err := NewForkRequest("", "", "", ""); err == nil {
 		t.Fatal("empty template accepted")
-	}
-	if _, err := NewForkRequest("feat", "", "", "too long", testNoteRule); err == nil {
-		t.Fatal("note rejected by the rule accepted")
 	}
 }
 
@@ -236,9 +182,9 @@ func TestQueueBlockersは先に入った重なるエントリをSequence順に�
 func TestQueueFactoryRestoreは保存値からQueueを戻し不正な値を拒否する(t *testing.T) {
 	raw := []RestoredQueueEntry{
 		{ID: "e2", Issue: "2", Modify: []string{"a.go"}, Template: "feat", Sequence: 5},
-		{ID: "e1", Issue: "1", Create: []string{"a.go"}, Template: "feat", Prefix: "fix", Command: "run", Note: " note ", Sequence: 3},
+		{ID: "e1", Issue: "1", Create: []string{"a.go"}, Template: "feat", Prefix: "fix", Command: "run", Note: "note", Sequence: 3},
 	}
-	queue, err := QueueFactory{}.Restore(raw, testNoteRule)
+	queue, err := QueueFactory{}.Restore(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,11 +200,10 @@ func TestQueueFactoryRestoreは保存値からQueueを戻し不正な値を拒�
 		"bad path":    {ID: "e3", Issue: "3", Create: []string{"../b.go"}, Template: "feat", Sequence: 9},
 		"no paths":    {ID: "e3", Issue: "3", Template: "feat", Sequence: 9},
 		"no template": {ID: "e3", Issue: "3", Create: []string{"b.go"}, Sequence: 9},
-		"long note":   {ID: "e3", Issue: "3", Create: []string{"b.go"}, Template: "feat", Note: "too long", Sequence: 9},
 	}
 	for name, entry := range bad {
 		t.Run(name, func(t *testing.T) {
-			if _, err := (QueueFactory{}).Restore(append(append([]RestoredQueueEntry(nil), raw...), entry), testNoteRule); err == nil {
+			if _, err := (QueueFactory{}).Restore(append(append([]RestoredQueueEntry(nil), raw...), entry)); err == nil {
 				t.Fatalf("%s accepted", name)
 			}
 		})

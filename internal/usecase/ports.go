@@ -166,6 +166,9 @@ type WorkspaceFilePort interface {
 	// ExistingPaths returns the paths that exist on disk as files. A directory
 	// counts as missing.
 	ExistingPaths(ctx context.Context, paths []queue.WorkspacePath) (queue.ExistingPaths, error)
+	// ReadFile returns the content of the file at path as is, and whether it
+	// exists. A missing file is not an error.
+	ReadFile(ctx context.Context, path queue.WorkspacePath) (content string, exists bool, err error)
 }
 
 type ContainerPort interface {

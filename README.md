@@ -101,14 +101,24 @@ paracell: push → PR を作成 → Review を保存 → in_review → 次のイ
 
 ### キュー: 同じファイルを触る Cell を順番に動かす
 
-並べて動かす Cell どうしが同じファイルを変えると、あとで git のコンフリクトになります。`paracell queue` は、変更予定のファイルを宣言して Cell をキューに入れます。Cell を作る（fork する）のは `paracell sync` だけで、ほかの未完了の Cell とぶつからないエントリを作り、ぶつかるエントリは先行する Cell が merge 済み・中止になるまで待たせます。
+並べて動かす Cell どうしが同じファイルを変えると、あとで git のコンフリクトになります。`paracell queue` は、`.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読んで Cell をキューに入れます。Cell を作る（fork する）のは `paracell sync` だけで、ほかの未完了の Cell とぶつからないエントリを作り、ぶつかるエントリは先行する Cell が merge 済み・中止になるまで待たせます。
+
+宣言ファイルは 1 行に 1 パスで、種類（`modify` / `create`）とパスを空白で区切って書きます。空行と `#` で始まる行は無視します。
+
+```text
+# .paracell/plans/201.paths（既存のファイルを変える。削除も modify）
+modify internal/app/cli.go
+
+# .paracell/plans/202.paths（新しいファイルも作る）
+modify internal/app/cli.go
+create internal/app/queue.go
+```
 
 ```sh
-# 既存のファイルを変える（削除も --modify）
-paracell queue 201 --template self --modify internal/app/cli.go
+paracell queue 201 --template self
 # => ready 201 (paracell sync starts it)
-# 新しいファイルを作る。201 と internal/app/cli.go が重なるので待つ
-paracell queue 202 --template self --modify internal/app/cli.go --create internal/app/queue.go
+# 201 と internal/app/cli.go が重なるので待つ
+paracell queue 202 --template self
 # => waiting 202 for 201
 paracell sync                   # 201 を開始する
 paracell planned internal/      # 未完了のエントリが宣言しているパスを引く
@@ -118,7 +128,7 @@ paracell sync                   # merged の 201 を clean し、202 を開始�
 
 | ルール | 内容 |
 | --- | --- |
-| 宣言 | `--modify`（既存のファイル。削除もここ）と `--create`（新しいファイル）を、それぞれ何度でも書ける。パスはワークスペース（`paracell.yaml` のあるディレクトリ）からの相対パスで、ファイルだけ。絶対パス・`..`・末尾 `/`・glob はエラー。rename は扱わない |
+| 宣言 | ワークスペースの `.paracell/plans/<issue>.paths` に、`modify <path>`（既存のファイル。削除もここ）と `create <path>`（新しいファイル）を 1 行に 1 つずつ、1 つ以上書く。ファイルがない・宣言が 1 つもない・種類が `modify` / `create` 以外・パスがない行があるとエラー（行番号つき）で、何も登録しない。paracell はこのファイルを読むだけで、作成も削除もしない。パスはワークスペース（`paracell.yaml` のあるディレクトリ）からの相対パスで、ファイルだけ。絶対パス・`..`・末尾 `/`・glob はエラー。rename は扱わない |
 | 衝突 | 宣言したパスが 1 つでも重なれば衝突。後から入ったエントリが、先に入った未完了のエントリの後ろに並ぶ |
 | modify の検証 | ディスクにある、または未完了のエントリが create と宣言している。どちらでもなければエラー |
 | create の検証 | ディスクにも、未完了のエントリの create にもない。あればエラー |
@@ -128,7 +138,7 @@ paracell sync                   # merged の 201 を clean し、202 を開始�
 | 対象外 | `fork` で直接作った Cell はキューの判定に入らない。`fork` の動きは変わらない |
 
 - 開始の fork が途中で失敗した Cell は `failed` で残り、エントリは実行中のまま後ろを待たせます。`paracell abandon` してから入れ直してください。Cell を作る前に失敗したエントリは待ちのまま残り、次の `sync` がやり直します
-- 宣言を直すときは `dequeue` して入れ直します
+- 宣言を直すときは宣言ファイルを直し、`dequeue` して入れ直します
 - `paracell ls` と TUI は、待ちのエントリと待っている相手も表示します
 
 #### `paracell sync`
@@ -420,7 +430,7 @@ continuum が tmux server 起動時に通常の resurrect 復元を行います�
 ```text
 paracell init
 paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>]
-paracell queue <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>] [--modify <path>]... [--create <path>]...
+paracell queue <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>]
 paracell planned [prefix]
 paracell dequeue <issue>
 paracell sync
@@ -442,7 +452,7 @@ paracell --version
 
 - `init`: `paracell.yaml`（なければ）と `.paracell/state.db` を用意し、`.claude/settings.json` に Claude Code の `pending` / `ready` hook と、Cell の Claude が確認なしで実行できるよう `permissions.allow` の `Bash(paracell review:*)` / `Bash(paracell implement:*)` を入れる（既存の内容は残し、あれば足さない）
 - `fork`: issue 用の cell を作る。`--command` で template に渡す初期命令、`--note` で表示用の短い説明を指定できる。option の順序は任意
-- `queue`: 変更予定のファイルを宣言して cell をキューに入れる（開始はしない）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell sync starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。fork と同じ option に加えて、`--modify` / `--create` を 1 つ以上、何度でも書ける
+- `queue`: `.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読んで cell をキューに入れる（開始はしない）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell sync starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。option は fork と同じ。宣言はコマンドの引数では渡せず、宣言ファイルからだけ読む
 - `planned`: 未完了のエントリが宣言しているパスを `KIND`・`PATH`・`ISSUE`・`NOTE` で一覧する。`prefix` を渡すとパスの前方一致で絞り込む
 - `dequeue`: 待ちのエントリを取り消す。実行中のエントリにはエラーになる
 - `sync`: PR の状態を Cell の進み具合に反映し、`merged` の Cell を clean して、ブロッカーのない待ちのエントリを開始する。`abandoned` の Cell は残すので、人が確認して `paracell clean` する（[`paracell sync`](#paracell-sync)）。キューのエントリを fork するのはこのコマンドだけ
