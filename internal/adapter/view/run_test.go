@@ -138,6 +138,8 @@ func TestRunはmを2回押すとmerge済みにする(t *testing.T) {
 		noCellAction,
 		func(name string) error {
 			merged = append(merged, name)
+			cells = []query.CellView{viewTestCell("cell-1", "123", "default")}
+			cells[0].Progress, cells[0].Finished = "merged", true
 			return nil
 		},
 		func(name string) error {

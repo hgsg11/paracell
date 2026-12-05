@@ -11,6 +11,7 @@ const (
 	statusPending  = "pending"
 	statusReady    = "ready"
 	creationFailed = "failed"
+	maxTitleWidth  = 40
 )
 
 func FormatCellList(cells []query.CellView) string {
@@ -36,7 +37,7 @@ func FormatCellList(cells []query.CellView) string {
 			lastError = singleLine(cell.LastError, 120)
 		}
 		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			cell.Label, cell.Template, cell.CreationStatus, status, progress, pullRequests, failedStage, lastError)
+			singleLine(cell.Label, maxTitleWidth), cell.Template, cell.CreationStatus, status, progress, pullRequests, failedStage, lastError)
 	}
 	return b.String()
 }

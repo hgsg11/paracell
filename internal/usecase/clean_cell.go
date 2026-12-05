@@ -7,6 +7,7 @@ import (
 
 	"github.com/hgsg11/paracell/internal/domain"
 	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/service"
 )
 
 type CleanCellInput struct {
@@ -38,11 +39,11 @@ func (u CleanCellUseCase) Execute(ctx context.Context, input CleanCellInput) err
 	if err != nil {
 		return err
 	}
-	if err := commander.EnsureCanBeCleaned(); err != nil {
+	if err := service.EnsureCellCleanableService(group, cells.Tickets); err != nil {
 		return err
 	}
-	if input.BySync && !commander.IsCleanedBySync() {
-		return fmt.Errorf("cell %q is not cleaned by sync (progress: %s)", input.Cell, commander.Progress)
+	if input.BySync && !service.IsCleanedBySyncService(group, cells.Tickets) {
+		return fmt.Errorf("cell %q is not cleaned by sync: its ticket is not merged", input.Cell)
 	}
 	drivers := group.ResourceDrivers(commander.Workspace.Driver)
 	workspace, err := u.WorkspaceFactory.Workspace(drivers.Workspace)
@@ -65,9 +66,6 @@ func (u CleanCellUseCase) Execute(ctx context.Context, input CleanCellInput) err
 	if err := ignoreNotFound(containers.CleanContainers(ctx, containerResources)); err != nil {
 		return err
 	}
-	// Nested worktrees go first. The Cell directory, with the copied workspace
-	// files, is removed only after every worktree is gone, so a worktree that
-	// failed to be removed keeps its work.
 	sources := cell.BuildSourceResourcesService(group, targets)
 	for i := len(sources) - 1; i >= 0; i-- {
 		if err := ignoreNotFound(source.CleanSource(ctx, sources[i])); err != nil {
@@ -104,12 +102,9 @@ func (u CleanCellUseCase) Execute(ctx context.Context, input CleanCellInput) err
 				remainingDependencies = append(remainingDependencies, dependency)
 			}
 		}
-		next := NewCellSet(groups, commanders, remainingTargets, remainingDependencies)
-		next.Queue = latest.Queue
-		// Keep the Reviews of the other Cells: a Review missing from next is deleted.
-		next.Reviews = latest.Reviews
-		next.removeReview(group.ID)
-		return next, nil
+		latest.Groups, latest.Commanders, latest.Targets, latest.Dependencies = groups, commanders, remainingTargets, remainingDependencies
+		latest.removeReview(group.TicketID)
+		return latest, nil
 	})
 }
 

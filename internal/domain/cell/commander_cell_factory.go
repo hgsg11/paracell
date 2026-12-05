@@ -15,9 +15,7 @@ type RestoredWorkspaceWindow struct {
 // CommanderCellFactory rebuilds persisted CommanderCells from raw values.
 type CommanderCellFactory struct{}
 
-// Restore validates the raw persisted values and rebuilds a CommanderCell. It is
-// the only place that sets CommanderCell.Version.
-func (CommanderCellFactory) Restore(id, cellGroupID, workspaceDriver string, windows []RestoredWorkspaceWindow, status string, progress string, version uint64) (CommanderCell, error) {
+func (CommanderCellFactory) Restore(id, cellGroupID, workspaceDriver string, windows []RestoredWorkspaceWindow, status string, version uint64) (CommanderCell, error) {
 	driver, err := template.NewWorkspaceDriverType(workspaceDriver)
 	if err != nil {
 		return CommanderCell{}, err
@@ -34,10 +32,6 @@ func (CommanderCellFactory) Restore(id, cellGroupID, workspaceDriver string, win
 	if err != nil {
 		return CommanderCell{}, err
 	}
-	validatedProgress, err := NewCellProgress(progress)
-	if err != nil {
-		return CommanderCell{}, err
-	}
 	validatedVersion, err := NewCellVersion(version)
 	if err != nil {
 		return CommanderCell{}, fmt.Errorf("restore CommanderCell %q: %w", id, err)
@@ -46,6 +40,6 @@ func (CommanderCellFactory) Restore(id, cellGroupID, workspaceDriver string, win
 	if err != nil {
 		return CommanderCell{}, err
 	}
-	cell.Status, cell.Progress, cell.Version = validatedStatus, validatedProgress, validatedVersion
+	cell.Status, cell.Version = validatedStatus, validatedVersion
 	return cell, nil
 }

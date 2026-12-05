@@ -117,42 +117,6 @@ func TestEnterWorkspaceはTMUX外ならattachWorkspaceを使う(t *testing.T) {
 	}
 }
 
-func TestUpdateStatusLabelはNoteを優先しWorkspaceなしを識別する(t *testing.T) {
-	resource := cellWorkspaceResource("API実装中", nil)
-	runner := &fakeRunner{}
-	adapter := TmuxAdapter{Runner: runner}
-	if err := adapter.UpdateStatusLabel(context.Background(), resource); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		"tmux -L paracell-paracell-myapp has-session -t =paracell-myapp-123",
-		"tmux -L paracell-paracell-myapp set-option -t paracell-myapp-123 @paracell-status-label API実装中",
-	}
-	if !reflect.DeepEqual(runner.calls, want) {
-		t.Fatalf("calls = %#v, want %#v", runner.calls, want)
-	}
-
-	missingCall := "tmux -L paracell-paracell-myapp set-option -t paracell-myapp-123 @paracell-status-label API実装中"
-	runner = &fakeRunner{errors: map[string]error{missingCall: errors.New("can't find session: paracell-myapp-123")}}
-	err := (TmuxAdapter{Runner: runner}).UpdateStatusLabel(context.Background(), resource)
-	if !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("error = %v, want ErrNotFound", err)
-	}
-}
-
-func TestUpdateStatusLabelは既存window名から繰り返されたlabelを除く(t *testing.T) {
-	const target = "paracell-myapp-123"
-	runner := &fakeRunner{outputs: map[string]string{
-		"tmux -L paracell-paracell-myapp list-windows -t " + target + " -F #{window_id}\t#{window_name}": "%9\tnote:note:note:editor\n",
-	}}
-	if err := (TmuxAdapter{Runner: runner}).UpdateStatusLabel(context.Background(), cellWorkspaceResource("note", nil)); err != nil {
-		t.Fatalf("UpdateStatusLabelでエラーが返った: %v", err)
-	}
-	if !containsCall(runner.calls, "tmux -L paracell-paracell-myapp rename-window -t %9 editor") {
-		t.Fatalf("繰り返されたprefixを除くrenameがない: calls = %#v", runner.calls)
-	}
-}
-
 func TestPrepareWorkspaceはNoteをStatusLabelへ反映する(t *testing.T) {
 	for _, note := range []string{"API実装中", "root", ""} {
 		t.Run(note, func(t *testing.T) {
@@ -755,17 +719,6 @@ func TestCleanWorkspaceはどのserverにもなければnotFound扱いにする(
 	err := (TmuxAdapter{Runner: runner}).CleanWorkspace(context.Background(), namedWorkspaceResource("123", nil))
 	if !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("error = %v, want ErrNotFound", err)
-	}
-}
-
-func TestUpdateStatusLabelは専用serverにない既存cellをdefaultServerで更新する(t *testing.T) {
-	runner := legacyCellRunner()
-	if err := (TmuxAdapter{Runner: runner}).UpdateStatusLabel(context.Background(), cellWorkspaceResource("note", nil)); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{cellHasSession, legacyHasCell, "tmux set-option -t paracell-myapp-123 @paracell-status-label note"}
-	if !reflect.DeepEqual(runner.calls, want) {
-		t.Fatalf("calls = %#v, want %#v", runner.calls, want)
 	}
 }
 

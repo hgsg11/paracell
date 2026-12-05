@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/plan"
 )
 
 func TestExistingPathsはファイルだけをあるとしディレクトリと無いパスを除く(t *testing.T) {
@@ -22,9 +22,9 @@ func TestExistingPathsはファイルだけをあるとしディレクトリと�
 	if err := os.Symlink("missing-target", filepath.Join(root, "link.go")); err != nil {
 		t.Fatal(err)
 	}
-	var paths []queue.WorkspacePath
+	var paths []plan.WorkspacePath
 	for _, value := range []string{"file.go", "dir/nested.go", "dir", "missing.go", "file.go/child.go", "link.go"} {
-		path, err := queue.NewWorkspacePath(value)
+		path, err := plan.NewWorkspacePath(value)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestReadFileは内容をそのまま返しファイルを残す(t *testing.
 	if err := os.WriteFile(filepath.Join(root, ".paracell", "plans", "1.paths"), []byte("# c\nmodify a.go\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path, _ := queue.NewWorkspacePath(".paracell/plans/1.paths")
+	path, _ := plan.NewWorkspacePath(".paracell/plans/1.paths")
 
 	// Act
 	content, exists, err := NewFilesystemAdapter(root).ReadFile(context.Background(), path)
@@ -73,7 +73,7 @@ func TestReadFileは無いファイルをエラーにせず無いと返し何も
 			if err := os.WriteFile(filepath.Join(root, "file.go"), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			path, _ := queue.NewWorkspacePath(value)
+			path, _ := plan.NewWorkspacePath(value)
 
 			// Act
 			content, exists, err := NewFilesystemAdapter(root).ReadFile(context.Background(), path)

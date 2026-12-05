@@ -14,9 +14,7 @@ type ForkCellInput struct {
 	Template string
 	Prefix   string
 	Command  string
-	Note     *string
-	// QueueEntryID is the QueueEntry the Cell starts from; empty for a direct fork.
-	QueueEntryID string
+	TicketID string
 }
 
 type ForkCellUseCase struct {
@@ -58,14 +56,9 @@ func (u ForkCellUseCase) Execute(ctx context.Context, input ForkCellInput) (cell
 	if err := cell.EnsureCommanderCellUniqueService(current.Groups, input.Issue, name); err != nil {
 		return cell.CommanderCell{}, err
 	}
-	group, err := cell.NewCellGroup(u.IDs.NewID(), input.Issue, cfg.ProjectName, resolved.Name, cfg.SourceDriverType, cfg.ContainerDriverType, cfg.NotificationDriverType, input.QueueEntryID)
+	group, err := cell.NewCellGroup(u.IDs.NewID(), input.Issue, cfg.ProjectName, resolved.Name, cfg.SourceDriverType, cfg.ContainerDriverType, cfg.NotificationDriverType, input.TicketID)
 	if err != nil {
 		return cell.CommanderCell{}, err
-	}
-	if input.Note != nil {
-		if err := group.SetNote(*input.Note); err != nil {
-			return cell.CommanderCell{}, err
-		}
 	}
 	commander, targets, dependencies, err := cell.InstantiateCellsService(group, *resolved.Commander, resolved.Targets, resolved.Dependencies, cfg.WorkspaceDriverType, branchPrefix, commanderID, u.IDs)
 	if err != nil {
@@ -88,11 +81,16 @@ func (u ForkCellUseCase) Execute(ctx context.Context, input ForkCellInput) (cell
 		if err := cell.EnsureCommanderCellUniqueService(latest.Groups, input.Issue, name); err != nil {
 			return CellSet{}, err
 		}
-		next := NewCellSet(append(latest.Groups, group), append(latest.Commanders, commander), append(latest.Targets, targets...), append(latest.Dependencies, dependencies...))
-		next.Queue = latest.Queue
-		// Keep the Reviews of the other Cells: a Review missing from next is deleted.
-		next.Reviews = latest.Reviews
-		return next, nil
+		if input.TicketID != "" {
+			if err := startTicket(&latest, input.TicketID); err != nil {
+				return CellSet{}, err
+			}
+		}
+		latest.Groups = append(latest.Groups, group)
+		latest.Commanders = append(latest.Commanders, commander)
+		latest.Targets = append(latest.Targets, targets...)
+		latest.Dependencies = append(latest.Dependencies, dependencies...)
+		return latest, nil
 	}); err != nil {
 		return cell.CommanderCell{}, err
 	}
@@ -101,8 +99,6 @@ func (u ForkCellUseCase) Execute(ctx context.Context, input ForkCellInput) (cell
 		WorkspaceCopy: cfg.WorkspaceCopy, Group: &group, Commander: &commander, Targets: targets, Dependencies: dependencies,
 		ContainerTemplates: containerTemplates(resolved.Targets),
 	}
-	// The inserted CommanderCell received its first version from the state
-	// adapter; continue from the persisted snapshot so later saves compare it.
 	var cellSet CellSet
 	if err := runner.reload(ctx, &cellSet); err != nil {
 		return cell.CommanderCell{}, err

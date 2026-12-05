@@ -8,12 +8,13 @@ func TestFormatSyncResultは終端にしたCellと判断待ちと開始と失敗
 	}
 	got := FormatSyncResult(SyncResult{
 		Merged:    []string{"175"},
-		Abandoned: []string{"176"},
+		Excluded:  []string{"176"},
 		Undecided: []string{"174"},
+		Held:      []HeldCell{{Cell: "173", Reason: "issue 173 cannot be excluded"}},
 		Started:   []string{"177"},
 		Failed:    []FailedStart{{Issue: "178", Reason: "create source"}},
 	})
-	want := "merged 175\nabandoned 176\nundecided 174: PRs are partly merged and partly closed; run paracell merged 174 or paracell abandon 174\nstarted 177\nfailed 178: create source\n"
+	want := "merged 175\nexcluded 176\nundecided 174: PRs are partly merged and partly closed; run paracell merged 174 or paracell abandon 174\nundecided 173: PRs are closed but issue 173 cannot be excluded; a person decides\nstarted 177\nfailed 178: create source\n"
 	if got != want {
 		t.Fatalf("output = %q, want %q", got, want)
 	}

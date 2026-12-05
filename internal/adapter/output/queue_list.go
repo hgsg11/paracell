@@ -7,9 +7,6 @@ import (
 	"github.com/hgsg11/paracell/internal/query"
 )
 
-// FormatWaitingQueue lists the waiting entries and who they wait for. It
-// returns an empty string when nothing waits; running entries are Cells and
-// appear in the Cell list.
 func FormatWaitingQueue(entries []query.QueueView) string {
 	var b strings.Builder
 	for _, entry := range entries {
@@ -17,19 +14,18 @@ func FormatWaitingQueue(entries []query.QueueView) string {
 			continue
 		}
 		if b.Len() == 0 {
-			b.WriteString("WAITING\tNOTE\tBLOCKED_BY\n")
+			b.WriteString("WAITING\tTITLE\tBLOCKED_BY\n")
 		}
-		fmt.Fprintf(&b, "%s\t%s\t%s\n", entry.Issue, orDash(entry.Note), orDash(strings.Join(entry.BlockedBy, ",")))
+		fmt.Fprintf(&b, "%s\t%s\t%s\n", entry.Issue, singleLine(entry.Title, maxTitleWidth), orDash(strings.Join(entry.BlockedBy, ",")))
 	}
 	return b.String()
 }
 
-// FormatPlannedPaths lists the paths declared by unfinished entries.
 func FormatPlannedPaths(paths []query.PlannedPathView) string {
 	var b strings.Builder
-	b.WriteString("KIND\tPATH\tISSUE\tNOTE\n")
+	b.WriteString("KIND\tPATH\tISSUE\tTITLE\n")
 	for _, path := range paths {
-		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\n", path.Kind, path.Path, path.Issue, orDash(path.Note))
+		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\n", path.Kind, path.Path, path.Issue, singleLine(path.Title, maxTitleWidth))
 	}
 	return b.String()
 }

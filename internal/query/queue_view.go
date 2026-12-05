@@ -10,25 +10,20 @@ const (
 	PlannedPathCreate = "create"
 )
 
-// QueueView is one unfinished QueueEntry.
 type QueueView struct {
-	Issue string
-	Note  string
-	// State is "waiting" or "running".
-	State string
-	// BlockedBy lists the issues of the earlier entries this one overlaps.
+	Issue     string
+	Title     string
+	State     string
 	BlockedBy []string
 	Modify    []string
 	Create    []string
 }
 
-// PlannedPathView is one path declared by an unfinished QueueEntry.
 type PlannedPathView struct {
-	// Kind is "modify" or "create".
 	Kind  string
 	Path  string
 	Issue string
-	Note  string
+	Title string
 }
 
 // QueueViewQuery reads the Queue without changing it.

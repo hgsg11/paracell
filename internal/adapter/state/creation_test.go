@@ -138,10 +138,6 @@ func TestCellCreationPersistsAllStages(t *testing.T) {
 					t.Fatalf("rollback calls = %v", ports.calls)
 				}
 			}
-			// Both completed and failed groups remain cleanable through the normal use case.
-			if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) { return set, set.Commanders[0].MarkMerged() }); err != nil {
-				t.Fatal(err)
-			}
 			clean := usecase.CleanCellUseCase{Cells: adapter, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
 			if err := clean.Execute(ctx, usecase.CleanCellInput{Cell: "120"}); err != nil {
 				t.Fatal(err)

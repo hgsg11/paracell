@@ -20,8 +20,8 @@ AI agent を並行実行すると、同じファイル、同じcontainer名、�
 
 | Cell | 役割 |
 | --- | --- |
-| CellGroup | ID、Issue、Project、Template、Note、通知・Source・Container driver の共通情報 |
-| CommanderCell | CellGroup への参照、Workspace と `pending` / `ready`（稼働状況）、実装の進み具合（[進み具合](#進み具合)） |
+| CellGroup | ID、開発チケットへの参照（`TicketID`。`fork` で作った Cell にはない）、Issue、Project、Template、通知・Source・Container driver の共通情報 |
+| CommanderCell | CellGroup への参照、Workspace と `pending` / `ready`（稼働状況） |
 | TargetCell | CellGroupID と、Source、Container のいずれかまたは両方を持つ開発対象 |
 | DependencyCell | CellGroupID と Compose service から解決した Container 依存環境 |
 
@@ -46,7 +46,7 @@ docker logs -f paracell-gateway
 curl http://gateway.paracell.localhost/metrics
 ```
 
-CommanderCell を使い終えたら、merge 済みか中止にしてから、関連する TargetCell / DependencyCell の worktree、tmux workspace、container、network をまとめて片付けます。
+Cell を使い終えたら、開発チケットをマージ済みか実装対象外にしてから、関連する TargetCell / DependencyCell の worktree、tmux workspace、container、network をまとめて片付けます。
 
 ```sh
 paracell merged 123
@@ -55,22 +55,24 @@ paracell clean 123
 
 ### 進み具合
 
-CommanderCell は、AI agent の稼働状況（`pending` / `ready`）とは別の軸として、実装の進み具合を持ちます。
+作業の状態は Cell ではなく、`paracell queue` が登録する開発チケットが持ちます。Cell は実行開発環境を提供するだけで、AI agent の稼働状況（`pending` / `ready`）だけを持ちます。
 
-| 段階 | 値 | 意味 |
+| ステータス | 値 | 意味 |
 | --- | --- | --- |
-| 実装中 | `in_progress` | 作っている。レビューの指摘を直しているときもここ。Cell を作った直後の状態 |
+| 実装待機 | `waiting` | キューに入り、`paracell sync` が Cell を作るのを待っている |
+| 実装中 | `implementing` | Cell ができ、作っている。レビューの指摘を直しているときもここ |
 | レビュー中 | `in_review` | PR を出してレビューを待っている |
-| merge 済み | `merged` | base に入った |
-| 中止 | `abandoned` | merge せずにやめた |
+| マージ済み | `merged` | PR が merge された |
+| 実装対象外 | `excluded` | 取り消された、または PR が merge されずに close された |
 
 ```text
-実装中 ⇄ レビュー中 ──→ merge 済み（戻せない）
-   └──────────┴──────→ 中止（戻せない）
+実装待機 ──→ 実装中 ⇄ レビュー中 ──→ マージ済み（戻せない）
+   └────────────┴──────────┴──────→ 実装対象外（戻せない）
 ```
 
-- 許す遷移は図の矢印だけです。同じ段階への遷移や、merge 済み・中止からの遷移はエラーになります
-- `clean` できるのは merge 済みか中止の Cell だけです
+- 許す遷移は図の矢印だけです。同じステータスへの遷移や、マージ済み・実装対象外からの遷移はエラーになります。終わったチケットも消さずに残します
+- `clean` できるのは、チケットがマージ済みか実装対象外の Cell と、チケットのない（`fork` で作った）Cell だけです
+- `fork` で作った Cell はチケットを持たないので、`review` / `implement` / `merged` / `abandon` はエラーになります
 - `providers.review` を設定しない場合、PR の作成や merge は自動では検知しません。`paracell review` / `paracell implement` / `paracell merged` / `paracell abandon` か TUI で付けます
 - `providers.review: github` を設定すると、PR の作成から merge までを paracell が受け持ちます（[PR とレビュー](#pr-とレビュー)）
 
@@ -84,8 +86,8 @@ paracell: push → PR を作成 → Review を保存 → in_review → 次のイ
    ├─ 新しいレビュー・コメント → 内容の要約を出して終了 → Claude が起こされる
    │     Claude: paracell implement → 直す → commit → paracell review（2 回目以降は引数なし）
    ├─ 全部の PR に Approve が付き Request changes が残っていない → merge せず「人の merge 待ち」を返して終了
-   ├─ 全部の PR が merge された → merged にする → Review を消す → 終了
-   └─ 全部の PR が close された → abandoned にする → 同上
+   ├─ 全部の PR が merge された → チケットを merged にする → Plan と Review を外す → 終了
+   └─ 全部の PR が close された → チケットを excluded にする → 同上（後ろの Plan が依存していれば変えずに人の判断を待つ）
 （キューの後ろの開始は、次の paracell sync が行う）
 ```
 
@@ -94,14 +96,14 @@ paracell: push → PR を作成 → Review を保存 → in_review → 次のイ
 - 待っている間 Claude は動かず、トークンを使いません。paracell は 45 秒ごとに GitHub に問い合わせます。待つ時間に上限はありません
 - 届けたレビュー・コメントは二度届けません。Claude が直している間に来たものは、次の `paracell review` ですぐ返ります
 - Claude は PR にコメントを書きません（自分のコメントで自分を起こしてしまうため）。対応内容は commit メッセージに書きます
-- merge は人が判断して行います。待っている `paracell review` は、全部の PR が Approve されても merge しません。`paracell merge <cell>`（`--squash` / `--rebase` も可。既定は merge commit）は、まだ merge されていない PR だけを merge し、全部が merge 済みになったら `merged` にして Review を消します。何度実行しても結果は同じです。merge が失敗したら（必須のチェックが落ちているなど）エラーを返し、何も変えません
-- GitHub の画面で merge・close した場合は、待っている `paracell review` か、次の `paracell sync` が検知して `merged` / `abandoned` にします
+- merge は人が判断して行います。待っている `paracell review` は、全部の PR が Approve されても merge しません。`paracell merge <cell>`（`--squash` / `--rebase` も可。既定は merge commit）は、まだ merge されていない PR だけを merge し、全部が merge 済みになったらチケットを `merged` にして Plan と Review を外します。何度実行しても結果は同じです。merge が失敗したら（必須のチェックが落ちているなど）エラーを返し、何も変えません
+- GitHub の画面で merge・close した場合は、待っている `paracell review` か、次の `paracell sync` が検知してチケットを `merged` / `excluded` にします
 - 一部の PR が merge され、残りが close された場合は自動では決めません。`paracell ls` と TUI に警告が出るので、`paracell merged <cell>` か `paracell abandon <cell>` を選んでください。どちらでも Review は消えます
 - `paracell ls` は `PR` 列にレビュー中の PR 番号を出します
 
 ### キュー: 同じファイルを触る Cell を順番に動かす
 
-並べて動かす Cell どうしが同じファイルを変えると、あとで git のコンフリクトになります。`paracell queue` は、`.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読んで Cell をキューに入れます。Cell を作る（fork する）のは `paracell sync` だけで、ほかの未完了の Cell とぶつからないエントリを作り、ぶつかるエントリは先行する Cell が merge 済み・中止になるまで待たせます。
+並べて動かす Cell どうしが同じファイルを変えると、あとで git のコンフリクトになります。`paracell queue` は、`.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読み、開発チケット（実装待機）、そのチケットの Plan（変更予定のパスと順番）、Queue entry（Cell を作るときの template・prefix・command）を一度に登録します。どれかが弾かれたら何も残しません。Cell を作る（fork する）のは `paracell sync` だけで、前にある Plan とぶつからないチケットの Cell を作り、ぶつかるチケットは先行するチケットがマージ済み・実装対象外になって Plan が外れるまで待たせます。
 
 宣言ファイルは 1 行に 1 パスで、種類（`modify` / `create`）とパスを空白で区切って書きます。空行と `#` で始まる行は無視します。
 
@@ -115,47 +117,49 @@ create internal/app/queue.go
 ```
 
 ```sh
-paracell queue 201 --template self
+paracell queue 201 --title "CLI の出力を直す" --template self
 # => ready 201 (paracell sync starts it)
 # 201 と internal/app/cli.go が重なるので待つ
-paracell queue 202 --template self
+paracell queue 202 --title "queue コマンドを足す" --template self
 # => waiting 202 for 201
-paracell sync                   # 201 を開始する
-paracell planned internal/      # 未完了のエントリが宣言しているパスを引く
-paracell merged 201             # 201 のエントリが消える（GitHub で merge したなら sync が反映する）
-paracell sync                   # merged の 201 を clean し、202 を開始する
+paracell sync                   # 201 の Cell を作り、チケットを実装中にし、Queue entry を消す
+paracell planned internal/      # 未完了のチケットの Plan が宣言しているパスを引く
+paracell merged 201             # 201 をマージ済みにし、Plan を外す（GitHub で merge したなら sync が反映する）
+paracell sync                   # マージ済みの 201 を clean し、202 を開始する
 ```
 
 | ルール | 内容 |
 | --- | --- |
 | 宣言 | ワークスペースの `.paracell/plans/<issue>.paths` に、`modify <path>`（既存のファイル。削除もここ）と `create <path>`（新しいファイル）を 1 行に 1 つずつ、1 つ以上書く。ファイルがない・宣言が 1 つもない・種類が `modify` / `create` 以外・パスがない行があるとエラー（行番号つき）で、何も登録しない。paracell はこのファイルを読むだけで、作成も削除もしない。パスはワークスペース（`paracell.yaml` のあるディレクトリ）からの相対パスで、ファイルだけ。絶対パス・`..`・末尾 `/`・glob はエラー。rename は扱わない |
-| 衝突 | 宣言したパスが 1 つでも重なれば衝突。後から入ったエントリが、先に入った未完了のエントリの後ろに並ぶ |
-| modify の検証 | ディスクにある、または未完了のエントリが create と宣言している。どちらでもなければエラー |
-| create の検証 | ディスクにも、未完了のエントリの create にもない。あればエラー |
-| 検証のタイミング | キューに入れる時だけ。違反はまとめて 1 つのエラーで返す。存在しない template・prefix、同じ issue のエントリや Cell もここでエラーになる |
-| 開始 | `paracell sync` が、もう誰ともぶつからない待ちのエントリを入れた順に開始する。先行する Cell を `merged` / `abandon`（TUI の `m` `m` / `a` `a` も）にするとそのエントリが消え、次の `sync` で後ろが開始される |
-| 取り消し | 待ちのエントリは `paracell dequeue <issue>` で消せる。実行中（Cell になった）エントリは `merged` / `abandon` で終える |
-| 対象外 | `fork` で直接作った Cell はキューの判定に入らない。`fork` の動きは変わらない |
+| タイトル | `--title` は必須。空白を詰めて空でなく、制御文字や書式文字（ESC や bidi の上書きなど）を含まなければよく、長さの上限はない。`ls`・`planned`・TUI のラベルになり、長いものは省略して表示する |
+| 衝突 | 宣言したパスが 1 つでも重なれば衝突。後から入ったチケットが、先に入った未完了のチケットの後ろに並ぶ |
+| modify の検証 | ディスクにある、または前の Plan が create と宣言している。どちらでもなければエラー |
+| create の検証 | ディスクにも、ほかの Plan の create にもない。あればエラー |
+| 検証のタイミング | キューに入れる時だけ。違反はまとめて 1 つのエラーで返す。存在しない template・prefix、空のタイトル、同じ issue の終わっていないチケットや Cell もここでエラーになる |
+| 開始 | `paracell sync` が、前にぶつかる Plan が残っていない実装待機のチケットを入れた順に開始する。Queue entry の設定で Cell を作り、チケットを実装中にし、Queue entry を消す。先行するチケットを `merged` / `abandon`（TUI の `m` `m` / `a` `a` も）にするとその Plan が外れ、次の `sync` で後ろが開始される |
+| 取り消し | 実装待機のチケットは `paracell dequeue <issue>` で実装対象外にできる。実装中・レビュー中のチケットは `merged` / `abandon` で終える。自分の create したファイルを後ろの Plan が modify していると、`dequeue` / `abandon` は拒否して依存している issue を表示する（`merged` は外せる。作ったファイルはディスクにあるため） |
+| 対象外 | `fork` で直接作った Cell はチケットを持たず、キューの判定に入らない。`fork` の動きは変わらない |
 
-- 開始の fork が途中で失敗した Cell は `failed` で残り、エントリは実行中のまま後ろを待たせます。`paracell abandon` してから入れ直してください。Cell を作る前に失敗したエントリは待ちのまま残り、次の `sync` がやり直します
+- 開始の fork が途中で失敗した Cell は `failed` で残り、チケットは実装中のまま後ろを待たせます。`paracell abandon` してから入れ直してください。Cell を作る前に失敗したチケットは実装待機のまま残り、次の `sync` がやり直します
 - 宣言を直すときは宣言ファイルを直し、`dequeue` して入れ直します
-- `paracell ls` と TUI は、待ちのエントリと待っている相手も表示します
+- `paracell ls` と TUI は、待ちのチケットのタイトルと待っている相手も表示します
+- 既存の `.paracell/state.db` は移行しません。作り直してください
 
 #### `paracell sync`
 
-`paracell sync` は、キューのエントリを fork する唯一のコマンドです。手元で使うときは、`queue` の後や PR を merge・close した後に人が実行してください（常駐させて定期実行する使い方も想定しています）。
+`paracell sync` は、キューのチケットを開始する（fork する）唯一のコマンドです。手元で使うときは、`queue` の後や PR を merge・close した後に人が実行してください（常駐させて定期実行する使い方も想定しています）。
 
-1. `providers.review` があれば、Review のある Cell ごとに PR の状態を取得する
-   - 全部の PR が merge 済み → `merged` にする。全部が merge されずに close → `abandoned` にする。どちらも Review とエントリを消す
+1. `providers.review` があれば、Review のあるチケットごとに PR の状態を取得する
+   - 全部の PR が merge 済み → チケットを `merged` にし、Plan と Review を外す。全部が merge されずに close → チケットを `excluded` にし、Plan と Review を外す。ただし後ろの Plan が自分の create したファイルを modify していれば変えず、人の判断待ちとして出力する
    - open が残る・Approve 済み・merge と close の混在 → 何もしない（混在は人の判断待ちとして出力する）
-2. `merged` の Cell をすべて clean する（`paracell clean` と同じ処理）。この sync で `merged` にした Cell だけでなく、`paracell review` の待機・`merge`・`merged` で `merged` になった Cell も片付ける。`abandoned` の Cell は push していない作業が残っていることがあるので残す。人が確認して `paracell clean` してください
-3. ブロッカーのない待ちのエントリを、入れた順に fork する
-4. 結果を 1 行ずつ出す: `merged <cell>`、`abandoned <cell>`、`undecided <cell>: ...`、`cleaned <cell>`、`clean failed <cell>: <理由>`、`started <issue>`、`failed <issue>: <理由>`（何もなければ `nothing to sync`）
+2. チケットが `merged` の Cell をすべて clean する（`paracell clean` と同じ処理）。この sync で `merged` にしたチケットだけでなく、`paracell review` の待機・`merge`・`merged` で `merged` になったチケットの Cell も片付ける。`excluded` のチケットの Cell は push していない作業が残っていることがあるので残す。人が確認して `paracell clean` してください
+3. 前にぶつかる Plan のない実装待機のチケットを、入れた順に開始する（Cell を作り、実装中にし、Queue entry を消す）
+4. 結果を 1 行ずつ出す: `merged <cell>`、`excluded <cell>`、`undecided <cell>: ...`、`cleaned <cell>`、`clean failed <cell>: <理由>`、`started <issue>`、`failed <issue>: <理由>`（何もなければ `nothing to sync`）
 
 - `sync` は merge しません
-- 何度実行しても同じ結果になります。先に `paracell review` の待機や `merged` / `abandon` が終えた Cell の PR の状態は取得し直しません（`merged` の Cell は手順 2 で clean します）
-- 1 つの Cell の PR が取得できなくても、ほかの Cell とエントリの開始は続け、失敗は出力とエラーで報告します
-- 1 つの Cell の clean が失敗しても、ほかの Cell の clean とエントリの開始は続け、失敗は出力とエラーで報告します。その Cell は状態に残るので、次の `sync` がやり直します
+- 何度実行しても同じ結果になります。先に `paracell review` の待機や `merged` / `abandon` が終えたチケットの PR の状態は取得し直しません（`merged` のチケットの Cell は手順 2 で clean します）
+- 1 つの Cell の PR が取得できなくても、ほかの Cell とチケットの開始は続け、失敗は出力とエラーで報告します
+- 1 つの Cell の clean が失敗しても、ほかの Cell の clean とチケットの開始は続け、失敗は出力とエラーで報告します。その Cell は状態に残るので、次の `sync` がやり直します
 - clean するのは `sync` だけです。`paracell review` の待機・`merge`・`merged` は clean しません
 
 > **アップデート時の注意**: 以前の版は進み具合の代わりに `done`（true / false）を保存していました。古い記録は変換しないため、アップデート前に既存の Cell を `paracell clean` で片付けてください。
@@ -199,13 +203,6 @@ skill は `/paracell:paracell`、`/paracell:paracell-queue`、`/paracell:paracel
 paracell init
 paracell fork 123 --template self
 paracell
-```
-
-作業一式の用途を短く示したい場合は、fork 時または作成後に CellGroup 全体の note を設定できます。
-
-```sh
-paracell fork 123 --template self --note "PostgreSQL案"
-paracell annotate 123 --note "API実装中"
 ```
 
 `paracell init` は `paracell.yaml` と `.paracell/state.db` を用意します。既存の設定は上書きしません。生成される template は、このリポジトリ自身を worktree として 1 つ複製する `self` だけで、CommanderCell の `agent` window は `claude "{{.Command}}"` で起動します。`paracell fork 123 --template self --command "..."` で、`claude` に初期命令を渡して開始できます。template を編集して、作りたい cell の形を決めます。
@@ -345,9 +342,9 @@ Paracellが作成するDocker resource名は、networkが`paracell-<project>-<ce
 ## TUI
 
 ```text
-  CELL       TEMPLATE  PROGRESS STATUS
-> API実装中  feat      impl
-  456        fix       review   ..
+  CELL          TEMPLATE  PROGRESS STATUS
+> CLI の出力…   feat      impl
+  456           fix       review   ..
 
   go root
 ```
@@ -355,18 +352,18 @@ Paracellが作成するDocker resource名は、networkが`paracell-<project>-<ce
 - `j` / `k`: 移動
 - `tab`: cell 一覧と template 一覧のフォーカス切り替え
 - `l`: cell に入る
-- `m` `m`: merge 済みにする（戻せないので 2 回押して確認する）。レビュー中の PR がある Cell では `paracell merge` と同じく PR を merge する
-- `a` `a`: 中止にする（戻せないので 2 回押して確認する）
+- `m` `m`: チケットをマージ済みにする（戻せないので 2 回押して確認する）。レビュー中の PR がある Cell では `paracell merge` と同じく PR を merge する
+- `a` `a`: チケットを実装対象外にする（戻せないので 2 回押して確認する）
 - `d` `d`: clean
 - template 一覧で `y` `y`: issue 番号入力モード
 - issue 番号入力後 `enter`: fork
 - `q`: 閉じる
 
-進み具合は `impl`（実装中）、`review`（レビュー中）、`merged`（merge 済み）、`abandon`（中止）と表示します。merge 済み・中止の Cell で `m` や `a` を押すとエラーを表示します。`m` `m` / `a` `a` は `paracell merged` / `paracell abandon` と同じく、キューのエントリを消します（待ちのエントリは次の `paracell sync` が開始します）。
+ラベルはチケットのタイトル（長いものは省略する。チケットのない Cell は Cell 名）、進み具合はチケットのステータスで、`impl`（実装中）、`review`（レビュー中）、`merged`（マージ済み）、`exclude`（実装対象外）と表示します。マージ済み・実装対象外のチケットの Cell で `m` や `a` を押すとエラーを表示します。`m` `m` / `a` `a` は `paracell merged` / `paracell abandon` と同じく、チケットの Plan を外します（待ちのチケットは次の `paracell sync` が開始します）。
 
 レビュー中の Cell は行の末尾に PR 番号（`#180`）を表示します。PR の一部が merge、残りが close された Cell は `!#180,#181` と表示し、選ぶと `paracell merged` か `paracell abandon` を選ぶよう案内します。
 
-キューで待っているエントリは、cell 一覧の下に `<note か issue>  wait <待っている相手>` と表示します（選択はできません）。
+キューで待っているチケットは、cell 一覧の下に `<タイトル>  wait <待っている相手>` と表示します（選択はできません）。
 
 TUI から実行した Git、Docker、tmux などの標準出力・標準エラーと Paracell 自身のエラーは、画面下部の共通ログ領域へリアルタイム表示されます。長い行と複数行のエラーは画面幅で折り返され、表示は常に最新行へ追従します。
 
@@ -397,9 +394,9 @@ paracell の root / cell tmux session ではマウス操作が有効です。ド
 
 tmux session 名は、root が `<project>-root`、cell が `<project>-<issue>` です。
 
-root session は通常の（default）tmux server に作られ、`tmux ls` などの一覧に表示されます。cell session は project ごとの専用 tmux server（`tmux -L paracell-<project>`）に作られるため、通常の `tmux ls`、`prefix+s`、choose-tree には表示されません。cell の一覧は `tmux -L paracell-<project> ls` で確認できます。server をまたぐ移動（root → cell、cell → root）は、`detach-client -E` で同じ端末の client を付け替えるため tmux が入れ子になりません。cell → cell は従来どおり `switch-client` です。この変更より前に default server に作られた cell は、専用 server に見つからない場合に default server を探して、enter・clean・note 反映・ready 通知の対象にします（自動では移し替えません）。
+root session は通常の（default）tmux server に作られ、`tmux ls` などの一覧に表示されます。cell session は project ごとの専用 tmux server（`tmux -L paracell-<project>`）に作られるため、通常の `tmux ls`、`prefix+s`、choose-tree には表示されません。cell の一覧は `tmux -L paracell-<project> ls` で確認できます。server をまたぐ移動（root → cell、cell → root）は、`detach-client -E` で同じ端末の client を付け替えるため tmux が入れ子になりません。cell → cell は従来どおり `switch-client` です。この変更より前に default server に作られた cell は、専用 server に見つからない場合に default server を探して、enter・clean・ready 通知の対象にします（自動では移し替えません）。
 
-paracell が管理する tmux session では、ターミナルのタブタイトルを `<project>` に固定します。ステータスラインの左側は、root session が `root`、cell session が note（未設定なら `<issue>`）です。window 表示は root / cell session ともに window name のみです。cell session では左側の label に続けて `note window1 window2`（note 未設定なら `<issue> window1 window2`）と並び、各 window に label を繰り返しません。window name が現在の label（note、または note 未設定時の issue 番号）と `:` で始まる場合は、連続した重複 prefix をすべて除きます（例: `note:note:window1` は `window1`、`123:123:window1` は `window1`）。current / non-current window と起動後に追加した window に同じ形式を適用し、window flags は維持します。右側は tmux の既存表示を保ちながら時刻と日付を追加します。それ以外のステータスライン設定は tmux の現在の設定を引き継ぎます。note を更新すると、起動中の session へ即時反映されます。
+paracell が管理する tmux session では、ターミナルのタブタイトルを `<project>` に固定します。ステータスラインの左側は、root session が `root`、cell session が `<issue>` です。window 表示は root / cell session ともに window name のみです。cell session では左側の label に続けて `<issue> window1 window2` と並び、各 window に label を繰り返しません。window name が現在の label（issue 番号）と `:` で始まる場合は、連続した重複 prefix をすべて除きます（例: `123:123:window1` は `window1`）。current / non-current window と起動後に追加した window に同じ形式を適用し、window flags は維持します。右側は tmux の既存表示を保ちながら時刻と日付を追加します。それ以外のステータスライン設定は tmux の現在の設定を引き継ぎます。
 
 ### PC 再起動後に tmux session を復元する
 
@@ -429,12 +426,11 @@ continuum が tmux server 起動時に通常の resurrect 復元を行います�
 
 ```text
 paracell init
-paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>]
-paracell queue <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>]
+paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>]
+paracell queue <issue> --title <title> --template <template> [--prefix <prefix>] [--command <command>]
 paracell planned [prefix]
 paracell dequeue <issue>
 paracell sync
-paracell annotate <cell> --note <note>
 paracell view
 paracell ls
 paracell clean <cell> [--force]
@@ -451,22 +447,21 @@ paracell --version
 ```
 
 - `init`: `paracell.yaml`（なければ）と `.paracell/state.db` を用意し、`.claude/settings.json` に Claude Code の `pending` / `ready` hook と、Cell の Claude が確認なしで実行できるよう `permissions.allow` の `Bash(paracell review:*)` / `Bash(paracell implement:*)` を入れる（既存の内容は残し、あれば足さない）
-- `fork`: issue 用の cell を作る。`--command` で template に渡す初期命令、`--note` で表示用の短い説明を指定できる。option の順序は任意
-- `queue`: `.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読んで cell をキューに入れる（開始はしない）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell sync starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。option は fork と同じ。宣言はコマンドの引数では渡せず、宣言ファイルからだけ読む
-- `planned`: 未完了のエントリが宣言しているパスを `KIND`・`PATH`・`ISSUE`・`NOTE` で一覧する。`prefix` を渡すとパスの前方一致で絞り込む
-- `dequeue`: 待ちのエントリを取り消す。実行中のエントリにはエラーになる
-- `sync`: PR の状態を Cell の進み具合に反映し、`merged` の Cell を clean して、ブロッカーのない待ちのエントリを開始する。`abandoned` の Cell は残すので、人が確認して `paracell clean` する（[`paracell sync`](#paracell-sync)）。キューのエントリを fork するのはこのコマンドだけ
-- `annotate`: CommanderCell ID、CellGroup ID、Issue、Name のいずれかで指定し、CellGroup の note を設定・上書きする
+- `fork`: issue 用の cell を作る。`--command` で template に渡す初期命令を指定できる。option の順序は任意。開発チケットは作らない
+- `queue`: `.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読み、開発チケット（実装待機）・Plan・Queue entry を一度に登録する（開始はしない）。`--title` に issue のタイトルを渡す（必須）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell sync starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。そのほかの option は fork と同じ。宣言はコマンドの引数では渡せず、宣言ファイルからだけ読む
+- `planned`: 未完了のチケットの Plan が宣言しているパスを `KIND`・`PATH`・`ISSUE`・`TITLE` で一覧する。`prefix` を渡すとパスの前方一致で絞り込む
+- `dequeue`: 実装待機のチケットを実装対象外にし、Plan と Queue entry を外す。実装中・レビュー中のチケットや、後ろの Plan が依存しているチケットにはエラーになる（依存している issue を表示する）
+- `sync`: PR の状態をチケットのステータスに反映し、マージ済みのチケットの Cell を clean して、ブロッカーのない実装待機のチケットを開始する。実装対象外のチケットの Cell は残すので、人が確認して `paracell clean` する（[`paracell sync`](#paracell-sync)）。キューのチケットを開始するのはこのコマンドだけ
 - `view`: TUI で cell を操作する
-- `ls`: cell一覧と作成状態、work status、進み具合（`PROGRESS`）、レビュー中の PR 番号（`PR`）を出す。PR の一部が merge、残りが close された cell には警告を出す。failed cellでは失敗工程と直近errorも1行で表示する。キューで待っているエントリがあれば、続けて `WAITING`・`NOTE`・`BLOCKED_BY` の表を出す
-- `clean`: cell の worktree / Cell のディレクトリ（コピーしたファイルを含む）/ container / session を片付ける。merge 済みか中止の cell だけを片付けられる
+- `ls`: cell一覧（ラベルはチケットのタイトルで、長いものは省略する。チケットのない cell は cell 名）と作成状態、work status、進み具合（`PROGRESS`。チケットのステータス）、レビュー中の PR 番号（`PR`）を出す。PR の一部が merge、残りが close された cell には警告を出す。failed cellでは失敗工程と直近errorも1行で表示する。キューで待っているチケットがあれば、続けて `WAITING`・`TITLE`・`BLOCKED_BY` の表を出す
+- `clean`: cell の worktree / Cell のディレクトリ（コピーしたファイルを含む）/ container / session を片付ける。チケットがマージ済みか実装対象外の cell と、チケットのない cell だけを片付けられる。チケットは残す
 - `pending` / `ready`: `PARACELL_CELL` の status を変える
-- `review` / `implement`: `PARACELL_CELL` の進み具合を、実装中からレビュー中に、レビュー中から実装中に変える。`providers.review: github` なら `review` は push・PR の作成・レビュー待ちまで行う（[PR とレビュー](#pr-とレビュー)）
-- `merge`: 指定した cell のまだ merge されていない PR を merge し、merge 済みにする。Cell の外から使う
-- `merged` / `abandon`: 指定した cell を merge 済み / 中止にする（PR は merge しない）。Review があれば消す。Cell の外からも使える。戻せない。キューから始まった cell なら、同じトランザクションでエントリを消す（待ちが解けたエントリは次の `sync` が開始する）
+- `review` / `implement`: `PARACELL_CELL` のチケットを、実装中からレビュー中に、レビュー中から実装中に変える。`providers.review: github` なら `review` は push・PR の作成・レビュー待ちまで行う（[PR とレビュー](#pr-とレビュー)）
+- `merge`: 指定した cell のまだ merge されていない PR を merge し、チケットをマージ済みにする。Cell の外から使う
+- `merged` / `abandon`: 指定した cell のチケットをマージ済み / 実装対象外にする（PR は merge しない）。同じトランザクションで Plan と Review を外す（待ちが解けたチケットは次の `sync` が開始する）。Cell の外からも使える。戻せない。`abandon` は、後ろの Plan が依存していると拒否して依存している issue を表示する
 - `exit`: tmux client を detach し、`paracell` を実行した元のシェルとディレクトリに戻る
 
-note は前後・改行・tab・連続空白を単一 space に正規化した後、Unicode で1〜20文字である必要があります。`paracell ls`、tmux、TUI は note を cell 名より優先し、note 未設定時は cell 名を表示します。note は CellGroup 全体の表示専用情報であり、cell の指定には CommanderCell ID、CellGroup ID、Issue、Name を使います。branch、worktree、container、network、session 名も変わりません。
+チケットのタイトルは表示専用で、cell の指定には CommanderCell ID、CellGroup ID、Issue、Name を使います。
 
 ## 設定メモ
 
@@ -555,6 +550,6 @@ templates:
 - `.paracell/state.db`: cell の状態を保存するSQLite database
 - `.paracell/cells/<cell>/`: Cell のディレクトリ。ワークスペースの写しで、TargetCell の git worktree は `.paracell/cells/<cell>/<source.path>`（`source.path: .` なら Cell のディレクトリそのもの）にでき、`workspace.copy` のファイルもここにコピーされる。source を持つ Target がある Cell の tmux window はここで起動する
 
-SQLite の既存 CommanderCell 形式は読み込み時に CellGroup へ変換します。既存の CommanderCell ID を CellGroup ID として所属を復元し、次の変更時に新形式を transaction 内で保存します。Note、命令、状態、version、関連 Cell とリソース情報は保持し、不正な所属参照はエラーとして扱います。新規作成では CellGroup と各 Cell に別々の ID を割り当てます。
+SQLite の既存 CommanderCell 形式は読み込み時に CellGroup へ変換します。既存の CommanderCell ID を CellGroup ID として所属を復元し、次の変更時に新形式を transaction 内で保存します。命令、状態、version、関連 Cell とリソース情報は保持し、不正な所属参照はエラーとして扱います。新規作成では CellGroup と各 Cell に別々の ID を割り当てます。
 
 旧形式の `.paracell/state.json` は読み込みません。

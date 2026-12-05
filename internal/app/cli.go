@@ -73,7 +73,7 @@ var (
 		uc := usecase.EnterCellUseCase{Cells: cells, WorkspaceFactory: factory}
 		return uc.Execute(ctx, usecase.EnterCellInput{Cell: cellName})
 	}
-	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, template string, prefix string, command string, note *string, root string) (cell.CommanderCell, error) {
+	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, template string, prefix string, command string, root string) (cell.CommanderCell, error) {
 		uc := usecase.ForkCellUseCase{
 			Config:           cfg,
 			Cells:            cells,
@@ -83,7 +83,7 @@ var (
 			WorkspaceFactory: session,
 			IDs:              id.RandomGenerator{},
 		}
-		return uc.Execute(ctx, usecase.ForkCellInput{Issue: issue, Template: template, Prefix: prefix, Command: command, Note: note})
+		return uc.Execute(ctx, usecase.ForkCellInput{Issue: issue, Template: template, Prefix: prefix, Command: command})
 	}
 )
 
@@ -123,7 +123,6 @@ const AppName = "paracell"
 const (
 	CommandInit      CommandKind = "init"
 	CommandFork      CommandKind = "fork"
-	CommandAnnotate  CommandKind = "annotate"
 	CommandClean     CommandKind = "clean"
 	CommandList      CommandKind = "ls"
 	CommandPending   CommandKind = "pending"
@@ -144,14 +143,13 @@ const (
 	CommandHelp      CommandKind = "help"
 )
 
-const usage = "usage: paracell [init|fork|queue|planned|dequeue|sync|annotate|ls|view|clean|pending|ready|review|implement|merge|merged|abandon|exit|version|help]\n"
+const usage = "usage: paracell [init|fork|queue|planned|dequeue|sync|ls|view|clean|pending|ready|review|implement|merge|merged|abandon|exit|version|help]\n"
 
 const (
-	forkUsage     = "usage: paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>]"
-	queueUsage    = "usage: paracell queue <issue> --template <template> [--prefix <prefix>] [--command <command>] [--note <note>]"
-	annotateUsage = "usage: paracell annotate <cell> --note <note>"
-	reviewUsage   = "usage: paracell review [--title <title> --body-file <file>]"
-	mergeUsage    = "usage: paracell merge <cell> [--squash|--rebase]"
+	forkUsage   = "usage: paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>]"
+	queueUsage  = "usage: paracell queue <issue> --title <title> --template <template> [--prefix <prefix>] [--command <command>]"
+	reviewUsage = "usage: paracell review [--title <title> --body-file <file>]"
+	mergeUsage  = "usage: paracell merge <cell> [--squash|--rebase]"
 )
 
 var (
@@ -161,20 +159,16 @@ var (
 )
 
 type Command struct {
-	Kind     CommandKind
-	Issue    string
-	Template string
-	Prefix   string
-	Command  string
-	Note     *string
-	Cell     string
-	Force    bool
-	// PathPrefix filters the paths listed by planned.
-	PathPrefix string
-	// Title and BodyFile open the pull requests on the first review.
-	Title    *string
-	BodyFile *string
-	// MergeMethod is how merge merges the pull requests; empty means a merge commit.
+	Kind        CommandKind
+	Issue       string
+	Template    string
+	Prefix      string
+	Command     string
+	Cell        string
+	Force       bool
+	PathPrefix  string
+	Title       *string
+	BodyFile    *string
 	MergeMethod usecase.MergeMethod
 }
 
@@ -270,12 +264,6 @@ func ParseCommand(args []string) (Command, error) {
 			return Command{}, errors.New("usage: paracell sync")
 		}
 		return Command{Kind: CommandSync}, nil
-	case "annotate":
-		if len(args) != 4 || args[1] == "" || args[2] != "--note" {
-			return Command{}, errors.New(annotateUsage)
-		}
-		note := args[3]
-		return Command{Kind: CommandAnnotate, Cell: args[1], Note: &note}, nil
 	case "clean":
 		if len(args) != 2 && !(len(args) == 3 && args[2] == "--force") {
 			return Command{}, errors.New("usage: paracell clean <cell> [--force]")
@@ -311,9 +299,6 @@ func parseForkCommand(args []string) (Command, error) {
 			cmd.Prefix = value
 		case "--command":
 			cmd.Command = value
-		case "--note":
-			note := value
-			cmd.Note = &note
 		default:
 			return Command{}, errors.New(forkUsage)
 		}
@@ -372,8 +357,6 @@ func parseMergeCommand(args []string) (Command, error) {
 	return cmd, nil
 }
 
-// parseQueueCommand reads the fork options once each. The paths come from
-// the declaration file, not from the arguments.
 func parseQueueCommand(args []string) (Command, error) {
 	if len(args) < 4 || args[1] == "" || (len(args)-2)%2 != 0 {
 		return Command{}, errors.New(queueUsage)
@@ -399,14 +382,14 @@ func parseQueueCommand(args []string) (Command, error) {
 			cmd.Prefix = value
 		case "--command":
 			cmd.Command = value
-		case "--note":
-			note := value
-			cmd.Note = &note
+		case "--title":
+			title := value
+			cmd.Title = &title
 		default:
 			return Command{}, errors.New(queueUsage)
 		}
 	}
-	if cmd.Template == "" {
+	if cmd.Template == "" || cmd.Title == nil {
 		return Command{}, errors.New(queueUsage)
 	}
 	return cmd, nil
@@ -480,7 +463,7 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 			IDs:    id.RandomGenerator{},
 		}
 		result, err := uc.Execute(ctx, usecase.EnqueueCellInput{
-			Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command, Note: cmd.Note,
+			Issue: cmd.Issue, Title: *cmd.Title, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command,
 		})
 		if err != nil {
 			return err
@@ -507,10 +490,6 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		}
 		result, err := uc.Execute(ctx)
 		return errors.Join(writeCLIOutput(logger, output.FormatSyncResult(syncResult(result))), err)
-	case CommandAnnotate:
-		uc := usecase.AnnotateCellUseCase{Cells: cellsAdapter, WorkspaceFactory: provider.NewFactory(quietRunner, workdir)}
-		_, err = uc.Execute(ctx, usecase.AnnotateCellInput{Cell: cmd.Cell, Note: *cmd.Note})
-		return err
 	case CommandPending:
 		cellName, err := currentCell(invocationWorkdir)
 		if err != nil {
@@ -616,7 +595,7 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		}, func(issue string, template string) tea.Cmd {
 			return func() tea.Msg {
 				factory := provider.NewFactory(viewRunner, workdir)
-				_, err := runFork(ctx, configAdapter, factory, factory, factory, cellsAdapter, issue, template, "", "", nil, workdir)
+				_, err := runFork(ctx, configAdapter, factory, factory, factory, cellsAdapter, issue, template, "", "", workdir)
 				return viewadapter.ForkResultCmd(err)()
 			}
 		})
@@ -634,7 +613,7 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 			WorkspaceFactory: provider.NewFactory(runner, workdir),
 			IDs:              id.RandomGenerator{},
 		}
-		_, err = uc.Execute(ctx, usecase.ForkCellInput{Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command, Note: cmd.Note})
+		_, err = uc.Execute(ctx, usecase.ForkCellInput{Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command})
 		return err
 	case CommandClean:
 		factory := provider.NewFactory(runner, workdir)
@@ -646,15 +625,18 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 }
 
 func syncResult(result usecase.SyncCellsOutput) output.SyncResult {
-	formatted := output.SyncResult{Merged: result.Merged, Abandoned: result.Abandoned, Undecided: result.Undecided, Cleaned: result.Cleaned}
+	formatted := output.SyncResult{Merged: result.Merged, Excluded: result.Excluded, Undecided: result.Undecided, Cleaned: result.Cleaned}
+	for _, held := range result.Held {
+		formatted.Held = append(formatted.Held, output.HeldCell{Cell: held.Cell, Reason: held.Err.Error()})
+	}
 	for _, failure := range result.CleanFailed {
 		formatted.CleanFailed = append(formatted.CleanFailed, output.FailedClean{Cell: failure.Cell, Reason: failure.Err.Error()})
 	}
-	for _, entry := range result.Started {
-		formatted.Started = append(formatted.Started, entry.Issue)
+	for _, started := range result.Started {
+		formatted.Started = append(formatted.Started, started.Issue)
 	}
 	for _, failure := range result.Failed {
-		formatted.Failed = append(formatted.Failed, output.FailedStart{Issue: failure.Entry.Issue, Reason: failure.Err.Error()})
+		formatted.Failed = append(formatted.Failed, output.FailedStart{Issue: failure.Ticket.Issue, Reason: failure.Err.Error()})
 	}
 	return formatted
 }

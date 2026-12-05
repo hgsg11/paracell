@@ -112,38 +112,19 @@ func TestCellGroupResourceDriversは引数のWorkspaceドライバを使う(t *t
 	}
 }
 
-func TestCellGroupWorkspaceResourceはNoteをラベルにしなければCell名にする(t *testing.T) {
+func TestCellGroupWorkspaceResourceはCell名をラベルにする(t *testing.T) {
 	group := newTestCellGroup(t, "118")
 	windows := []WorkspaceWindow{{Name: "agent", Command: "codex"}}
 	workspace := NewWorkspace(template.Tmux, windows)
 	want := NewWorkspaceResource("My-App-118", "118", "My App", "118", ".paracell/cells/118", windows)
-	if got := group.WorkspaceResource(workspace); !reflect.DeepEqual(got, want) {
-		t.Fatalf("resource = %#v, want %#v", got, want)
-	}
-	if err := group.SetNote(" API\t実装 "); err != nil {
-		t.Fatal(err)
-	}
+
 	resource := group.WorkspaceResource(workspace)
-	if resource.DisplayLabel != "API 実装" || resource.CellName != "118" {
-		t.Fatalf("resource = %#v", resource)
+
+	if !reflect.DeepEqual(resource, want) {
+		t.Fatalf("resource = %#v, want %#v", resource, want)
 	}
 	resource.Windows[0].Command = "changed"
 	if workspace.Windows[0].Command != "codex" {
 		t.Fatal("the resource shares the CommanderCell windows")
-	}
-}
-
-func TestCellGroupSetNoteは不正なNoteを拒否して元のNoteを保つ(t *testing.T) {
-	group := newTestCellGroup(t, "118")
-	if err := group.SetNote("first"); err != nil {
-		t.Fatal(err)
-	}
-	for _, note := range []string{"", " \t\n", "123456789012345678901"} {
-		if err := group.SetNote(note); err == nil {
-			t.Fatalf("SetNote(%q) returned no error", note)
-		}
-	}
-	if group.Note != "first" {
-		t.Fatalf("note = %q", group.Note)
 	}
 }

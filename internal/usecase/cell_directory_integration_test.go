@@ -119,7 +119,7 @@ func TestSourceステージはCellのディレクトリをワークスペース�
 	if err := os.WriteFile(filepath.Join(root, ".claude/settings.json"), []byte("workspace"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ports, fork, clean := newCellDirectoryPorts(t, root, map[string]string{"repository": ".", "docs": "."}, []string{".claude/"})
+	_, fork, clean := newCellDirectoryPorts(t, root, map[string]string{"repository": ".", "docs": "."}, []string{".claude/"})
 	if _, err := fork.Execute(context.Background(), ForkCellInput{Issue: "42", Template: "feat"}); err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +141,6 @@ func TestSourceステージはCellのディレクトリをワークスペース�
 		t.Fatalf("worktrees:\n%s", worktrees)
 	}
 
-	if err := ports.cells.Commanders[0].MarkMerged(); err != nil {
-		t.Fatal(err)
-	}
 	if err := clean.Execute(context.Background(), CleanCellInput{Cell: "42"}); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +151,7 @@ func TestSourceステージはSourcePathごとにCellの同じ場所へWorktree�
 	root := t.TempDir()
 	initRepository(t, filepath.Join(root, "frontend"), map[string]string{"package.json": "{}"})
 	initRepository(t, filepath.Join(root, "backend"), map[string]string{"go.mod": "module backend"})
-	ports, fork, clean := newCellDirectoryPorts(t, root, map[string]string{"frontend": "frontend", "backend": "backend"}, nil)
+	_, fork, clean := newCellDirectoryPorts(t, root, map[string]string{"frontend": "frontend", "backend": "backend"}, nil)
 	if _, err := fork.Execute(context.Background(), ForkCellInput{Issue: "42", Template: "feat"}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,9 +159,6 @@ func TestSourceステージはSourcePathごとにCellの同じ場所へWorktree�
 	assertExists(t, filepath.Join(cellDir, "frontend/package.json"))
 	assertExists(t, filepath.Join(cellDir, "backend/go.mod"))
 
-	if err := ports.cells.Commanders[0].MarkMerged(); err != nil {
-		t.Fatal(err)
-	}
 	if err := clean.Execute(context.Background(), CleanCellInput{Cell: "42"}); err != nil {
 		t.Fatal(err)
 	}

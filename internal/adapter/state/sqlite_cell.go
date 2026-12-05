@@ -10,8 +10,9 @@ import (
 	"path/filepath"
 	"reflect"
 
-	"github.com/hgsg11/paracell/internal/domain"
 	"github.com/hgsg11/paracell/internal/domain/cell"
+	"github.com/hgsg11/paracell/internal/domain/queue"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/usecase"
 	_ "modernc.org/sqlite"
 )
@@ -77,7 +78,13 @@ func (a SQLiteCellAdapter) UpdateCells(ctx context.Context, update func(usecase.
 	if err := applyChanges(ctx, conn, current, next); err != nil {
 		return err
 	}
-	if err := applyQueueChanges(ctx, conn, current.Queue, next.Queue); err != nil {
+	if err := applyTicketChanges(ctx, conn, current.Tickets, next.Tickets); err != nil {
+		return err
+	}
+	if err := applyPlansChanges(ctx, conn, current.Plans, next.Plans); err != nil {
+		return err
+	}
+	if err := applyQueueEntryChanges(ctx, conn, current.QueueEntries, next.QueueEntries); err != nil {
 		return err
 	}
 	if err := applyReviewChanges(ctx, conn, current.Reviews, next.Reviews); err != nil {
@@ -90,11 +97,11 @@ func (a SQLiteCellAdapter) UpdateCells(ctx context.Context, update func(usecase.
 	return nil
 }
 
-// SaveCells replaces the stored CellGroups and CommanderCells. Tests use it to
-// prepare state; it removes every Target and Dependency Cell and Review and empties the Queue.
 func (a SQLiteCellAdapter) SaveCells(ctx context.Context, groups []cell.CellGroup, commanders []cell.CommanderCell) error {
-	return a.UpdateCells(ctx, func(usecase.CellSet) (usecase.CellSet, error) {
-		return usecase.NewCellSet(groups, commanders, nil, nil), nil
+	return a.UpdateCells(ctx, func(latest usecase.CellSet) (usecase.CellSet, error) {
+		next := usecase.NewCellSet(groups, commanders, nil, nil)
+		next.Tickets, next.Plans, next.QueueEntries = latest.Tickets, latest.Plans, latest.QueueEntries
+		return next, nil
 	})
 }
 
@@ -127,10 +134,12 @@ func (a SQLiteCellAdapter) open(ctx context.Context) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("initialize state schema: %w", err)
 	}
-	for _, statement := range append(append([]string(nil), queueSchema...), reviewSchema...) {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			db.Close()
-			return nil, fmt.Errorf("initialize queue schema: %w", err)
+	for _, schema := range [][]string{ticketSchema, planSchema, queueSchema, reviewSchema} {
+		for _, statement := range schema {
+			if _, err := db.ExecContext(ctx, statement); err != nil {
+				db.Close()
+				return nil, fmt.Errorf("initialize state schema: %w", err)
+			}
 		}
 	}
 	return db, nil
@@ -202,11 +211,21 @@ func loadCells(ctx context.Context, queryer stateQueryer) (usecase.CellSet, erro
 		set.Targets = append(set.Targets, targets...)
 		set.Dependencies = append(set.Dependencies, dependencies...)
 	}
-	queue, err := loadQueue(ctx, queryer)
+	tickets, err := loadTickets(ctx, queryer)
 	if err != nil {
 		return usecase.CellSet{}, err
 	}
-	set.Queue = queue
+	set.Tickets = tickets
+	plans, err := loadPlans(ctx, queryer)
+	if err != nil {
+		return usecase.CellSet{}, err
+	}
+	set.Plans = plans
+	entries, err := loadQueueEntries(ctx, queryer)
+	if err != nil {
+		return usecase.CellSet{}, err
+	}
+	set.QueueEntries = entries
 	reviews, err := loadReviews(ctx, queryer)
 	if err != nil {
 		return usecase.CellSet{}, err
@@ -218,25 +237,46 @@ func loadCells(ctx context.Context, queryer stateQueryer) (usecase.CellSet, erro
 	return set, nil
 }
 
-// validateCellSet checks the associations by CellGroup: unique IDs, exactly one
-// CommanderCell per CellGroup, no Cell or Review that refers to an unknown
-// CellGroup, at most one Review per CellGroup, and at most one CellGroup per
-// QueueEntry.
 func validateCellSet(set usecase.CellSet) error {
+	tickets := make(map[string]struct{}, len(set.Tickets))
+	for _, t := range set.Tickets {
+		if _, exists := tickets[t.ID]; exists {
+			return fmt.Errorf("duplicate ticket id %q", t.ID)
+		}
+		tickets[t.ID] = struct{}{}
+	}
 	groups := make(map[string]bool, len(set.Groups))
-	entries := make(map[string]struct{}, len(set.Groups))
+	startedTickets := make(map[string]struct{}, len(set.Groups))
 	for _, group := range set.Groups {
 		if _, exists := groups[group.ID]; exists {
 			return fmt.Errorf("duplicate CellGroup id %q", group.ID)
 		}
 		groups[group.ID] = false
-		if group.QueueEntryID == "" {
+		if group.TicketID == "" {
 			continue
 		}
-		if _, exists := entries[group.QueueEntryID]; exists {
-			return fmt.Errorf("queue entry %q has more than one CellGroup", group.QueueEntryID)
+		if _, exists := tickets[group.TicketID]; !exists {
+			return fmt.Errorf("CellGroup %q has unknown ticket %q", group.ID, group.TicketID)
 		}
-		entries[group.QueueEntryID] = struct{}{}
+		if _, exists := startedTickets[group.TicketID]; exists {
+			return fmt.Errorf("ticket %q has more than one CellGroup", group.TicketID)
+		}
+		startedTickets[group.TicketID] = struct{}{}
+	}
+	for _, item := range set.Plans.Items {
+		if _, exists := tickets[item.TicketID]; !exists {
+			return fmt.Errorf("plan has unknown ticket %q", item.TicketID)
+		}
+	}
+	entries := make(map[string]struct{}, len(set.QueueEntries))
+	for _, entry := range set.QueueEntries {
+		if _, exists := tickets[entry.TicketID]; !exists {
+			return fmt.Errorf("queue entry %q has unknown ticket %q", entry.ID, entry.TicketID)
+		}
+		if _, exists := entries[entry.TicketID]; exists {
+			return fmt.Errorf("ticket %q has more than one queue entry", entry.TicketID)
+		}
+		entries[entry.TicketID] = struct{}{}
 	}
 	commanders := make(map[string]struct{}, len(set.Commanders))
 	for _, commander := range set.Commanders {
@@ -279,18 +319,18 @@ func validateCellSet(set usecase.CellSet) error {
 		dependencies[dependency.ID] = struct{}{}
 	}
 	reviews := make(map[string]struct{}, len(set.Reviews))
-	reviewedGroups := make(map[string]struct{}, len(set.Reviews))
+	reviewedTickets := make(map[string]struct{}, len(set.Reviews))
 	for _, review := range set.Reviews {
-		if _, exists := groups[review.CellGroupID]; !exists {
-			return fmt.Errorf("review %q has unknown CellGroup %q", review.ID, review.CellGroupID)
+		if _, exists := tickets[review.TicketID]; !exists {
+			return fmt.Errorf("review %q has unknown ticket %q", review.ID, review.TicketID)
 		}
 		if _, exists := reviews[review.ID]; exists {
 			return fmt.Errorf("duplicate review id %q", review.ID)
 		}
-		if _, exists := reviewedGroups[review.CellGroupID]; exists {
-			return fmt.Errorf("CellGroup %q has more than one review", review.CellGroupID)
+		if _, exists := reviewedTickets[review.TicketID]; exists {
+			return fmt.Errorf("ticket %q has more than one review", review.TicketID)
 		}
-		reviews[review.ID], reviewedGroups[review.CellGroupID] = struct{}{}, struct{}{}
+		reviews[review.ID], reviewedTickets[review.TicketID] = struct{}{}, struct{}{}
 	}
 	return nil
 }
@@ -338,7 +378,7 @@ func applyChanges(ctx context.Context, execer stateExecer, current usecase.CellS
 		if err != nil {
 			return fmt.Errorf("delete CommanderCell %q: %w", row.ID, err)
 		}
-		if err := requireOneRow(result, "delete", row.ID, row.Version); err != nil {
+		if err := requireVersionedRow(result, "delete", "CommanderCell", row.ID, uint64(row.Version)); err != nil {
 			return err
 		}
 	}
@@ -394,7 +434,7 @@ func writeCell(ctx context.Context, execer stateExecer, position int, row rowCha
 	if err != nil {
 		return fmt.Errorf("update CommanderCell %q: %w", row.ID, err)
 	}
-	return requireOneRow(result, "update", row.ID, row.Version)
+	return requireVersionedRow(result, "update", "CommanderCell", row.ID, uint64(row.Version))
 }
 
 func insertCell(ctx context.Context, execer stateExecer, position int, row rowChange) error {
@@ -409,21 +449,11 @@ func insertCell(ctx context.Context, execer stateExecer, position int, row rowCh
 	return nil
 }
 
-func requireOneRow(result sql.Result, operation string, id string, version cell.CellVersion) error {
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("inspect %s CommanderCell %q: %w", operation, id, err)
-	}
-	if affected != 1 {
-		return fmt.Errorf("%w: %s CommanderCell %q expected version %d", domain.ErrVersionConflict, operation, id, version)
-	}
-	return nil
-}
-
-// cloneCellSet copies a loaded set so that the update callback cannot change it.
 func cloneCellSet(set usecase.CellSet) (usecase.CellSet, error) {
 	cloned := usecase.NewCellSet(set.Groups, set.Commanders, nil, nil)
-	cloned.Queue = cloneQueue(set.Queue)
+	cloned.Tickets = append([]ticket.DevelopmentTicket(nil), set.Tickets...)
+	cloned.Plans = clonePlans(set.Plans)
+	cloned.QueueEntries = append([]queue.QueueEntry(nil), set.QueueEntries...)
 	cloned.Reviews = cloneReviews(set.Reviews)
 	for i := range cloned.Commanders {
 		cloned.Commanders[i].Workspace = cell.NewWorkspace(cloned.Commanders[i].Workspace.Driver, cloned.Commanders[i].Workspace.Windows)

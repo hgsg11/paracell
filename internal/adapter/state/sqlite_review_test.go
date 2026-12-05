@@ -7,20 +7,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/review"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
-func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と同じ更新で消す(t *testing.T) {
+func TestSQLiteStateはReviewを保存しHandledUntilを進めチケットの終了と同じ更新で消す(t *testing.T) {
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	group, commander := persistedTestCell(t, "group-1", "commander-1", "175")
-	rev, err := review.NewReview("review-1", group.ID, []review.PullRequestRef{{TargetCellID: "t-api", Number: "180"}, {TargetCellID: "t-web", Number: "12"}})
+	implementing := newTestTicket(t, "ticket-1", "175", ticket.Implementing)
+	group.TicketID = implementing.ID
+	rev, err := review.NewReview("review-1", implementing.ID, []review.PullRequestRef{{TargetCellID: "t-api", Number: "180"}, {TargetCellID: "t-web", Number: "12"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
+		set.Tickets = append(set.Tickets, implementing)
 		set.Groups = append(set.Groups, group)
 		set.Commanders = append(set.Commanders, commander)
 		set.Reviews = append(set.Reviews, rev)
@@ -32,7 +35,7 @@ func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.Reviews) != 1 || !reflect.DeepEqual(loaded.Reviews[0].PullRequests, rev.PullRequests) || !loaded.Reviews[0].HandledUntil.IsZero() {
+	if len(loaded.Reviews) != 1 || loaded.Reviews[0].TicketID != "ticket-1" || loaded.Reviews[0].Version != 1 || !reflect.DeepEqual(loaded.Reviews[0].PullRequests, rev.PullRequests) || !loaded.Reviews[0].HandledUntil.IsZero() {
 		t.Fatalf("reviews = %#v", loaded.Reviews)
 	}
 	views, err := adapter.ListCellViews(ctx)
@@ -56,7 +59,7 @@ func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !loaded.Reviews[0].HandledUntil.Equal(at) {
+	if !loaded.Reviews[0].HandledUntil.Equal(at) || loaded.Reviews[0].Version != 2 {
 		t.Fatalf("handled until = %s, want %s", loaded.Reviews[0].HandledUntil, at)
 	}
 
@@ -68,7 +71,7 @@ func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と�
 	}
 
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		if err := set.Commanders[0].MarkMerged(); err != nil {
+		if err := set.Tickets[0].Merged(); err != nil {
 			return usecase.CellSet{}, err
 		}
 		set.Reviews = nil
@@ -80,7 +83,7 @@ func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loaded.Reviews) != 0 || loaded.Commanders[0].Progress != cell.Merged {
+	if len(loaded.Reviews) != 0 || loaded.Tickets[0].Status != ticket.Merged {
 		t.Fatalf("state = %#v", loaded)
 	}
 	views, err = adapter.ListCellViews(ctx)
@@ -92,24 +95,23 @@ func TestSQLiteStateはReviewを保存しHandledUntilを進めCellの終了と�
 	}
 }
 
-func TestSQLiteStateはCellGroupのないReviewと2つ目のReviewを拒否する(t *testing.T) {
+func TestSQLiteStateはチケットのないReviewと2つ目のReviewを拒否する(t *testing.T) {
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
-	group, commander := persistedTestCell(t, "group-1", "commander-1", "175")
-	newReview := func(id string, groupID string) review.Review {
-		r, err := review.NewReview(id, groupID, []review.PullRequestRef{{TargetCellID: "t", Number: "1"}})
+	implementing := newTestTicket(t, "ticket-1", "175", ticket.Implementing)
+	newReview := func(id string, ticketID string) review.Review {
+		r, err := review.NewReview(id, ticketID, []review.PullRequestRef{{TargetCellID: "t", Number: "1"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return r
 	}
 	for name, reviews := range map[string][]review.Review{
-		"unknown group": {newReview("r1", "missing")},
-		"two reviews":   {newReview("r1", group.ID), newReview("r2", group.ID)},
+		"unknown ticket": {newReview("r1", "missing")},
+		"two reviews":    {newReview("r1", implementing.ID), newReview("r2", implementing.ID)},
 	} {
 		err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-			set.Groups = append(set.Groups, group)
-			set.Commanders = append(set.Commanders, commander)
+			set.Tickets = append(set.Tickets, implementing)
 			set.Reviews = reviews
 			return set, nil
 		})

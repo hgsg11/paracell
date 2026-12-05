@@ -4,8 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/domain/queue"
-	"github.com/hgsg11/paracell/internal/domain/service"
+	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
 type DequeueCellInput struct {
@@ -16,26 +15,23 @@ type DequeueCellUseCase struct {
 	Cells CellPort
 }
 
-// Execute removes a waiting entry. The entries that waited only for it are
-// started by paracell sync. A running entry, one a CellGroup refers to, is
-// released only by merged or abandon.
-func (u DequeueCellUseCase) Execute(ctx context.Context, input DequeueCellInput) (queue.QueueEntry, error) {
-	var removed queue.QueueEntry
+func (u DequeueCellUseCase) Execute(ctx context.Context, input DequeueCellInput) (ticket.DevelopmentTicket, error) {
+	var excluded ticket.DevelopmentTicket
 	if err := u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
-		entry, ok := latest.Queue.EntryForIssue(input.Issue)
+		waiting, ok := latest.openTicket(input.Issue)
 		if !ok {
-			return CellSet{}, fmt.Errorf("queue entry for issue %q not found", input.Issue)
+			return CellSet{}, fmt.Errorf("open ticket for issue %q not found", input.Issue)
 		}
-		if group, running := service.FindQueueEntryCellGroupService(latest.Groups, entry.ID); running {
-			return CellSet{}, fmt.Errorf("queue entry %q is already running as cell %s; use paracell merged or paracell abandon", input.Issue, group.Name().Value)
+		if waiting.Status != ticket.Waiting {
+			return CellSet{}, fmt.Errorf("issue %q is already %s; use paracell merged or paracell abandon", input.Issue, waiting.Status)
 		}
-		if err := latest.Queue.Remove(entry.ID); err != nil {
+		var err error
+		if excluded, err = excludeTicket(&latest, waiting); err != nil {
 			return CellSet{}, err
 		}
-		removed = entry
 		return latest, nil
 	}); err != nil {
-		return queue.QueueEntry{}, err
+		return ticket.DevelopmentTicket{}, err
 	}
-	return removed, nil
+	return excluded, nil
 }

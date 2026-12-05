@@ -14,7 +14,7 @@ func TestModelは待ちのエントリをCellの下に選べない行として�
 	model.ReloadQueue = func() ([]query.QueueView, error) {
 		return []query.QueueView{
 			{Issue: "123", State: query.QueueStateRunning},
-			{Issue: "456", Note: "API", State: query.QueueStateWaiting, BlockedBy: []string{"123"}},
+			{Issue: "456", Title: "API", State: query.QueueStateWaiting, BlockedBy: []string{"123"}},
 		}, nil
 	}
 	updated, _ := model.Update(refreshMsg{})

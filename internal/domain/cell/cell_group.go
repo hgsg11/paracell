@@ -3,21 +3,13 @@ package cell
 import (
 	"fmt"
 	"path/filepath"
-	"strings"
-	"unicode"
 
 	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
-// CellGroup is the aggregate root that holds the shared identity, configuration,
-// and creation state of a set of runtime Cells. Membership is recorded only by
-// CommanderCell, TargetCell, and DependencyCell through their CellGroup ID.
-// QueueEntryID is the QueueEntry the group was started from; it is empty for a
-// group created directly by fork.
 type CellGroup struct {
 	ID                 string
-	QueueEntryID       string
-	Note               string
+	TicketID           string
 	Issue              string
 	Project            string
 	Template           string
@@ -27,7 +19,7 @@ type CellGroup struct {
 	Creation           CellCreation
 }
 
-func NewCellGroup(id, issue, project, templateName string, source template.SourceDriverType, container template.ContainerDriverType, notification template.NotificationDriverType, queueEntryID string) (CellGroup, error) {
+func NewCellGroup(id, issue, project, templateName string, source template.SourceDriverType, container template.ContainerDriverType, notification template.NotificationDriverType, ticketID string) (CellGroup, error) {
 	if id == "" || issue == "" || templateName == "" {
 		return CellGroup{}, fmt.Errorf("cell group id, issue, and template are required")
 	}
@@ -42,28 +34,10 @@ func NewCellGroup(id, issue, project, templateName string, source template.Sourc
 		return CellGroup{}, err
 	}
 	return CellGroup{
-		ID: id, QueueEntryID: queueEntryID, Issue: issue, Project: project, Template: templateName,
+		ID: id, TicketID: ticketID, Issue: issue, Project: project, Template: templateName,
 		SourceDriver: source, ContainerDriver: container, NotificationDriver: validatedNotification,
 		Creation: NewCellCreation(),
 	}, nil
-}
-
-func (c *CellGroup) SetNote(note string) error {
-	normalized, err := NormalizeCellNote(note)
-	if err != nil {
-		return err
-	}
-	c.Note = normalized
-	return nil
-}
-
-func NormalizeCellNote(note string) (string, error) {
-	normalized := strings.Join(strings.FieldsFunc(note, unicode.IsSpace), " ")
-	length := len([]rune(normalized))
-	if length == 0 || length > 20 {
-		return "", fmt.Errorf("cell note must be between 1 and 20 characters after whitespace normalization")
-	}
-	return normalized, nil
 }
 
 func (c *CellGroup) BeginCreation() {
@@ -108,13 +82,7 @@ func (c CellGroup) WorkspaceName() string {
 	return SafeResourceName(c.Project, "project") + "-" + c.Name().Value
 }
 
-// WorkspaceResource builds the workspace resource of this group's CommanderCell.
-// Its display label is the note, or the Cell name when the note is empty.
 func (c CellGroup) WorkspaceResource(workspace Workspace) WorkspaceResource {
 	workingDirectory := filepath.Join(".paracell", "cells", c.Name().Value)
-	label := c.Note
-	if label == "" {
-		label = c.Name().Value
-	}
-	return NewWorkspaceResource(c.WorkspaceName(), c.Name().Value, c.Project, label, workingDirectory, workspace.Windows)
+	return NewWorkspaceResource(c.WorkspaceName(), c.Name().Value, c.Project, c.Name().Value, workingDirectory, workspace.Windows)
 }
