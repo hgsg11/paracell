@@ -19,5 +19,6 @@ code. Do not label code as slop for its style or authorship.
   exist in the code or its dependencies.
 - **Leftovers**: placeholders, TODOs, debug output, commented-out code, and
   working files.
-- **Comments**: comments that restate the code or narrate the change instead
-  of explaining why.
+- **Comments**: any comment the change adds or keeps on code it edits,
+  including doc comments and comments in tests, as `.claude/rules/` forbids
+  them. Compiler and tool directives such as `//go:build` are not comments.

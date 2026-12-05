@@ -22,7 +22,7 @@ Before reading the ticket, find out where you are and what the cell contains. Us
 
 1. Confirm the current cell context and identify the supplied ticket. Read the full ticket through its provider integration. Paracell's current CLI may expose the identifier using the legacy `issue` argument or `{{.issue}}` variable; treat it as an arbitrary string identifier, not necessarily a number.
 2. Decide who implements, as described in "Implement with ticket-to-pr-lite" below. When ticket-to-pr-lite implements, skip steps 3 and 4 and continue from its result.
-3. Read the repository instructions and inspect the relevant code before editing. Implement only the ticket's scope; ask a focused question only when an unresolved requirement materially blocks safe implementation.
+3. Before editing, read the repository's coding rules in full in each target worktree: `CLAUDE.md` and every file in `.claude/rules/` when they exist. Follow them in every line you add or modify, ahead of the conventions of nearby code. Then inspect the relevant code. Implement only the ticket's scope; ask a focused question only when an unresolved requirement materially blocks safe implementation.
 4. Run the relevant tests and checks, review the diff for unrelated changes, and report any verification that could not be completed.
 5. Unless the user requests a different delivery, hand the work to review as described in "Deliver Through Review" below.
 6. Report the PR and verification results. Do not claim completion after tests alone when the requested/default delivery includes a PR. If repository access or push is blocked, preserve local work and report the blocker.
@@ -42,7 +42,7 @@ Then run `/ticket-to-pr-lite:ticket-to-pr <ticket>` in the target worktree and l
 
 When any condition fails, implement and verify yourself with steps 3 and 4 of the Workflow. Never use ticket-to-pr-lite when `delivery` is `pr`: it would push and open its own PR next to the one Paracell delivers.
 
-Handle review feedback yourself as before: after `paracell implement`, fix, commit, and run `paracell review` again without ticket-to-pr-lite.
+Handle review feedback yourself as before: after `paracell implement`, fix, commit, and run `paracell review` again without ticket-to-pr-lite. Read the coding rules of step 3 before fixing, and keep every fix within them.
 
 ## Deliver Through Review
 
@@ -54,7 +54,7 @@ When it is `github`, Paracell pushes, opens the PRs, and waits for the review; a
 2. Write the PR body to a file outside the worktrees (for example in a temporary directory). Paracell appends the ticket closing reference (`Closes #<issue>` on GitHub), so you do not need to add it.
 3. Run `paracell review --title "<title>" --body-file <file>` **in the background** (for example with Bash `run_in_background`), then end your turn. It opens one PR per target that has commits, moves the cell to in review, and waits without using tokens. Claude Code wakes you with its output when it exits.
 4. When you are woken, follow the output:
-   - New reviews or comments: read them with `gh` (for example `gh pr view <number> --comments`), run `paracell implement`, fix, commit, and run `paracell review` (no arguments after the first time) in the background again. Describe what you addressed in the commit messages.
+   - New reviews or comments: read them with `gh` (for example `gh pr view <number> --comments`), run `paracell implement`, fix following the coding rules of Workflow step 3, commit, and run `paracell review` (no arguments after the first time) in the background again. Describe what you addressed in the commit messages.
    - Every PR approved: report that the PRs wait for a person to merge, and stop. `paracell review` does not merge.
    - Merged or closed: report the result.
    - Partly merged and partly closed: stop; a person decides with `paracell merged` or `paracell abandon`.
