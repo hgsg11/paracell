@@ -4,8 +4,7 @@ import "fmt"
 
 // ForkRequest holds the fork arguments that paracell uses itself when a queued
 // entry starts. An empty Prefix means the default prefix and an empty Note means
-// no note. The Note follows the CellGroup note rule, which
-// service.EnqueueCellService applies.
+// no note. The Note is kept as given: the CellGroup that fork creates checks it.
 type ForkRequest struct {
 	Template string
 	Prefix   string

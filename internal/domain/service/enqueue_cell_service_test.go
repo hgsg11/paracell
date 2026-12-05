@@ -84,16 +84,3 @@ func TestEnqueueCellServiceはCellGroupが使うissueとCell名を拒否する(t
 		}
 	}
 }
-
-func TestEnqueueCellServiceはNoteをCellGroupのルールで正規化し違反を拒否する(t *testing.T) {
-	// Act
-	_, entry, err := enqueueCellTest(queue.NewQueue(), nil, "e1", "1", "a.go", "  API\t実装 ")
-
-	// Assert
-	if err != nil || entry.Request.Note != "API 実装" {
-		t.Fatalf("entry = %#v, err = %v", entry, err)
-	}
-	if _, _, err := enqueueCellTest(queue.NewQueue(), nil, "e1", "1", "a.go", strings.Repeat("x", 21)); err == nil {
-		t.Fatal("long note accepted")
-	}
-}

@@ -145,47 +145,30 @@ func TestSQLiteStateは遷移とエントリの削除を同じトランザクシ
 	}
 }
 
-func TestSQLiteStateは保存されたNoteを正規化して戻し不正なNoteを拒否する(t *testing.T) {
-	cases := map[string]struct {
-		note    string
-		want    string
-		wantErr bool
-	}{
-		"whitespace is normalized": {note: "  API\t実装 ", want: "API 実装"},
-		"long note is rejected":    {note: "123456789012345678901", wantErr: true},
+// The note is checked by the CellGroup that fork creates, not on restore.
+func TestSQLiteStateは保存されたNoteをそのまま戻す(t *testing.T) {
+	// Arrange
+	ctx := context.Background()
+	adapter := newTestAdapter(t)
+	enqueueState(t, adapter, "e1", "1", nil, []string{"a.go"}, "")
+	db, err := adapter.open(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			// Arrange
-			ctx := context.Background()
-			adapter := newTestAdapter(t)
-			enqueueState(t, adapter, "e1", "1", nil, []string{"a.go"}, "")
-			db, err := adapter.open(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			if _, err := db.ExecContext(ctx, "UPDATE queue_entries SET note = ? WHERE id = ?", tc.note, "e1"); err != nil {
-				t.Fatal(err)
-			}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, "UPDATE queue_entries SET note = ? WHERE id = ?", "  API\t実装 ", "e1"); err != nil {
+		t.Fatal(err)
+	}
 
-			// Act
-			got, err := adapter.LoadCells(ctx)
+	// Act
+	got, err := adapter.LoadCells(ctx)
 
-			// Assert
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("stored note %q restored as %#v", tc.note, got.Queue.Entries)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if note := got.Queue.Entries[0].Request.Note; note != tc.want {
-				t.Fatalf("note = %q, want %q", note, tc.want)
-			}
-		})
+	// Assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note := got.Queue.Entries[0].Request.Note; note != "  API\t実装 " {
+		t.Fatalf("note = %q", note)
 	}
 }
 
