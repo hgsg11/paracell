@@ -555,7 +555,7 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		if err != nil {
 			return err
 		}
-		cells, err := cellsAdapter.ListCellViews(ctx)
+		tickets, err := cellsAdapter.ListTicketViews(ctx)
 		if err != nil {
 			return err
 		}
@@ -566,11 +566,9 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		reviews := newReviewWatch(func() ([]string, error) {
 			return undecidedReviews(ctx, configAdapter, cellsAdapter, provider.NewFactory(viewRunner, workdir))
 		})
-		_, err = runView(viewContext, reviews.mark(cells), names, os.Getenv("PARACELL_CELL"), func() ([]query.CellView, error) {
-			cells, err := cellsAdapter.ListCellViews(ctx)
-			return reviews.mark(cells), err
-		}, func() ([]query.QueueView, error) {
-			return cellsAdapter.ListQueueViews(ctx)
+		_, err = runView(viewContext, reviews.mark(tickets), names, os.Getenv("PARACELL_CELL"), func() ([]query.TicketView, error) {
+			tickets, err := cellsAdapter.ListTicketViews(ctx)
+			return reviews.mark(tickets), err
 		}, func(cellName string) tea.Cmd {
 			cmd, err := runEnterCmd(ctx, cellsAdapter, provider.NewFactory(viewRunner, workdir), cellName)
 			if err != nil {

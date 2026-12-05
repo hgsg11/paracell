@@ -36,10 +36,11 @@ const (
 	cellStatusPending = "pending"
 	cellStatusReady   = "ready"
 
-	cellProgressImplementing = "implementing"
-	cellProgressInReview     = "in_review"
-	cellProgressMerged       = "merged"
-	cellProgressExcluded     = "excluded"
+	ticketStatusWaiting      = "waiting"
+	ticketStatusImplementing = "implementing"
+	ticketStatusInReview     = "in_review"
+	ticketStatusMerged       = "merged"
+	ticketStatusExcluded     = "excluded"
 )
 
 // Result reports the action that ended the view and the name of the Cell it acted on.
@@ -53,20 +54,15 @@ type forkResultMsg struct {
 }
 
 type Model struct {
-	Cells []query.CellView
-	// Waiting is the queue entries that wait for earlier Cells. They are shown
-	// below the Cells and cannot be selected.
-	Waiting          []query.QueueView
-	Templates        []string
-	CurrentCell      string
-	Focus            FocusArea
-	Selected         int
-	TemplateSelected int
-	StatusFrame      int
-	Quitting         bool
-	AwaitingDelete   bool
-	// AwaitingProgress is the progress, merged or abandoned, waiting for the
-	// confirming second key press on the Cell named AwaitingProgressCell.
+	Tickets              []query.TicketView
+	Templates            []string
+	CurrentCell          string
+	Focus                FocusArea
+	Selected             int
+	TemplateSelected     int
+	StatusFrame          int
+	Quitting             bool
+	AwaitingDelete       bool
 	AwaitingProgress     string
 	AwaitingProgressCell string
 	AwaitingFork         bool
@@ -79,21 +75,19 @@ type Model struct {
 	Width                int
 	Height               int
 	Result               Result
-	// Enter, Delete, MarkMerged, and MarkAbandoned receive the Cell name.
-	Enter         func(cellName string) tea.Cmd
-	Fork          func(issue string, template string) tea.Cmd
-	Delete        func(cellName string) error
-	MarkMerged    func(cellName string) error
-	MarkAbandoned func(cellName string) error
-	Reload        func() ([]query.CellView, error)
-	ReloadQueue   func() ([]query.QueueView, error)
-	Logger        *logging.Logger
+	Enter                func(cellName string) tea.Cmd
+	Fork                 func(issue string, template string) tea.Cmd
+	Delete               func(cellName string) error
+	MarkMerged           func(cellName string) error
+	MarkAbandoned        func(cellName string) error
+	Reload               func() ([]query.TicketView, error)
+	Logger               *logging.Logger
 }
 
-func NewModel(cells []query.CellView, templates ...[]string) Model {
+func NewModel(tickets []query.TicketView, templates ...[]string) Model {
 	model := Model{
-		Cells: append([]query.CellView(nil), cells...),
-		Focus: FocusCells,
+		Tickets: append([]query.TicketView(nil), tickets...),
+		Focus:   FocusCells,
 	}
 	if len(templates) > 0 {
 		model.Templates = append([]string(nil), templates[0]...)
@@ -169,11 +163,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.setError("go root cannot be cleaned")
 					return m, nil
 				}
-				if len(m.Cells) == 0 {
-					m.setError("no cells available")
+				selected, err := m.selectedCellRow()
+				if err != nil {
+					m.setError(err.Error())
 					return m, nil
 				}
-				name := m.Cells[m.Selected].Name
+				name := selected.Cell.Name
 				del := m.Delete
 				return m, func() tea.Msg {
 					if del == nil {
@@ -244,9 +239,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 		case "m", "a":
-			progress := cellProgressMerged
+			progress := ticketStatusMerged
 			if key == "a" {
-				progress = cellProgressExcluded
+				progress = ticketStatusExcluded
 			}
 			if m.Focus == FocusExit {
 				m.setError("go root cannot be marked " + progress)
@@ -255,16 +250,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.Focus != FocusCells {
 				return m, nil
 			}
-			if len(m.Cells) == 0 {
-				m.setError("no cells available")
+			selected, err := m.selectedCellRow()
+			if err != nil {
+				m.setError(err.Error())
 				return m, nil
 			}
-			cell := m.Cells[m.Selected]
-			if cell.Finished {
-				m.setError(fmt.Sprintf("cell %s is already %s and cannot be changed", cell.Name, cell.Progress))
+			if selected.Finished {
+				m.setError(fmt.Sprintf("cell %s is already %s and cannot be changed", selected.Cell.Name, selected.Status))
 				return m, nil
 			}
-			m.AwaitingProgress, m.AwaitingProgressCell = progress, cell.Name
+			m.AwaitingProgress, m.AwaitingProgressCell = progress, selected.Cell.Name
 			return m, nil
 		case " ":
 			if m.Focus == FocusExit {
@@ -275,7 +270,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.Focus != FocusCells {
 				return m, nil
 			}
-			name := m.Cells[m.Selected].Name
+			selected, err := m.selectedCellRow()
+			if err != nil {
+				m.setError(err.Error())
+				return m, nil
+			}
+			name := selected.Cell.Name
 			enter := m.Enter
 			if enter == nil {
 				return m, EnterFailureCmd(name, errors.New("enter handler is not configured"))
@@ -304,8 +304,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if index < 0 {
 			return m, nil
 		}
-		m.Cells = append(append([]query.CellView{}, m.Cells[:index]...), m.Cells[index+1:]...)
-		if m.Selected >= len(m.Cells) && m.Selected > 0 {
+		m.Tickets = append(append([]query.TicketView{}, m.Tickets[:index]...), m.Tickets[index+1:]...)
+		if m.Selected >= len(m.Tickets) && m.Selected > 0 {
 			m.Selected--
 		}
 		m.Result = Result{Action: ActionDelete, Cell: msg.name}
@@ -319,12 +319,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.Reload == nil {
 			return m, nil
 		}
-		cells, err := m.Reload()
+		tickets, err := m.Reload()
 		if err != nil {
 			m.setError(err.Error())
 			return m, nil
 		}
-		m.Cells = cells
+		m.Tickets = tickets
 		return m, nil
 	case forkResultMsg:
 		if m.ForksInProgress > 0 {
@@ -332,14 +332,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		var reloadErr error
 		if m.Reload != nil {
-			cells, err := m.Reload()
+			tickets, err := m.Reload()
 			if err != nil {
 				reloadErr = err
 			} else {
-				m.Cells = cells
+				m.Tickets = tickets
 			}
 		}
-		reloadErr = errors.Join(reloadErr, m.reloadWaiting())
 		if msg.err != nil || reloadErr != nil {
 			m.setError(errors.Join(msg.err, reloadErr).Error())
 			return m, nil
@@ -351,29 +350,25 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.Reload == nil {
 			return m, m.refreshCmd()
 		}
-		cells, err := m.Reload()
+		tickets, err := m.Reload()
 		if err != nil {
 			m.setError(err.Error())
 			return m, nil
 		}
-		if err := m.reloadWaiting(); err != nil {
-			m.setError(err.Error())
-			return m, nil
+		selectedKey := ""
+		hasSelectedRow := false
+		if m.Selected >= 0 && m.Selected < len(m.Tickets) {
+			selectedKey = ticketRowKey(m.Tickets[m.Selected])
+			hasSelectedRow = true
 		}
-		selectedName := ""
-		hasSelectedCell := false
-		if m.Selected >= 0 && m.Selected < len(m.Cells) {
-			selectedName = m.Cells[m.Selected].Name
-			hasSelectedCell = true
-		}
-		m.Cells = cells
-		if hasSelectedCell {
-			if index := m.cellIndex(selectedName); index >= 0 {
+		m.Tickets = tickets
+		if hasSelectedRow {
+			if index := m.ticketRowIndex(selectedKey); index >= 0 {
 				m.Selected = index
 			}
 		}
-		if m.Selected >= len(m.Cells) {
-			m.Selected = len(m.Cells)
+		if m.Selected >= len(m.Tickets) {
+			m.Selected = len(m.Tickets)
 		}
 		return m, m.refreshCmd()
 	case logEntryMsg:
@@ -387,32 +382,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// reloadWaiting replaces the waiting entries with the stored ones.
-func (m *Model) reloadWaiting() error {
-	if m.ReloadQueue == nil {
-		return nil
+func (m Model) selectedCellRow() (query.TicketView, error) {
+	if m.Selected < 0 || m.Selected >= len(m.Tickets) {
+		return query.TicketView{}, errors.New("no tickets available")
 	}
-	entries, err := m.ReloadQueue()
-	if err != nil {
-		return err
+	selected := m.Tickets[m.Selected]
+	if selected.Cell == nil {
+		return query.TicketView{}, fmt.Errorf("ticket %s has no cell", selected.Issue)
 	}
-	m.Waiting = waitingEntries(entries)
-	return nil
-}
-
-func waitingEntries(entries []query.QueueView) []query.QueueView {
-	var waiting []query.QueueView
-	for _, entry := range entries {
-		if entry.State == query.QueueStateWaiting {
-			waiting = append(waiting, entry)
-		}
-	}
-	return waiting
+	return selected, nil
 }
 
 func (m Model) markProgressCmd(name string, progress string) tea.Cmd {
 	change, handlerName := m.MarkMerged, "mark merged"
-	if progress == cellProgressExcluded {
+	if progress == ticketStatusExcluded {
 		change, handlerName = m.MarkAbandoned, "mark excluded"
 	}
 	return func() tea.Msg {
@@ -424,35 +407,69 @@ func (m Model) markProgressCmd(name string, progress string) tea.Cmd {
 }
 
 func progressKey(progress string) string {
-	if progress == cellProgressExcluded {
+	if progress == ticketStatusExcluded {
 		return "a"
 	}
 	return "m"
 }
 
-func renderCellProgress(progress string) string {
+func renderTicketStatus(row query.TicketView) string {
 	label := "-"
-	switch progress {
-	case cellProgressImplementing:
+	switch row.Status {
+	case ticketStatusWaiting:
+		label = "ready"
+		if len(row.BlockedBy) > 0 {
+			label = "wait " + strings.Join(row.BlockedBy, ",")
+		}
+	case ticketStatusImplementing:
 		label = "impl"
-	case cellProgressInReview:
+	case ticketStatusInReview:
 		label = "review"
-	case cellProgressMerged:
+	case ticketStatusMerged:
 		label = "merged"
-	case cellProgressExcluded:
+	case ticketStatusExcluded:
 		label = "exclude"
 	}
 	return padded(label, lipgloss.Width("exclude"))
 }
 
-// cellIndex returns the position of the Cell with the given name, or -1.
 func (m Model) cellIndex(name string) int {
-	for i, cell := range m.Cells {
-		if cell.Name == name {
+	for i, row := range m.Tickets {
+		if row.Cell != nil && row.Cell.Name == name {
 			return i
 		}
 	}
 	return -1
+}
+
+func (m Model) ticketRowIndex(key string) int {
+	for i, row := range m.Tickets {
+		if ticketRowKey(row) == key {
+			return i
+		}
+	}
+	return -1
+}
+
+func ticketRowKey(row query.TicketView) string {
+	if row.HasTicket() {
+		return "ticket:" + row.Issue
+	}
+	return "cell:" + row.Cell.Name
+}
+
+func ticketLabel(row query.TicketView) string {
+	if row.HasTicket() {
+		return row.Title
+	}
+	return row.Cell.Name
+}
+
+func ticketTemplate(row query.TicketView) string {
+	if row.Cell == nil {
+		return "-"
+	}
+	return row.Cell.Template
 }
 
 func (m Model) lastTemplateIndex() int {
@@ -467,10 +484,10 @@ func (m Model) isExitSelected() bool {
 }
 
 func (m Model) lastSelectableIndex() int {
-	if len(m.Cells) == 0 {
+	if len(m.Tickets) == 0 {
 		return 0
 	}
-	return len(m.Cells) - 1
+	return len(m.Tickets) - 1
 }
 
 func (m Model) View() string {
@@ -489,7 +506,7 @@ func (m Model) View() string {
 }
 
 func renderHeaderLine(m Model) string {
-	focus := "cells"
+	focus := "tickets"
 	switch m.Focus {
 	case FocusTemplates:
 		focus = "templates"
@@ -503,7 +520,7 @@ func renderSplitLayout(m Model) string {
 	leftWidth, rightWidth := paneWidths(m.Width)
 	paneHeight := paneHeight(m)
 	left := renderTemplatesPane(m, leftWidth, paneHeight)
-	right := renderCellsPane(m, rightWidth, paneHeight)
+	right := renderTicketsPane(m, rightWidth, paneHeight)
 	var b strings.Builder
 	b.WriteString(joinSideBySide(left, right, " │ "))
 	return b.String()
@@ -526,19 +543,15 @@ func renderTemplatesPane(m Model, width int, height int) []string {
 	return lines
 }
 
-func renderCellsPane(m Model, width int, height int) []string {
-	lines := make([]string, 0, max(1, len(m.Cells)))
-	if len(m.Cells) == 0 {
-		lines = append(lines, "no cells")
+func renderTicketsPane(m Model, width int, height int) []string {
+	lines := make([]string, 0, max(1, len(m.Tickets)))
+	if len(m.Tickets) == 0 {
+		lines = append(lines, "no tickets")
 	} else {
-		nameWidth, templateWidth := cellWidths(m.Cells)
-		for _, cell := range m.Cells {
-			lines = append(lines, fmt.Sprintf("%s %s  %s  %s  %s%s", currentCellMarker(cell, m.CurrentCell), padded(ellipsize(cell.Label, maxIssueDisplayWidth), nameWidth), padded(ellipsize(cell.Template, maxTemplateDisplayWidth), templateWidth), renderCellProgress(cell.Progress), renderCellStatus(cell, m.StatusFrame), renderCellReview(cell)))
+		labelWidth, templateWidth := ticketWidths(m.Tickets)
+		for _, row := range m.Tickets {
+			lines = append(lines, fmt.Sprintf("%s %s  %s  %s  %s%s", currentCellMarker(row, m.CurrentCell), padded(ellipsize(ticketLabel(row), maxIssueDisplayWidth), labelWidth), padded(ellipsize(ticketTemplate(row), maxTemplateDisplayWidth), templateWidth), renderTicketStatus(row), renderCellStatus(row.Cell, m.StatusFrame), renderCellReview(row.Cell)))
 		}
-	}
-	// Waiting entries follow the Cells, so the selection index stays a Cell index.
-	for _, entry := range m.Waiting {
-		lines = append(lines, renderWaitingEntry(entry))
 	}
 	selected := m.Selected
 	lines, selected = visibleRows(lines, selected, height)
@@ -546,18 +559,6 @@ func renderCellsPane(m Model, width int, height int) []string {
 		lines[i] = renderPaneLine(lines[i], width, m.Focus == FocusCells && i == selected)
 	}
 	return lines
-}
-
-func renderWaitingEntry(entry query.QueueView) string {
-	label := entry.Title
-	if label == "" {
-		label = entry.Issue
-	}
-	line := "  " + ellipsize(label, maxIssueDisplayWidth) + "  wait"
-	if len(entry.BlockedBy) > 0 {
-		line += " " + strings.Join(entry.BlockedBy, ",")
-	}
-	return line
 }
 
 func renderExitLine(m Model) string {
@@ -593,7 +594,7 @@ func paneHeight(m Model) int {
 }
 
 func naturalPaneHeights(m Model) (int, int) {
-	return max(1, len(m.Templates)), max(1, len(m.Cells)) + len(m.Waiting)
+	return max(1, len(m.Templates)), max(1, len(m.Tickets))
 }
 
 func visibleRows(lines []string, selected int, height int) ([]string, int) {
@@ -649,17 +650,20 @@ func maxLineWidth(lines []string) int {
 	return width
 }
 
-func cellWidths(cells []query.CellView) (int, int) {
-	nameWidth := lipgloss.Width("NAME")
+func ticketWidths(rows []query.TicketView) (int, int) {
+	labelWidth := lipgloss.Width("NAME")
 	templateWidth := lipgloss.Width("TEMPLATE")
-	for _, cell := range cells {
-		nameWidth = max(nameWidth, lipgloss.Width(ellipsize(cell.Label, maxIssueDisplayWidth)))
-		templateWidth = max(templateWidth, lipgloss.Width(ellipsize(cell.Template, maxTemplateDisplayWidth)))
+	for _, row := range rows {
+		labelWidth = max(labelWidth, lipgloss.Width(ellipsize(ticketLabel(row), maxIssueDisplayWidth)))
+		templateWidth = max(templateWidth, lipgloss.Width(ellipsize(ticketTemplate(row), maxTemplateDisplayWidth)))
 	}
-	return nameWidth, templateWidth
+	return labelWidth, templateWidth
 }
 
-func renderCellStatus(cell query.CellView, frame int) string {
+func renderCellStatus(cell *query.CellView, frame int) string {
+	if cell == nil {
+		return ""
+	}
 	switch cell.Status {
 	case cellStatusPending:
 		return pendingStatusFrames[frame%len(pendingStatusFrames)]
@@ -670,10 +674,8 @@ func renderCellStatus(cell query.CellView, frame int) string {
 	}
 }
 
-// renderCellReview shows the pull requests of a Cell in review, marked with
-// "!" when a person has to choose merged or abandoned.
-func renderCellReview(cell query.CellView) string {
-	if len(cell.PullRequests) == 0 {
+func renderCellReview(cell *query.CellView) string {
+	if cell == nil || len(cell.PullRequests) == 0 {
 		return ""
 	}
 	marker := ""
@@ -694,8 +696,10 @@ func renderIssueInputLine(m Model) string {
 	if m.AwaitingProgress != "" {
 		return fmt.Sprintf("mark %s %s? press %s again (cannot be undone)", m.AwaitingProgressCell, m.AwaitingProgress, progressKey(m.AwaitingProgress))
 	}
-	if m.Focus == FocusCells && m.Selected >= 0 && m.Selected < len(m.Cells) && m.Cells[m.Selected].NeedsDecision {
-		return fmt.Sprintf("! %s: PRs are partly merged and partly closed; choose merged or abandon", m.Cells[m.Selected].Name)
+	if m.Focus == FocusCells && m.Selected >= 0 && m.Selected < len(m.Tickets) {
+		if cell := m.Tickets[m.Selected].Cell; cell != nil && cell.NeedsDecision {
+			return fmt.Sprintf("! %s: PRs are partly merged and partly closed; choose merged or abandon", cell.Name)
+		}
 	}
 	return ""
 }
@@ -716,8 +720,8 @@ func resetForkInput(m Model) Model {
 	return m
 }
 
-func currentCellMarker(cell query.CellView, currentCell string) string {
-	if currentCell != "" && cell.Name == currentCell {
+func currentCellMarker(row query.TicketView, currentCell string) string {
+	if currentCell != "" && row.Cell != nil && row.Cell.Name == currentCell {
 		return "*"
 	}
 	return " "

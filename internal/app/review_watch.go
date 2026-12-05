@@ -27,23 +27,23 @@ func newReviewWatch(check func() ([]string, error)) *reviewWatch {
 	return &reviewWatch{check: check, now: time.Now}
 }
 
-// mark sets NeedsDecision from the latest check, and starts a new check when a
-// Cell is in review and the last check is older than reviewCheckInterval.
-func (w *reviewWatch) mark(cells []query.CellView) []query.CellView {
+func (w *reviewWatch) mark(tickets []query.TicketView) []query.TicketView {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	inReview := false
-	for _, cell := range cells {
-		inReview = inReview || len(cell.PullRequests) > 0
+	for _, row := range tickets {
+		inReview = inReview || (row.Cell != nil && len(row.Cell.PullRequests) > 0)
 	}
 	if inReview && !w.running && (w.checked.IsZero() || w.now().Sub(w.checked) >= reviewCheckInterval) {
 		w.running = true
 		go w.refresh()
 	}
-	for i := range cells {
-		cells[i].NeedsDecision = w.undecided[cells[i].Name]
+	for _, row := range tickets {
+		if row.Cell != nil {
+			row.Cell.NeedsDecision = w.undecided[row.Cell.Name]
+		}
 	}
-	return cells
+	return tickets
 }
 
 func (w *reviewWatch) refresh() {
