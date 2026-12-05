@@ -43,3 +43,20 @@ func (a FilesystemAdapter) ExistingPaths(ctx context.Context, paths []queue.Work
 	}
 	return queue.NewExistingPaths(existing), nil
 }
+
+// ReadFile returns the content of the file at path under Root. A missing
+// path, including one under a parent that is a file, is reported as not
+// existing rather than as an error.
+func (a FilesystemAdapter) ReadFile(ctx context.Context, path queue.WorkspacePath) (string, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return "", false, err
+	}
+	content, err := os.ReadFile(filepath.Join(a.Root, filepath.FromSlash(path.Value)))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read workspace file %q: %w", path.Value, err)
+	}
+	return string(content), true, nil
+}

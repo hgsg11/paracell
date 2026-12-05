@@ -166,22 +166,9 @@ type WorkspaceFilePort interface {
 	// ExistingPaths returns the paths that exist on disk as files. A directory
 	// counts as missing.
 	ExistingPaths(ctx context.Context, paths []queue.WorkspacePath) (queue.ExistingPaths, error)
-}
-
-// ChangePlanFilePort reads the paths an issue declares it will change from
-// the declaration file of the issue in the workspace.
-type ChangePlanFilePort interface {
-	// ReadChangePlan returns the declaration as written, without validating
-	// the paths. It fails when the file is missing or has a malformed line.
-	ReadChangePlan(ctx context.Context, issue string) (ChangePlanDeclaration, error)
-}
-
-// ChangePlanDeclaration is the modify and create paths read from Source, the
-// declaration file relative to the workspace.
-type ChangePlanDeclaration struct {
-	Source string
-	Modify []string
-	Create []string
+	// ReadFile returns the content of the file at path as is, and whether it
+	// exists. A missing file is not an error.
+	ReadFile(ctx context.Context, path queue.WorkspacePath) (content string, exists bool, err error)
 }
 
 type ContainerPort interface {

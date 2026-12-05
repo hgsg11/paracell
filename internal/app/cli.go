@@ -17,7 +17,6 @@ import (
 	"github.com/hgsg11/paracell/internal/adapter/id"
 	"github.com/hgsg11/paracell/internal/adapter/logging"
 	"github.com/hgsg11/paracell/internal/adapter/output"
-	"github.com/hgsg11/paracell/internal/adapter/planfile"
 	"github.com/hgsg11/paracell/internal/adapter/provider"
 	"github.com/hgsg11/paracell/internal/adapter/state"
 	"github.com/hgsg11/paracell/internal/adapter/system"
@@ -478,7 +477,6 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 			Config: configAdapter,
 			Cells:  cellsAdapter,
 			Files:  workspacefile.NewFilesystemAdapter(workdir),
-			Plans:  planfile.NewFilesystemAdapter(workdir),
 			IDs:    id.RandomGenerator{},
 		}
 		result, err := uc.Execute(ctx, usecase.EnqueueCellInput{

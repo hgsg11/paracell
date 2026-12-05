@@ -3,7 +3,6 @@ package usecase
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,32 +11,26 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/queue"
 )
 
-// fakeFiles reports the listed workspace paths as present on disk.
-type fakeFiles map[string]bool
+// fakeFiles reports the existing workspace paths as present on disk and
+// returns the contents written for the workspace files.
+type fakeFiles struct {
+	existing map[string]bool
+	contents map[string]string
+}
 
 func (f fakeFiles) ExistingPaths(_ context.Context, paths []queue.WorkspacePath) (queue.ExistingPaths, error) {
 	var existing []queue.WorkspacePath
 	for _, path := range paths {
-		if f[path.Value] {
+		if f.existing[path.Value] {
 			existing = append(existing, path)
 		}
 	}
 	return queue.NewExistingPaths(existing), nil
 }
 
-// errMissingPlan is what fakePlans returns for an issue without a declaration.
-var errMissingPlan = errors.New("change plan file does not exist")
-
-// fakePlans returns the declaration written for each issue. An issue without
-// one fails like a missing declaration file.
-type fakePlans map[string]ChangePlanDeclaration
-
-func (f fakePlans) ReadChangePlan(_ context.Context, issue string) (ChangePlanDeclaration, error) {
-	declaration, ok := f[issue]
-	if !ok {
-		return ChangePlanDeclaration{}, fmt.Errorf("issue %s: %w", issue, errMissingPlan)
-	}
-	return declaration, nil
+func (f fakeFiles) ReadFile(_ context.Context, path queue.WorkspacePath) (string, bool, error) {
+	content, ok := f.contents[path.Value]
+	return content, ok, nil
 }
 
 // queueInput is an enqueue input together with the paths its declaration
@@ -54,13 +47,12 @@ type queueTestPorts struct {
 	*fakePorts
 	ids   *sequenceIDGenerator
 	files fakeFiles
-	plans fakePlans
 }
 
 func newQueueTestPorts(files ...string) queueTestPorts {
-	ports := queueTestPorts{fakePorts: newFakePorts(), ids: &sequenceIDGenerator{}, files: fakeFiles{}, plans: fakePlans{}}
+	ports := queueTestPorts{fakePorts: newFakePorts(), ids: &sequenceIDGenerator{}, files: fakeFiles{existing: map[string]bool{}, contents: map[string]string{}}}
 	for _, file := range files {
-		ports.files[file] = true
+		ports.files.existing[file] = true
 	}
 	return ports
 }
@@ -77,8 +69,20 @@ func (p queueTestPorts) clean() CleanCellUseCase {
 
 // declare writes the declaration of the input and returns the input to enqueue it.
 func (p queueTestPorts) declare(input queueInput) EnqueueCellInput {
-	p.plans[input.Issue] = ChangePlanDeclaration{Source: ".paracell/plans/" + input.Issue + ".paths", Modify: input.Modify, Create: input.Create}
+	var content strings.Builder
+	for _, path := range input.Modify {
+		content.WriteString("modify " + path + "\n")
+	}
+	for _, path := range input.Create {
+		content.WriteString("create " + path + "\n")
+	}
+	p.writePlan(input.Issue, content.String())
 	return EnqueueCellInput{Issue: input.Issue, Template: input.Template, Prefix: input.Prefix}
+}
+
+// writePlan writes content to the declaration file of issue.
+func (p queueTestPorts) writePlan(issue string, content string) {
+	p.files.contents[".paracell/plans/"+issue+".paths"] = content
 }
 
 func (p queueTestPorts) enqueue(t *testing.T, input queueInput) EnqueueCellOutput {
@@ -91,7 +95,7 @@ func (p queueTestPorts) enqueue(t *testing.T, input queueInput) EnqueueCellOutpu
 }
 
 func (p queueTestPorts) enqueueUseCase() EnqueueCellUseCase {
-	return EnqueueCellUseCase{Config: p, Cells: p, Files: p.files, Plans: p.plans, IDs: p.ids}
+	return EnqueueCellUseCase{Config: p, Cells: p, Files: p.files, IDs: p.ids}
 }
 
 // sync runs paracell sync without a review provider, so it only starts entries.
@@ -373,7 +377,7 @@ func TestForkCellはキューの判定に入らない(t *testing.T) {
 func TestEnqueueCellは宣言ファイルのパスで照合して登録する(t *testing.T) {
 	// Arrange
 	ports := newQueueTestPorts("a.go")
-	ports.plans["1"] = ChangePlanDeclaration{Source: ".paracell/plans/1.paths", Modify: []string{"a.go"}, Create: []string{"b.go"}}
+	ports.writePlan("1", "# plan\nmodify a.go\ncreate b.go\n")
 
 	// Act
 	output, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "1", Template: "feat"})
@@ -394,8 +398,8 @@ func TestEnqueueCellは宣言ファイルのパスで照合して登録する(t 
 	}
 }
 
-// A declaration the port cannot read registers nothing.
-func TestEnqueueCellは宣言を読めなければエラーにし何も登録しない(t *testing.T) {
+// A missing declaration file registers nothing.
+func TestEnqueueCellは宣言ファイルがなければエラーにし何も登録しない(t *testing.T) {
 	// Arrange
 	ports := newQueueTestPorts("a.go")
 
@@ -403,8 +407,8 @@ func TestEnqueueCellは宣言を読めなければエラーにし何も登録し
 	_, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "1", Template: "feat"})
 
 	// Assert
-	if !errors.Is(err, errMissingPlan) {
-		t.Fatalf("error = %v, want the port error", err)
+	if err == nil || !strings.Contains(err.Error(), ".paracell/plans/1.paths does not exist") {
+		t.Fatalf("error = %v", err)
 	}
 	if len(ports.cells.Queue.Entries) != 0 || len(ports.cells.Groups) != 0 {
 		t.Fatalf("state changed: %#v", ports.cells)
@@ -413,21 +417,21 @@ func TestEnqueueCellは宣言を読めなければエラーにし何も登録し
 
 // A declaration without any path or with an invalid path names the file.
 func TestEnqueueCellは宣言の誤りを宣言ファイルのパスつきで拒否する(t *testing.T) {
-	cases := map[string]ChangePlanDeclaration{
-		"empty":    {Source: ".paracell/plans/1.paths"},
-		"absolute": {Source: ".paracell/plans/1.paths", Modify: []string{"/a.go"}},
+	cases := map[string]string{
+		"empty":    "# nothing\n",
+		"absolute": "modify /a.go\n",
 	}
-	for name, declaration := range cases {
+	for name, content := range cases {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
 			ports := newQueueTestPorts("a.go")
-			ports.plans["1"] = declaration
+			ports.writePlan("1", content)
 
 			// Act
 			_, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "1", Template: "feat"})
 
 			// Assert
-			if err == nil || !strings.HasPrefix(err.Error(), ".paracell/plans/1.paths: ") {
+			if err == nil || !strings.HasPrefix(err.Error(), ".paracell/plans/1.paths") {
 				t.Fatalf("error = %v", err)
 			}
 			if len(ports.cells.Queue.Entries) != 0 {

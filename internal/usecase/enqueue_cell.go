@@ -2,7 +2,6 @@ package usecase
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
@@ -29,7 +28,6 @@ type EnqueueCellUseCase struct {
 	Config ConfigPort
 	Cells  CellPort
 	Files  WorkspaceFilePort
-	Plans  ChangePlanFilePort
 	IDs    IDGenerator
 }
 
@@ -59,13 +57,17 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	if resolved.Commander == nil {
 		return EnqueueCellOutput{}, fmt.Errorf("template %q does not define a CommanderCell", input.Template)
 	}
-	declaration, err := u.Plans.ReadChangePlan(ctx, input.Issue)
+	file, err := queue.NewChangePlanFile(input.Issue)
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
-	plan, err := newChangePlan(declaration.Modify, declaration.Create)
+	content, exists, err := u.Files.ReadFile(ctx, file.Path)
 	if err != nil {
-		return EnqueueCellOutput{}, fmt.Errorf("%s: %w", declaration.Source, err)
+		return EnqueueCellOutput{}, err
+	}
+	plan, err := queue.NewDeclaredChangePlan(file, content, exists)
+	if err != nil {
+		return EnqueueCellOutput{}, err
 	}
 	note := ""
 	if input.Note != nil {
@@ -100,25 +102,4 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 		return EnqueueCellOutput{}, err
 	}
 	return output, nil
-}
-
-func newChangePlan(modify []string, create []string) (queue.ChangePlan, error) {
-	var errs error
-	toPaths := func(values []string) []queue.WorkspacePath {
-		paths := make([]queue.WorkspacePath, 0, len(values))
-		for _, value := range values {
-			path, err := queue.NewWorkspacePath(value)
-			if err != nil {
-				errs = errors.Join(errs, err)
-				continue
-			}
-			paths = append(paths, path)
-		}
-		return paths
-	}
-	modifyPaths, createPaths := toPaths(modify), toPaths(create)
-	if errs != nil {
-		return queue.ChangePlan{}, errs
-	}
-	return queue.NewChangePlan(modifyPaths, createPaths)
 }
