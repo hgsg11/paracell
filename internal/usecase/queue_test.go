@@ -12,9 +12,14 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
+type declaredPaths struct {
+	modify []string
+	create []string
+}
+
 type fakeFiles struct {
 	existing map[string]bool
-	contents map[string]string
+	declared map[string]declaredPaths
 }
 
 func (f fakeFiles) ExistingPaths(_ context.Context, paths []plan.WorkspacePath) (plan.ExistingPaths, error) {
@@ -27,9 +32,9 @@ func (f fakeFiles) ExistingPaths(_ context.Context, paths []plan.WorkspacePath) 
 	return plan.NewExistingPaths(existing), nil
 }
 
-func (f fakeFiles) ReadFile(_ context.Context, path plan.WorkspacePath) (string, bool, error) {
-	content, ok := f.contents[path.Value]
-	return content, ok, nil
+func (f fakeFiles) DeclaredPaths(_ context.Context, issue string) ([]string, []string, error) {
+	declared := f.declared[issue]
+	return declared.modify, declared.create, nil
 }
 
 type queueInput struct {
@@ -48,7 +53,7 @@ type queueTestPorts struct {
 }
 
 func newQueueTestPorts(files ...string) queueTestPorts {
-	ports := queueTestPorts{fakePorts: newFakePorts(), ids: &sequenceIDGenerator{}, files: fakeFiles{existing: map[string]bool{}, contents: map[string]string{}}}
+	ports := queueTestPorts{fakePorts: newFakePorts(), ids: &sequenceIDGenerator{}, files: fakeFiles{existing: map[string]bool{}, declared: map[string]declaredPaths{}}}
 	for _, file := range files {
 		ports.files.existing[file] = true
 	}
@@ -66,14 +71,7 @@ func (p queueTestPorts) clean() CleanCellUseCase {
 }
 
 func (p queueTestPorts) declare(input queueInput) EnqueueCellInput {
-	var content strings.Builder
-	for _, path := range input.Modify {
-		content.WriteString("modify " + path + "\n")
-	}
-	for _, path := range input.Create {
-		content.WriteString("create " + path + "\n")
-	}
-	p.writePlan(input.Issue, content.String())
+	p.writePlan(input.Issue, input.Modify, input.Create)
 	title := input.Title
 	if title == "" {
 		title = "title of " + input.Issue
@@ -81,8 +79,8 @@ func (p queueTestPorts) declare(input queueInput) EnqueueCellInput {
 	return EnqueueCellInput{Issue: input.Issue, Title: title, Template: input.Template, Prefix: input.Prefix}
 }
 
-func (p queueTestPorts) writePlan(issue string, content string) {
-	p.files.contents[".paracell/plans/"+issue+".paths"] = content
+func (p queueTestPorts) writePlan(issue string, modify []string, create []string) {
+	p.files.declared[issue] = declaredPaths{modify: modify, create: create}
 }
 
 func (p queueTestPorts) enqueue(t *testing.T, input queueInput) EnqueueCellOutput {
@@ -569,9 +567,9 @@ func TestForkCellはチケットを持たずキューに入らない(t *testing.
 	}
 }
 
-func TestEnqueueCellは宣言ファイルのパスでPlanを登録する(t *testing.T) {
+func TestEnqueueCellは宣言されたパスでPlanを登録する(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
-	ports.writePlan("1", "# plan\nmodify a.go\ncreate b.go\n")
+	ports.writePlan("1", []string{"a.go"}, []string{"b.go"})
 
 	output, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "1", Title: "title", Template: "feat"})
 
@@ -591,12 +589,12 @@ func TestEnqueueCellは宣言ファイルのパスでPlanを登録する(t *test
 	}
 }
 
-func TestEnqueueCellは宣言ファイルがなければエラーにし何も登録しない(t *testing.T) {
+func TestEnqueueCellは宣言がなければissueつきのエラーにし何も登録しない(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 
 	_, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "1", Title: "title", Template: "feat"})
 
-	if err == nil || !strings.Contains(err.Error(), ".paracell/plans/1.paths does not exist") {
+	if err == nil || !strings.HasPrefix(err.Error(), "declared paths of issue 1:") {
 		t.Fatalf("error = %v", err)
 	}
 	if len(ports.cells.Tickets) != 0 || len(ports.cells.Plans.Items) != 0 || len(ports.cells.Groups) != 0 {
@@ -604,24 +602,16 @@ func TestEnqueueCellは宣言ファイルがなければエラーにし何も登
 	}
 }
 
-func TestEnqueueCellは宣言の誤りを宣言ファイルのパスつきで拒否する(t *testing.T) {
-	cases := map[string]string{
-		"empty":    "# nothing\n",
-		"absolute": "modify /a.go\n",
+func TestEnqueueCellはワークスペースのファイルでない宣言パスをissueつきで拒否する(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.writePlan("1", []string{"/a.go"}, nil)
+
+	_, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "1", Title: "title", Template: "feat"})
+
+	if err == nil || !strings.HasPrefix(err.Error(), "declared paths of issue 1:") || !strings.Contains(err.Error(), `"/a.go"`) {
+		t.Fatalf("error = %v", err)
 	}
-	for name, content := range cases {
-		t.Run(name, func(t *testing.T) {
-			ports := newQueueTestPorts("a.go")
-			ports.writePlan("1", content)
-
-			_, err := ports.enqueueUseCase().Execute(context.Background(), EnqueueCellInput{Issue: "1", Title: "title", Template: "feat"})
-
-			if err == nil || !strings.HasPrefix(err.Error(), ".paracell/plans/1.paths") {
-				t.Fatalf("error = %v", err)
-			}
-			if len(ports.cells.Tickets) != 0 {
-				t.Fatalf("state changed: %#v", ports.cells)
-			}
-		})
+	if len(ports.cells.Tickets) != 0 {
+		t.Fatalf("state changed: %#v", ports.cells)
 	}
 }

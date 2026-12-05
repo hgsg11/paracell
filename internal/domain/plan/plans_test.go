@@ -9,14 +9,7 @@ import (
 
 func planOf(t *testing.T, ticketID string, modify []string, create []string) Plan {
 	t.Helper()
-	var modifyPaths, createPaths []WorkspacePath
-	for _, value := range modify {
-		modifyPaths = append(modifyPaths, mustPath(t, value))
-	}
-	for _, value := range create {
-		createPaths = append(createPaths, mustPath(t, value))
-	}
-	return mustPlan(t, ticketID, modifyPaths, createPaths)
+	return mustPlan(t, ticketID, modify, create)
 }
 
 func existingOf(t *testing.T, values ...string) ExistingPaths {

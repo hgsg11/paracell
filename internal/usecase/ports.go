@@ -212,7 +212,7 @@ type CellDirectoryPort interface {
 
 type WorkspaceFilePort interface {
 	ExistingPaths(ctx context.Context, paths []plan.WorkspacePath) (plan.ExistingPaths, error)
-	ReadFile(ctx context.Context, path plan.WorkspacePath) (content string, exists bool, err error)
+	DeclaredPaths(ctx context.Context, issue string) (modify []string, create []string, err error)
 }
 
 type ContainerPort interface {

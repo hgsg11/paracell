@@ -8,26 +8,13 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
-func mustPath(t *testing.T, value string) plan.WorkspacePath {
-	t.Helper()
-	path, err := plan.NewWorkspacePath(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
 func addPlan(t *testing.T, plans *plan.Plans, ticketID string, modify ...string) {
 	t.Helper()
-	var paths []plan.WorkspacePath
-	for _, value := range modify {
-		paths = append(paths, mustPath(t, value))
-	}
-	item, err := plan.NewPlan(ticketID, paths, nil)
+	item, err := plan.NewPlan(ticketID, modify, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := plans.Add(item, plan.NewExistingPaths(paths)); err != nil {
+	if _, err := plans.Add(item, plan.NewExistingPaths(item.Modify)); err != nil {
 		t.Fatal(err)
 	}
 }

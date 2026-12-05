@@ -44,7 +44,7 @@ func planTestPaths(t *testing.T, values ...string) []plan.WorkspacePath {
 func enqueueState(t *testing.T, adapter SQLiteCellAdapter, ticketID, issue string, modify []string, create []string) {
 	t.Helper()
 	waiting := newTestTicket(t, ticketID, issue, ticket.Waiting)
-	item, err := plan.NewPlan(ticketID, planTestPaths(t, modify...), planTestPaths(t, create...))
+	item, err := plan.NewPlan(ticketID, modify, create)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestSQLiteStateはチケットとPlansとQueueEntryを保存し同じ値と
 	if len(got.Tickets) != 2 || got.Tickets[0] != (ticket.DevelopmentTicket{ID: "t1", Issue: "1", Title: "title of 1", Status: ticket.Waiting, Version: 1}) {
 		t.Fatalf("tickets = %#v", got.Tickets)
 	}
-	wantPlan, _ := plan.NewPlan("t1", planTestPaths(t, "b.go", "a.go"), planTestPaths(t, "c.go"))
+	wantPlan, _ := plan.NewPlan("t1", []string{"b.go", "a.go"}, []string{"c.go"})
 	wantPlan.Sequence = 1
 	if got.Plans.Version != 2 || len(got.Plans.Items) != 2 || !reflect.DeepEqual(got.Plans.Items[0], wantPlan) || got.Plans.Items[1].Sequence != 2 {
 		t.Fatalf("plans = %#v", got.Plans)
@@ -284,7 +284,7 @@ func TestSQLiteState_AC9_最初のPlans書き込みが競合したらErrVersionC
 	}
 	enqueueState(t, adapter, "t1", "1", []string{"a.go"}, nil)
 	waiting := newTestTicket(t, "t2", "2", ticket.Waiting)
-	item, err := plan.NewPlan("t2", nil, planTestPaths(t, "b.go"))
+	item, err := plan.NewPlan("t2", nil, []string{"b.go"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestSQLiteStateは知らないチケットを指すPlanとQueueEntryとCell
 	group, commander := persistedTestCell(t, "group-1", "commander-1", "1")
 	group.TicketID = "missing"
 	entry, _ := queue.NewQueueEntry("e1", "missing", queue.ForkRequest{Template: "feat"})
-	item, _ := plan.NewPlan("missing", nil, planTestPaths(t, "a.go"))
+	item, _ := plan.NewPlan("missing", nil, []string{"a.go"})
 	for name, change := range map[string]func(*usecase.CellSet){
 		"group": func(set *usecase.CellSet) {
 			set.Groups, set.Commanders = append(set.Groups, group), append(set.Commanders, commander)

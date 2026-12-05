@@ -23,15 +23,7 @@ func (PlansFactory) Restore(raw []RestoredPlan, version uint64) (Plans, error) {
 			return Plans{}, fmt.Errorf("restore plan of ticket %q: duplicate ticket or sequence", stored.TicketID)
 		}
 		tickets[stored.TicketID], sequences[stored.Sequence] = true, true
-		modify, err := restoreWorkspacePaths(stored.Modify)
-		if err != nil {
-			return Plans{}, fmt.Errorf("restore plan of ticket %q: %w", stored.TicketID, err)
-		}
-		create, err := restoreWorkspacePaths(stored.Create)
-		if err != nil {
-			return Plans{}, fmt.Errorf("restore plan of ticket %q: %w", stored.TicketID, err)
-		}
-		item, err := NewPlan(stored.TicketID, modify, create)
+		item, err := NewPlan(stored.TicketID, stored.Modify, stored.Create)
 		if err != nil {
 			return Plans{}, fmt.Errorf("restore plan of ticket %q: %w", stored.TicketID, err)
 		}
@@ -43,16 +35,4 @@ func (PlansFactory) Restore(raw []RestoredPlan, version uint64) (Plans, error) {
 	}
 	sortBySequence(plans.Items)
 	return plans, nil
-}
-
-func restoreWorkspacePaths(values []string) ([]WorkspacePath, error) {
-	paths := make([]WorkspacePath, 0, len(values))
-	for _, value := range values {
-		p, err := NewWorkspacePath(value)
-		if err != nil {
-			return nil, err
-		}
-		paths = append(paths, p)
-	}
-	return paths, nil
 }

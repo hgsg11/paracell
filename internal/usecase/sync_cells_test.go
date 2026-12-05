@@ -30,7 +30,7 @@ func pathsOf(t *testing.T, values []string) []plan.WorkspacePath {
 
 func planTicket(t *testing.T, set *CellSet, ticketID string, modify []string, create []string) {
 	t.Helper()
-	item, err := plan.NewPlan(ticketID, pathsOf(t, modify), pathsOf(t, create))
+	item, err := plan.NewPlan(ticketID, modify, create)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,7 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/hgsg11/paracell/internal/domain/plan"
 )
@@ -41,16 +43,55 @@ func (a FilesystemAdapter) ExistingPaths(ctx context.Context, paths []plan.Works
 	return plan.NewExistingPaths(existing), nil
 }
 
-func (a FilesystemAdapter) ReadFile(ctx context.Context, path plan.WorkspacePath) (string, bool, error) {
+func (a FilesystemAdapter) DeclaredPaths(ctx context.Context, issue string) ([]string, []string, error) {
 	if err := ctx.Err(); err != nil {
-		return "", false, err
+		return nil, nil, err
 	}
-	content, err := os.ReadFile(filepath.Join(a.Root, filepath.FromSlash(path.Value)))
+	if issue == "" || strings.ContainsAny(issue, `/\`) || strings.Contains(issue, "..") {
+		return nil, nil, fmt.Errorf("issue %q cannot name a declared paths file: it must not be empty or contain /, \\, or ..", issue)
+	}
+	file := ".paracell/plans/" + issue + ".paths"
+	content, err := os.ReadFile(filepath.Join(a.Root, filepath.FromSlash(file)))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return "", false, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("read workspace file %q: %w", path.Value, err)
+		return nil, nil, fmt.Errorf("read declared paths %q: %w", file, err)
 	}
-	return string(content), true, nil
+	return parseDeclaredPaths(file, string(content))
+}
+
+const declaredPathsFormat = "one declaration per line, the kind then the path:\n" +
+	"  # comment\n" +
+	"  modify internal/usecase/sync_cells.go\n" +
+	"  create internal/domain/service/new_service.go"
+
+func parseDeclaredPaths(file string, content string) ([]string, []string, error) {
+	var modify, create []string
+	var errs error
+	for index, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		kind, path := line, ""
+		if space := strings.IndexFunc(line, unicode.IsSpace); space >= 0 {
+			kind, path = line[:space], strings.TrimSpace(line[space:])
+		}
+		at := fmt.Sprintf("%s:%d", file, index+1)
+		switch {
+		case kind != "modify" && kind != "create":
+			errs = errors.Join(errs, fmt.Errorf("%s: kind %q is not modify or create", at, kind))
+		case path == "":
+			errs = errors.Join(errs, fmt.Errorf("%s: %s has no path", at, kind))
+		case kind == "modify":
+			modify = append(modify, path)
+		default:
+			create = append(create, path)
+		}
+	}
+	if errs != nil {
+		return nil, nil, fmt.Errorf("%w\nwrite %s", errs, declaredPathsFormat)
+	}
+	return modify, create, nil
 }

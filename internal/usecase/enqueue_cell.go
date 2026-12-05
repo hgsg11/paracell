@@ -60,17 +60,13 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	if resolved.Commander == nil {
 		return EnqueueCellOutput{}, fmt.Errorf("template %q does not define a CommanderCell", input.Template)
 	}
-	file, err := plan.NewPlanFilePath(input.Issue)
+	modify, create, err := u.Files.DeclaredPaths(ctx, waiting.Issue)
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}
-	content, exists, err := u.Files.ReadFile(ctx, file)
+	declared, err := plan.NewPlan(ticketID, modify, create)
 	if err != nil {
-		return EnqueueCellOutput{}, err
-	}
-	declared, err := plan.NewDeclaredPlan(ticketID, file, content, exists)
-	if err != nil {
-		return EnqueueCellOutput{}, err
+		return EnqueueCellOutput{}, fmt.Errorf("declared paths of issue %s: %w", waiting.Issue, err)
 	}
 	request, err := queue.NewForkRequest(input.Template, input.Prefix, input.Command)
 	if err != nil {

@@ -1,6 +1,9 @@
 package plan
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 type Plan struct {
 	TicketID string
@@ -9,11 +12,16 @@ type Plan struct {
 	Sequence uint64
 }
 
-func NewPlan(ticketID string, modify []WorkspacePath, create []WorkspacePath) (Plan, error) {
+func NewPlan(ticketID string, modify []string, create []string) (Plan, error) {
 	if ticketID == "" {
 		return Plan{}, fmt.Errorf("plan ticket id is required")
 	}
-	plan := Plan{TicketID: ticketID, Modify: uniquePaths(modify), Create: uniquePaths(create)}
+	modifyPaths, modifyErr := newWorkspacePaths(modify)
+	createPaths, createErr := newWorkspacePaths(create)
+	if err := errors.Join(modifyErr, createErr); err != nil {
+		return Plan{}, err
+	}
+	plan := Plan{TicketID: ticketID, Modify: uniquePaths(modifyPaths), Create: uniquePaths(createPaths)}
 	if len(plan.Modify) == 0 && len(plan.Create) == 0 {
 		return Plan{}, fmt.Errorf("plan requires at least one modify or create path")
 	}
@@ -61,4 +69,18 @@ func uniquePaths(paths []WorkspacePath) []WorkspacePath {
 		unique = append(unique, p)
 	}
 	return unique
+}
+
+func newWorkspacePaths(values []string) ([]WorkspacePath, error) {
+	paths := make([]WorkspacePath, 0, len(values))
+	var errs error
+	for _, value := range values {
+		path, err := NewWorkspacePath(value)
+		if err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths, errs
 }
