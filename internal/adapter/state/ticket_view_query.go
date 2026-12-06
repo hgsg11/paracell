@@ -22,7 +22,7 @@ func (a SQLiteCellAdapter) ListTicketViews(ctx context.Context) ([]query.TicketV
 		return nil, fmt.Errorf("begin ticket view read: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, err := queryRows(ctx, tx)
+	rows, err := queryCellViewRows(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -45,11 +45,11 @@ func (a SQLiteCellAdapter) ListTicketViews(ctx context.Context) ([]query.TicketV
 	cellsByTicket := make(map[string]*query.CellView, len(rows))
 	var unticketed []*query.CellView
 	for _, row := range rows {
-		cellView, err := newCellView(row.Record, tickets)
+		cellView, err := newCellView(row, tickets)
 		if err != nil {
 			return nil, err
 		}
-		ticketID := row.Record.CellGroup.TicketID
+		ticketID := row.TicketID
 		if ticketID == "" {
 			unticketed = append(unticketed, &cellView)
 			continue

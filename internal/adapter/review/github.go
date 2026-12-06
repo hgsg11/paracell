@@ -1,4 +1,3 @@
-// Package review follows pull requests on a review provider.
 package review
 
 import (
@@ -20,9 +19,6 @@ const originRemote = "origin"
 
 var _ usecase.ReviewPort = GitHubAdapter{}
 
-// GitHubAdapter pushes with git and follows pull requests with the gh CLI. The
-// user signs in to gh beforehand. gh reads the repository from the worktree,
-// so the runner must be a system.DirRunner.
 type GitHubAdapter struct {
 	Runner system.Runner
 	Root   string
@@ -38,17 +34,15 @@ func (a GitHubAdapter) InspectSource(ctx context.Context, source cell.SourceReso
 	if err != nil {
 		return review.WorktreeChanges{}, err
 	}
-	count, err := a.Runner.Output(ctx, "git", "-C", worktree, "rev-list", "--count", compareBase(source.Base)+"..HEAD")
+	count, err := a.Runner.Output(ctx, "git", "-C", worktree, "rev-list", "--count", compareBase(source.Base())+"..HEAD")
 	if err != nil {
 		return review.WorktreeChanges{}, err
 	}
-	return review.WorktreeChanges{WorktreePath: source.WorktreePath, Uncommitted: strings.TrimSpace(status) != "", Committed: strings.TrimSpace(count) != "0"}, nil
+	return review.WorktreeChanges{WorktreePath: source.WorktreePath(), Uncommitted: strings.TrimSpace(status) != "", Committed: strings.TrimSpace(count) != "0"}, nil
 }
 
-// Push sends the branch to origin. The branch belongs to the Cell, so a
-// rewritten history is pushed as long as nobody else pushed in between.
 func (a GitHubAdapter) Push(ctx context.Context, source cell.SourceResource) error {
-	return a.Runner.Run(ctx, "git", "-C", a.worktreePath(source), "push", "--force-with-lease", "-u", originRemote, source.Branch)
+	return a.Runner.Run(ctx, "git", "-C", a.worktreePath(source), "push", "--force-with-lease", "-u", originRemote, source.Branch())
 }
 
 func (a GitHubAdapter) OpenPullRequest(ctx context.Context, source cell.SourceResource, issue string, title string, body string) (string, error) {
@@ -56,15 +50,15 @@ func (a GitHubAdapter) OpenPullRequest(ctx context.Context, source cell.SourceRe
 	if err != nil {
 		return "", err
 	}
-	open, err := gh.Output(ctx, "gh", "pr", "list", "--head", source.Branch, "--state", "open", "--json", "number", "--jq", ".[0].number")
+	open, err := gh.Output(ctx, "gh", "pr", "list", "--head", source.Branch(), "--state", "open", "--json", "number", "--jq", ".[0].number")
 	if err != nil {
 		return "", err
 	}
 	if number := strings.TrimSpace(open); number != "" {
 		return number, nil
 	}
-	args := []string{"pr", "create", "--head", source.Branch, "--title", title, "--body", withClosingReference(body, issue)}
-	if base := baseBranch(source.Base); base != "" {
+	args := []string{"pr", "create", "--head", source.Branch(), "--title", title, "--body", withClosingReference(body, issue)}
+	if base := baseBranch(source.Base()); base != "" {
 		args = append(args, "--base", base)
 	}
 	output, err := gh.Output(ctx, "gh", args...)
@@ -108,14 +102,12 @@ func (a GitHubAdapter) gh(source cell.SourceResource) (system.Runner, error) {
 }
 
 func (a GitHubAdapter) worktreePath(source cell.SourceResource) string {
-	if filepath.IsAbs(source.WorktreePath) || a.Root == "" {
-		return source.WorktreePath
+	if filepath.IsAbs(source.WorktreePath()) || a.Root == "" {
+		return source.WorktreePath()
 	}
-	return filepath.Join(a.Root, source.WorktreePath)
+	return filepath.Join(a.Root, source.WorktreePath())
 }
 
-// compareBase is the ref the branch is compared with to find its own commits.
-// Without a configured base, the default branch of origin stands in.
 func compareBase(base string) string {
 	if base == "" || base == "current" {
 		return originRemote + "/HEAD"
@@ -123,8 +115,6 @@ func compareBase(base string) string {
 	return base
 }
 
-// baseBranch is the branch name the pull request targets. An empty name lets
-// GitHub use the repository's default branch.
 func baseBranch(base string) string {
 	if base == "" || base == "current" {
 		return ""
@@ -136,8 +126,6 @@ func baseBranch(base string) string {
 
 var issueNumberPattern = regexp.MustCompile(`^#?([0-9]+)$`)
 
-// withClosingReference appends "Closes #<issue>" unless the body already has
-// it. An issue that is not a GitHub issue number gets no reference.
 func withClosingReference(body string, issue string) string {
 	match := issueNumberPattern.FindStringSubmatch(strings.TrimSpace(issue))
 	if match == nil {
@@ -156,7 +144,6 @@ func withClosingReference(body string, issue string) string {
 
 var pullRequestURLPattern = regexp.MustCompile(`/pull/([0-9]+)\s*$`)
 
-// pullRequestNumber reads the number from the URL that gh pr create prints last.
 func pullRequestNumber(output string) (string, error) {
 	match := pullRequestURLPattern.FindStringSubmatch(strings.TrimSpace(output))
 	if match == nil {
@@ -198,8 +185,6 @@ func parsePullRequest(output string) (usecase.PullRequestReport, error) {
 	default:
 		return usecase.PullRequestReport{}, fmt.Errorf("unsupported pull request state %q", raw.State)
 	}
-	// The latest approving or blocking review of each author stands; a
-	// dismissed review withdraws it.
 	standing := map[string]string{}
 	for _, submitted := range raw.Reviews {
 		if submitted.SubmittedAt == nil || submitted.State == "PENDING" {

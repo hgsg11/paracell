@@ -2,8 +2,6 @@ package cell
 
 import "strings"
 
-// SafeResourceName converts arbitrary input into a name that can safely be
-// shared by filesystem paths, tmux sessions, and Docker resources.
 func SafeResourceName(value string, fallback string) string {
 	result := strings.Trim(safeResourceName(value), "._-")
 	if result != "" {

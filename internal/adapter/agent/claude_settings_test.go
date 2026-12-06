@@ -13,10 +13,8 @@ import (
 	"time"
 
 	"github.com/hgsg11/paracell/internal/domain/agent"
-	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
-// hooksOnlySettings is the file the issue describes, written with a 2-space indent.
 const hooksOnlySettings = `{
   "hooks": {
     "UserPromptSubmit": [
@@ -43,7 +41,6 @@ const hooksOnlySettings = `{
 }
 `
 
-// issueSettings is the JSON shown in issue #152.
 const issueSettings = `{
   "hooks": {
     "UserPromptSubmit": [
@@ -363,10 +360,9 @@ func TestClaudeSettingsのコマンドはCellの中だけでParacellを呼ぶ(t 
 	}
 }
 
-func TestClaudeSettingsは未知のTriggerとStatusをエラーにする(t *testing.T) {
+func TestClaudeSettingsは未知のTriggerをエラーにする(t *testing.T) {
 	for name, hook := range map[string]agent.AgentStatusHook{
-		"Trigger": {Trigger: agent.AgentTrigger("unknown"), Status: cell.Pending},
-		"Status":  {Trigger: agent.TurnStarted, Status: cell.CellStatus("done")},
+		"Trigger": agent.NewAgentStatusHook(agent.AgentTrigger("unknown"), "paracell pending"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), ".claude", "settings.json")
@@ -383,8 +379,6 @@ func TestClaudeSettingsは未知のTriggerとStatusをエラーにする(t *test
 	}
 }
 
-// runHookCommand runs cmd as Claude Code would, with a fake paracell on PATH,
-// and returns the arguments the fake was called with.
 func runHookCommand(t *testing.T, cmd string, cellName string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -450,8 +444,6 @@ type fileSnapshot struct {
 	modTime time.Time
 }
 
-// snapshotWithOldModTime moves the file's modification time into the past, so
-// a rewrite within the same clock tick is still detected.
 func snapshotWithOldModTime(t *testing.T, path string) fileSnapshot {
 	t.Helper()
 	old := time.Now().Add(-time.Hour).Truncate(time.Second)

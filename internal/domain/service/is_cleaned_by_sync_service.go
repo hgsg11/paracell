@@ -6,6 +6,6 @@ import (
 )
 
 func IsCleanedBySyncService(group cell.CellGroup, tickets []ticket.DevelopmentTicket) bool {
-	t, ok := ticket.FindTicket(tickets, group.TicketID)
+	t, ok := ticket.FindTicket(tickets, group.TicketID())
 	return ok && t.Status == ticket.Merged
 }

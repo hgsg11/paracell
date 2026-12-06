@@ -41,7 +41,7 @@ type prepareWorkspaceFactory struct {
 	session *prepareWorkspace
 }
 
-func (f prepareWorkspaceFactory) Workspace(template.WorkspaceDriverType) (usecase.WorkspacePort, error) {
+func (f prepareWorkspaceFactory) Workspace(string) (usecase.WorkspacePort, error) {
 	return f.session, nil
 }
 
@@ -53,7 +53,7 @@ func (*prepareWorkspace) CreateWorkspace(context.Context, cell.WorkspaceResource
 func (*prepareWorkspace) CleanWorkspace(context.Context, cell.WorkspaceResource) error  { return nil }
 func (s *prepareWorkspace) EnterCommand(ctx context.Context, resource cell.WorkspaceResource) (*exec.Cmd, error) {
 	s.prepared = resource
-	return exec.CommandContext(ctx, "tmux", "enter", resource.Name), nil
+	return exec.CommandContext(ctx, "tmux", "enter", resource.Name()), nil
 }
 func (*prepareWorkspace) EnterWorkspace(context.Context, cell.WorkspaceResource) error { return nil }
 func (*prepareWorkspace) EnterRootWorkspace(context.Context, string) error {
@@ -70,10 +70,13 @@ func appTestCell(id string, issue string, templateName string) appCell {
 	if templateName == "" {
 		templateName = "default"
 	}
-	sourceDriver, _ := template.NewSourceDriverType("git")
-	workspaceDriver, _ := template.NewWorkspaceDriverType("tmux")
-	group, _ := cell.NewCellGroup("group-"+id, issue, "myapp", templateName, sourceDriver, template.None, template.NoNotification, "")
-	commander, _ := cell.NewCommanderCell(id, group.ID, cell.NewWorkspace(workspaceDriver, nil))
+	return appTicketCell(id, issue, templateName, "")
+}
+
+func appTicketCell(id string, issue string, templateName string, ticketID string) appCell {
+	group, _ := cell.NewCellGroup("group-"+id, issue, "myapp", templateName, "git", "none", "none", ticketID)
+	workspace, _ := cell.NewWorkspace("tmux", nil)
+	commander, _ := cell.NewCommanderCell(id, group.ID(), workspace)
 	return appCell{Group: group, Commander: commander}
 }
 
@@ -81,14 +84,14 @@ func saveTicketedAppCells(t *testing.T, store state.SQLiteCellAdapter, cells ...
 	t.Helper()
 	if err := store.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
 		for _, c := range cells {
-			created, err := ticket.NewDevelopmentTicket("ticket-"+c.Commander.ID, c.Group.Issue, "title of "+c.Group.Issue)
+			created, err := ticket.NewDevelopmentTicket("ticket-"+c.Commander.ID(), c.Group.Issue(), "title of "+c.Group.Issue())
 			if err != nil {
 				return set, err
 			}
 			if err := created.Implementing(); err != nil {
 				return set, err
 			}
-			c.Group.TicketID = created.ID
+			c = appTicketCell(c.Commander.ID(), c.Group.Issue(), c.Group.Template(), created.ID)
 			set.Tickets = append(set.Tickets, created)
 			set.Groups = append(set.Groups, c.Group)
 			set.Commanders = append(set.Commanders, c.Commander)
@@ -138,7 +141,7 @@ func TestRunEnterCmdはCell名からWorkspaceのEnterCommandを返す(t *testing
 	if !reflect.DeepEqual(cmd.Args, wantArgs) {
 		t.Fatalf("args = %#v, want %#v", cmd.Args, wantArgs)
 	}
-	if session.prepared.CellName != enterCell.Group.Name().Value {
+	if session.prepared.CellName() != enterCell.Group.Name() {
 		t.Fatalf("prepared resource = %#v, want cell %#v", session.prepared, enterCell)
 	}
 	if _, err := runEnterCmd(context.Background(), store, prepareWorkspaceFactory{session: session}, "missing"); err == nil {
@@ -1415,7 +1418,7 @@ templates:
 	if err != nil {
 		t.Fatalf("state読み込みでエラーが返った: %v", err)
 	}
-	if cells.Commanders[0].Status != cell.Ready {
+	if cells.Commanders[0].Status() != cell.Ready {
 		t.Fatalf("cell = %#v, want status %q", cells.Commanders[0], cell.Ready)
 	}
 }
@@ -1437,7 +1440,7 @@ func TestRunはPendingでPARACELL_CELLのStatusを更新する(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cells.Commanders[0].Status != cell.Ready || cells.Commanders[1].Status != cell.Pending {
+	if cells.Commanders[0].Status() != cell.Ready || cells.Commanders[1].Status() != cell.Pending {
 		t.Fatalf("cells = %#v", cells.Commanders)
 	}
 	t.Setenv("PARACELL_CELL", "missing")
@@ -1505,7 +1508,7 @@ func TestRunはMergedとAbandonをCellの外から名前で記録しclean可能�
 	}
 	for _, group := range cells.Groups {
 		if err := service.EnsureCellCleanableService(group, cells.Tickets); err != nil {
-			t.Fatalf("%s cannot be cleaned: %v", group.ID, err)
+			t.Fatalf("%s cannot be cleaned: %v", group.ID(), err)
 		}
 	}
 }
@@ -1569,7 +1572,7 @@ func TestRunはEnvがなくてもCellの作業DirectoryからPendingとReadyを�
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := cells.Commanders[0].Status; string(got) != command {
+		if got := cells.Commanders[0].Status(); string(got) != command {
 			t.Fatalf("%s: status = %q", command, got)
 		}
 	}

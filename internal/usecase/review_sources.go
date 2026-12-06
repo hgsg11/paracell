@@ -9,13 +9,8 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/review"
 )
 
-// ErrNoReview reports that the Cell has no Review, so its pull requests are not
-// followed by Paracell.
 var ErrNoReview = errors.New("cell has no review")
 
-// reviewSource is one worktree of a Cell and the TargetCell its pull request
-// belongs to. TargetCells sharing a source path share one worktree and branch,
-// so the first of them owns the pull request.
 type reviewSource struct {
 	TargetCellID string
 	TargetName   string
@@ -23,12 +18,12 @@ type reviewSource struct {
 }
 
 func reviewSources(group cell.CellGroup, targets []cell.TargetCell) []reviewSource {
-	members, _ := cell.SelectCellGroupMembersService(group.ID, targets, nil)
+	members, _ := cell.SelectCellGroupMembersService(group.ID(), targets, nil)
 	var sources []reviewSource
 	for _, resource := range cell.BuildSourceResourcesService(group, members) {
 		for _, target := range members {
-			if target.Source != nil && target.Source.Path == resource.RepositoryPath {
-				sources = append(sources, reviewSource{TargetCellID: target.ID, TargetName: target.Name, Resource: resource})
+			if source, ok := target.Source(); ok && source.Path() == resource.RepositoryPath() {
+				sources = append(sources, reviewSource{TargetCellID: target.ID(), TargetName: target.Name(), Resource: resource})
 				break
 			}
 		}
@@ -36,13 +31,11 @@ func reviewSources(group cell.CellGroup, targets []cell.TargetCell) []reviewSour
 	return sources
 }
 
-// pullRequestSource is one pull request of a Review and the worktree it comes from.
 type pullRequestSource struct {
 	reviewSource
 	Number string
 }
 
-// pullRequestSources pairs every pull request of the Review with its worktree.
 func pullRequestSources(r review.Review, sources []reviewSource) ([]pullRequestSource, error) {
 	paired := make([]pullRequestSource, 0, len(r.PullRequests))
 	for _, pullRequest := range r.PullRequests {
@@ -61,8 +54,6 @@ func pullRequestSources(r review.Review, sources []reviewSource) ([]pullRequestS
 	return paired, nil
 }
 
-// reviewPort loads the configured review provider. It fails with ErrNoReview
-// unless providers.review names a provider.
 func reviewPort(ctx context.Context, config ConfigPort, factory ReviewProviderFactory) (ReviewPort, error) {
 	templates, err := config.Load(ctx)
 	if err != nil {
@@ -74,7 +65,6 @@ func reviewPort(ctx context.Context, config ConfigPort, factory ReviewProviderFa
 	return factory.Review(templates.ReviewDriverType)
 }
 
-// fetchPullRequests asks the provider for every pull request of the Review.
 func fetchPullRequests(ctx context.Context, port ReviewPort, pullRequests []pullRequestSource) ([]PullRequestReport, error) {
 	reports := make([]PullRequestReport, 0, len(pullRequests))
 	for _, pullRequest := range pullRequests {
@@ -95,8 +85,6 @@ func pullRequestStatuses(reports []PullRequestReport) []review.PullRequestStatus
 	return statuses
 }
 
-// mergeOpenPullRequests merges the pull requests that are still open and leaves
-// the merged ones alone. A closed pull request stops it before any merge.
 func mergeOpenPullRequests(ctx context.Context, port ReviewPort, pullRequests []pullRequestSource, reports []PullRequestReport, method MergeMethod) error {
 	for i, report := range reports {
 		if report.Status.State == review.PullRequestClosed {

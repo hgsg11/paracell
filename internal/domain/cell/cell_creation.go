@@ -1,11 +1,17 @@
 package cell
 
 type CellCreation struct {
-	Status      CreationStatus
-	FailedStage CreationStage
-	LastError   string
+	status      CreationStatus
+	failedStage CreationStage
+	lastError   string
 }
 
 func NewCellCreation() CellCreation {
-	return CellCreation{Status: CreationReady}
+	return CellCreation{status: CreationReady}
 }
+
+func (c CellCreation) Status() CreationStatus { return c.status }
+
+func (c CellCreation) FailedStage() CreationStage { return c.failedStage }
+
+func (c CellCreation) LastError() string { return c.lastError }

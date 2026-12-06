@@ -14,8 +14,6 @@ import (
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
-// fakeRunner records every command with the directory it ran from and returns
-// scripted outputs by command line.
 type fakeRunner struct {
 	dir     string
 	calls   *[]string
@@ -58,13 +56,13 @@ func TestInspectSourceは未Commitの変更とBaseにないCommitを調べる(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changes != (review.WorktreeChanges{WorktreePath: source.WorktreePath, Uncommitted: true, Committed: true}) {
+	if changes != (review.WorktreeChanges{WorktreePath: source.WorktreePath(), Uncommitted: true, Committed: true}) {
 		t.Fatalf("changes = %#v", changes)
 	}
 	runner.outputs["git -C "+worktree+" status --porcelain"] = ""
 	runner.outputs["git -C "+worktree+" rev-list --count origin/main..HEAD"] = "0"
 	changes, err = NewGitHubAdapter(runner, "/project").InspectSource(context.Background(), source)
-	if err != nil || changes != (review.WorktreeChanges{WorktreePath: source.WorktreePath}) {
+	if err != nil || changes != (review.WorktreeChanges{WorktreePath: source.WorktreePath()}) {
 		t.Fatalf("changes = %#v, err = %v", changes, err)
 	}
 }

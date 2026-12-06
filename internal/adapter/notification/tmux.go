@@ -19,12 +19,10 @@ func (n TmuxNotifier) NotifyReady(ctx context.Context, resource cell.WorkspaceRe
 	if message == "" {
 		return nil
 	}
-	// Cells live on the project's dedicated server; cells created before it
-	// existed are still on the default server.
 	socket := resource.SocketName()
-	clients, err := n.listClients(ctx, socket, resource.Name)
+	clients, err := n.listClients(ctx, socket, resource.Name())
 	if err != nil {
-		legacyClients, legacyErr := n.listClients(ctx, "", resource.Name)
+		legacyClients, legacyErr := n.listClients(ctx, "", resource.Name())
 		if legacyErr != nil {
 			return errors.Join(err, legacyErr)
 		}
@@ -33,9 +31,7 @@ func (n TmuxNotifier) NotifyReady(ctx context.Context, resource cell.WorkspaceRe
 	if err := n.display(ctx, socket, clients, message); err != nil {
 		return err
 	}
-	// The root session lives on the default server; its clients get the
-	// message too. A missing root session or server is not an error.
-	rootClients, err := n.listClients(ctx, "", cell.RootWorkspaceName(resource.Project))
+	rootClients, err := n.listClients(ctx, "", cell.RootWorkspaceName(resource.Project()))
 	if err != nil {
 		return nil
 	}

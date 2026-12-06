@@ -1,16 +1,11 @@
 package cell
 
-import (
-	"fmt"
+import "fmt"
 
-	"github.com/hgsg11/paracell/internal/domain/template"
-)
-
-// CellGroupFactory rebuilds persisted CellGroups from raw values.
 type CellGroupFactory struct{}
 
-func (CellGroupFactory) Restore(id, ticketID, issue, project, templateName, sourceDriver, containerDriver, notificationDriver, creationStatus, failedStage, lastError string) (CellGroup, error) {
-	group, err := NewCellGroup(id, issue, project, templateName, template.SourceDriverType(sourceDriver), template.ContainerDriverType(containerDriver), template.NotificationDriverType(notificationDriver), ticketID)
+func (CellGroupFactory) Restore(id, ticketID, issue, project, templateName, sourceDriver, containerDriver, notificationDriver, creationStatus, failedStage, lastError string, version uint64) (CellGroup, error) {
+	group, err := NewCellGroup(id, issue, project, templateName, sourceDriver, containerDriver, notificationDriver, ticketID)
 	if err != nil {
 		return CellGroup{}, err
 	}
@@ -18,13 +13,15 @@ func (CellGroupFactory) Restore(id, ticketID, issue, project, templateName, sour
 	if err != nil {
 		return CellGroup{}, err
 	}
-	// A failed creation always records its stage. Other states keep whatever was
-	// persisted after validating it, as the previous restore did.
 	if status == CreationFailed || failedStage != "" {
 		if _, err := NewCreationStage(failedStage); err != nil {
 			return CellGroup{}, fmt.Errorf("restore CellGroup %q creation: %w", id, err)
 		}
 	}
-	group.Creation = CellCreation{Status: status, FailedStage: CreationStage(failedStage), LastError: lastError}
+	if err := requireRestoredVersion("CellGroup", id, version); err != nil {
+		return CellGroup{}, err
+	}
+	group.creation = CellCreation{status: status, failedStage: CreationStage(failedStage), lastError: lastError}
+	group.version = version
 	return group, nil
 }

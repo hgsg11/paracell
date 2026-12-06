@@ -1,15 +1,12 @@
 package cell
 
-// ResolveCommanderCellService finds the CommanderCell of the first CellGroup, in
-// list order, that matches identifier. It reports false when no CellGroup matches
-// or the matching CellGroup has no CommanderCell.
 func ResolveCommanderCellService(groups []CellGroup, commanders []CommanderCell, identifier string) (CommanderCell, bool) {
 	for _, group := range groups {
 		if !group.Matches(identifier) {
 			continue
 		}
 		for _, commander := range commanders {
-			if commander.CellGroupID == group.ID {
+			if commander.cellGroupID == group.id {
 				return commander, true
 			}
 		}

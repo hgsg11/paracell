@@ -6,11 +6,10 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
-// updateCommander resolves a Cell, applies change to its CommanderCell, and saves
-// it in one state update. It returns the CommanderCell as it was saved and its CellGroup.
-func updateCommander(ctx context.Context, cells CellPort, identifier string, change func(*cell.CommanderCell) error) (cell.CommanderCell, cell.CellGroup, error) {
+func updateCommander(ctx context.Context, cells CellPort, identifier string, change func(*cell.CommanderCell) error) (cell.CommanderCell, cell.CellGroup, []cell.TargetCell, error) {
 	var updated cell.CommanderCell
 	var updatedGroup cell.CellGroup
+	var targets []cell.TargetCell
 	if err := cells.UpdateCells(ctx, func(set CellSet) (CellSet, error) {
 		commander, group, err := set.resolve(identifier)
 		if err != nil {
@@ -23,9 +22,10 @@ func updateCommander(ctx context.Context, cells CellPort, identifier string, cha
 			return CellSet{}, err
 		}
 		updated, updatedGroup = commander, group
+		targets, _ = cell.SelectCellGroupMembersService(group.ID(), set.Targets, nil)
 		return set, nil
 	}); err != nil {
-		return cell.CommanderCell{}, cell.CellGroup{}, err
+		return cell.CommanderCell{}, cell.CellGroup{}, nil, err
 	}
-	return updated, updatedGroup, nil
+	return updated, updatedGroup, targets, nil
 }

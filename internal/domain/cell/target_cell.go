@@ -1,21 +1,17 @@
 package cell
 
-import (
-	"fmt"
+import "fmt"
 
-	"github.com/hgsg11/paracell/internal/domain/template"
-)
-
-// TargetCell is one independent runtime development target, not an aggregate root.
 type TargetCell struct {
-	ID          string
-	CellGroupID string
-	Name        string
-	Source      *Source
-	Containers  []*Container
+	id          string
+	cellGroupID string
+	name        string
+	source      *Source
+	containers  []Container
+	version     uint64
 }
 
-func NewTargetCell(id, cellGroupID, name string, source *Source, containers []*Container) (TargetCell, error) {
+func NewTargetCell(id, cellGroupID, name string, source *Source, containers []Container) (TargetCell, error) {
 	if id == "" || cellGroupID == "" || name == "" {
 		return TargetCell{}, fmt.Errorf("target cell id, CellGroup reference, and name are required")
 	}
@@ -23,43 +19,39 @@ func NewTargetCell(id, cellGroupID, name string, source *Source, containers []*C
 		return TargetCell{}, fmt.Errorf("target cell %q requires a source or container", name)
 	}
 	for _, container := range containers {
-		if container == nil {
-			return TargetCell{}, fmt.Errorf("target cell %q has a nil container", name)
-		}
-		if container.Mode != template.Target {
-			return TargetCell{}, fmt.Errorf("target cell %q requires target containers", name)
+		if container.sourceContainer == "" {
+			return TargetCell{}, fmt.Errorf("target cell %q has a container without a source container", name)
 		}
 	}
 	var sourceCopy *Source
 	if source != nil {
-		copy := *source
-		sourceCopy = &copy
+		copied := *source
+		sourceCopy = &copied
 	}
-	containerCopies := make([]*Container, len(containers))
-	for i, container := range containers {
-		copy := *container
-		copy.Network = append([]string(nil), container.Network...)
-		containerCopies[i] = &copy
-	}
-	return TargetCell{ID: id, CellGroupID: cellGroupID, Name: name, Source: sourceCopy, Containers: containerCopies}, nil
+	return TargetCell{id: id, cellGroupID: cellGroupID, name: name, source: sourceCopy, containers: append([]Container(nil), containers...)}, nil
 }
 
-func RestoreTargetCell(stored TargetCell) (TargetCell, error) {
-	var source *Source
-	if stored.Source != nil {
-		validated, err := NewSource(stored.Source.Path, stored.Source.Base, stored.Source.Branch)
-		if err != nil {
-			return TargetCell{}, err
-		}
-		source = &validated
+func (t TargetCell) ID() string { return t.id }
+
+func (t TargetCell) CellGroupID() string { return t.cellGroupID }
+
+func (t TargetCell) Name() string { return t.name }
+
+func (t TargetCell) Source() (Source, bool) {
+	if t.source == nil {
+		return Source{}, false
 	}
-	containers := make([]*Container, len(stored.Containers))
-	for i, storedContainer := range stored.Containers {
-		validated, err := NewContainer(storedContainer.Network, storedContainer.SourceContainer, storedContainer.Mode)
-		if err != nil {
-			return TargetCell{}, err
-		}
-		containers[i] = &validated
+	return *t.source, true
+}
+
+func (t TargetCell) Containers() []Container { return append([]Container(nil), t.containers...) }
+
+func (t TargetCell) Version() uint64 { return t.version }
+
+func (t *TargetCell) RecordNetworks(networks map[string][]string) {
+	connected := make([]Container, len(t.containers))
+	for i, container := range t.containers {
+		connected[i] = container.connectedTo(networks[container.sourceContainer])
 	}
-	return NewTargetCell(stored.ID, stored.CellGroupID, stored.Name, source, containers)
+	t.containers = connected
 }

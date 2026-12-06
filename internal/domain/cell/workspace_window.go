@@ -3,13 +3,17 @@ package cell
 import "fmt"
 
 type WorkspaceWindow struct {
-	Name    string
-	Command string
+	name    string
+	command string
 }
 
 func NewWorkspaceWindow(name string, command string) (WorkspaceWindow, error) {
 	if name == "" {
 		return WorkspaceWindow{}, fmt.Errorf("workspace window name is required")
 	}
-	return WorkspaceWindow{Name: name, Command: command}, nil
+	return WorkspaceWindow{name: name, command: command}, nil
 }
+
+func (w WorkspaceWindow) Name() string { return w.name }
+
+func (w WorkspaceWindow) Command() string { return w.command }

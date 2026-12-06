@@ -2,13 +2,10 @@ package agent
 
 import "fmt"
 
-// AgentTrigger is a point in an agent's work, named independently of any agent.
 type AgentTrigger string
 
 const (
-	// TurnStarted is the point where the agent starts working on a user's prompt.
-	TurnStarted AgentTrigger = "turn-started"
-	// TurnFinished is the point where the agent has finished its response.
+	TurnStarted  AgentTrigger = "turn-started"
 	TurnFinished AgentTrigger = "turn-finished"
 )
 

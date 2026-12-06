@@ -4,13 +4,12 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/template"
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
 func groupOf(t *testing.T, ticketID string) cell.CellGroup {
 	t.Helper()
-	group, err := cell.NewCellGroup("g1", "1", "sample", "feat", template.Git, template.None, template.NoNotification, ticketID)
+	group, err := cell.NewCellGroup("g1", "1", "sample", "feat", "git", "none", "none", ticketID)
 	if err != nil {
 		t.Fatal(err)
 	}

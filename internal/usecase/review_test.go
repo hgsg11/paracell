@@ -14,7 +14,6 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
-// fakeReview is a review provider whose pull requests are scripted per poll.
 type fakeReview struct {
 	changes  map[string]review.WorktreeChanges
 	reports  map[string][]PullRequestReport
@@ -22,7 +21,6 @@ type fakeReview struct {
 	next     int
 	calls    []string
 	mergeErr error
-	// fetchErr fails PullRequest for the listed numbers.
 	fetchErr map[string]error
 }
 
@@ -38,8 +36,8 @@ func (f *fakeReview) Review(driver template.ReviewDriverType) (ReviewPort, error
 }
 
 func (f *fakeReview) InspectSource(_ context.Context, source cell.SourceResource) (review.WorktreeChanges, error) {
-	change := f.changes[source.WorktreePath]
-	change.WorktreePath = source.WorktreePath
+	change := f.changes[source.WorktreePath()]
+	change.WorktreePath = source.WorktreePath()
 	return change, nil
 }
 
@@ -60,19 +58,17 @@ func (p *fakeReviewProgress) ReviewWaiting() {
 }
 
 func (f *fakeReview) Push(_ context.Context, source cell.SourceResource) error {
-	f.calls = append(f.calls, "push "+source.WorktreePath)
+	f.calls = append(f.calls, "push "+source.WorktreePath())
 	return nil
 }
 
 func (f *fakeReview) OpenPullRequest(_ context.Context, source cell.SourceResource, issue string, title string, body string) (string, error) {
 	number := strconv.Itoa(f.next)
 	f.next++
-	f.calls = append(f.calls, "open "+source.WorktreePath+" "+issue+" "+title+" "+body)
+	f.calls = append(f.calls, "open "+source.WorktreePath()+" "+issue+" "+title+" "+body)
 	return number, nil
 }
 
-// PullRequest returns the scripted report of the current poll, and keeps
-// returning the last one once the script runs out.
 func (f *fakeReview) PullRequest(_ context.Context, _ cell.SourceResource, number string) (PullRequestReport, error) {
 	if err := f.fetchErr[number]; err != nil {
 		return PullRequestReport{}, err
@@ -99,8 +95,6 @@ func stateReport(state review.PullRequestState) PullRequestReport {
 	return PullRequestReport{Status: review.PullRequestStatus{State: state, Approval: review.ApprovalNone}}
 }
 
-// newReviewPorts returns ports with one Cell "175" that has two targets with
-// their own worktrees, api and web, and a review provider.
 func newReviewPorts(t *testing.T) (*fakePorts, *fakeReview) {
 	t.Helper()
 	ports := newFakePorts()

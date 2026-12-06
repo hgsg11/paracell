@@ -72,7 +72,7 @@ func (u RequestReviewUseCase) Execute(ctx context.Context, input RequestReviewIn
 		return RequestReviewOutput{}, err
 	}
 	if current.Status.IsTerminal() {
-		return RequestReviewOutput{}, fmt.Errorf("cell %s is already %s", group.Name().Value, current.Status)
+		return RequestReviewOutput{}, fmt.Errorf("cell %s is already %s", group.Name(), current.Status)
 	}
 	sources := reviewSources(group, set.Targets)
 	changes, err := inspectSources(ctx, port, sources)
@@ -101,7 +101,7 @@ func (u RequestReviewUseCase) Execute(ctx context.Context, input RequestReviewIn
 		}
 	}
 	if current.Status == ticket.Implementing {
-		if _, err := changeCellTicket(ctx, u.Cells, group.ID, reviewTicket); err != nil {
+		if _, err := changeCellTicket(ctx, u.Cells, group.ID(), reviewTicket); err != nil {
 			return RequestReviewOutput{}, err
 		}
 	}
@@ -113,7 +113,7 @@ func inspectSources(ctx context.Context, port ReviewPort, sources []reviewSource
 	for _, source := range sources {
 		change, err := port.InspectSource(ctx, source.Resource)
 		if err != nil {
-			return nil, fmt.Errorf("inspect %s: %w", source.Resource.WorktreePath, err)
+			return nil, fmt.Errorf("inspect %s: %w", source.Resource.WorktreePath(), err)
 		}
 		changes = append(changes, change)
 	}
@@ -127,11 +127,11 @@ func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, g
 			continue
 		}
 		if err := port.Push(ctx, source.Resource); err != nil {
-			return fmt.Errorf("push %s: %w", source.Resource.WorktreePath, err)
+			return fmt.Errorf("push %s: %w", source.Resource.WorktreePath(), err)
 		}
-		number, err := port.OpenPullRequest(ctx, source.Resource, group.Issue, title, body)
+		number, err := port.OpenPullRequest(ctx, source.Resource, group.Issue(), title, body)
 		if err != nil {
-			return fmt.Errorf("open pull request for %s: %w", source.Resource.WorktreePath, err)
+			return fmt.Errorf("open pull request for %s: %w", source.Resource.WorktreePath(), err)
 		}
 		u.Progress.PullRequestOpened(source.TargetName, number)
 		ref, err := review.NewPullRequestRef(source.TargetCellID, number)
@@ -146,7 +146,7 @@ func (u RequestReviewUseCase) openReview(ctx context.Context, port ReviewPort, g
 	}
 	return u.Cells.UpdateCells(ctx, func(set CellSet) (CellSet, error) {
 		if _, exists := set.review(ticketID); exists {
-			return CellSet{}, fmt.Errorf("cell %s already has a review", group.Name().Value)
+			return CellSet{}, fmt.Errorf("cell %s already has a review", group.Name())
 		}
 		set.Reviews = append(set.Reviews, created)
 		return set, nil
@@ -160,7 +160,7 @@ func (u RequestReviewUseCase) pushReview(ctx context.Context, port ReviewPort, r
 	}
 	for _, pullRequest := range pullRequests {
 		if err := port.Push(ctx, pullRequest.Resource); err != nil {
-			return fmt.Errorf("push %s: %w", pullRequest.Resource.WorktreePath, err)
+			return fmt.Errorf("push %s: %w", pullRequest.Resource.WorktreePath(), err)
 		}
 	}
 	u.Progress.PullRequestsPushed(r.PullRequests)
@@ -191,7 +191,7 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, ticketI
 	}
 	rev, ok := set.review(ticketID)
 	if !ok {
-		return RequestReviewOutput{Cell: group.Name().Value, Ended: true}, true, nil
+		return RequestReviewOutput{Cell: group.Name(), Ended: true}, true, nil
 	}
 	pullRequests, err := pullRequestSources(rev, reviewSources(group, set.Targets))
 	if err != nil {
@@ -203,7 +203,7 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, ticketI
 	}
 	statuses := pullRequestStatuses(reports)
 	output := RequestReviewOutput{
-		Cell:         group.Name().Value,
+		Cell:         group.Name(),
 		Outcome:      review.DecideReviewOutcome(statuses),
 		Approved:     review.IsReviewApproved(statuses),
 		HandledSince: rev.HandledUntil,
@@ -216,18 +216,18 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, ticketI
 			TargetName:   pullRequest.TargetName,
 			Number:       pullRequest.Number,
 			URL:          reports[i].URL,
-			WorktreePath: pullRequest.Resource.WorktreePath,
+			WorktreePath: pullRequest.Resource.WorktreePath(),
 			NewEvents:    events,
 		})
 	}
 	switch output.Outcome {
 	case review.ReviewMerged:
-		if _, err := changeCellTicket(ctx, u.Cells, group.ID, mergeTicket); err != nil {
+		if _, err := changeCellTicket(ctx, u.Cells, group.ID(), mergeTicket); err != nil {
 			return RequestReviewOutput{}, true, err
 		}
 		return output, true, nil
 	case review.ReviewClosed:
-		_, err := changeCellTicket(ctx, u.Cells, group.ID, excludeTicket)
+		_, err := changeCellTicket(ctx, u.Cells, group.ID(), excludeTicket)
 		if errors.Is(err, plan.ErrHasDependents) {
 			output.ExclusionBlocked = err
 			return output, true, nil

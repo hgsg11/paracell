@@ -28,7 +28,7 @@ the ports and adapters. They apply to code a change adds or modifies.
   the Cells from a template, is a domain service. Do not make it a method of
   one of the aggregates, and do not write it in a use case.
 - Write a domain service as a function named `<Operation>Service` in a
-  `*_service.go` file in the domain. `cell.InstantiateCellsService` is an
+  `*_service.go` file in the domain. `cell.BuildSourceResourcesService` is an
   example.
 - The use case loads the aggregates through ports and passes them to the
   service.
@@ -37,6 +37,18 @@ the ports and adapters. They apply to code a change adds or modifies.
   error, without changing them. Steps that change state, such as "move the
   ticket, then remove its plan, then delete its review", belong to the use
   case, which calls each aggregate's operation in turn.
+
+## Domain subpackages do not depend on each other
+
+- A domain subpackage, such as `cell`, `agent`, `template`, or `ticket`,
+  imports no other domain subpackage. It may import only the root `domain`
+  package, which holds the common errors.
+- Logic that needs more than one subpackage, such as building the Cells of
+  a `cell.CellGroup` from a `template` spec, goes in `internal/domain/service`
+  as a domain service. `service.InstantiateCellsService` is an example.
+- When a subpackage keeps a value that another subpackage validates, such as
+  the driver a Cell was created with, it keeps the plain value. The rule on
+  the allowed values stays in the one subpackage that owns it.
 
 ## Domain code has functional cohesion and data coupling
 
@@ -73,3 +85,6 @@ the ports and adapters. They apply to code a change adds or modifies.
   `ticket.NewDevelopmentTicket` normalizes is an example.
 - Define a type only when it holds more than one value or has operations of
   its own.
+- A value limited to a fixed set, such as `cell.CellStatus` or
+  `agent.AgentTrigger`, is the exception: give it a type with its constants
+  and a `New` function that rejects any other value.

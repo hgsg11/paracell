@@ -28,16 +28,11 @@ type CellHold struct {
 	Err  error
 }
 
-// CellCleanFailure is a merged Cell whose clean failed, with the reason.
 type CellCleanFailure struct {
 	Cell string
 	Err  error
 }
 
-// SyncCellsUseCase reflects the provider's pull request states on the Cells in
-// review, cleans the merged Cells, and then starts the queued entries that no
-// longer wait. It is the only place that forks queued entries and the only one
-// that cleans Cells automatically. It never merges.
 type SyncCellsUseCase struct {
 	Config        ConfigPort
 	Cells         CellPort
@@ -48,12 +43,6 @@ type SyncCellsUseCase struct {
 
 var errAlreadyFinished = errors.New("ticket is already finished")
 
-// Execute finishes every Cell whose pull requests are all merged or all closed,
-// cleans every merged Cell however it was merged, then forks the startable
-// entries in Sequence order. Running it again changes nothing more. Without a
-// review provider it only cleans and starts. A Cell whose pull requests cannot
-// be read or whose clean fails is skipped; the error joins those failures and
-// the failed starts, while the output still holds everything sync did.
 func (u SyncCellsUseCase) Execute(ctx context.Context) (SyncCellsOutput, error) {
 	var output SyncCellsOutput
 	reviewErr := u.reflectReviews(ctx, &output)
@@ -72,8 +61,8 @@ func (u SyncCellsUseCase) cleanMerged(ctx context.Context, output *SyncCellsOutp
 		if !service.IsCleanedBySyncService(group, set.Tickets) {
 			continue
 		}
-		name := group.Name().Value
-		if err := u.Clean.Execute(ctx, CleanCellInput{Cell: group.ID, BySync: true}); err != nil {
+		name := group.Name()
+		if err := u.Clean.Execute(ctx, CleanCellInput{Cell: group.ID(), BySync: true}); err != nil {
 			output.CleanFailed = append(output.CleanFailed, CellCleanFailure{Cell: name, Err: err})
 			continue
 		}
@@ -104,7 +93,7 @@ func (u SyncCellsUseCase) reflectReviews(ctx context.Context, output *SyncCellsO
 	}
 	checked, checkErr := checkReviews(ctx, port, set)
 	for _, check := range checked {
-		name := check.Group.Name().Value
+		name := check.Group.Name()
 		var step ticketStep
 		switch check.Outcome {
 		case review.ReviewMerged:

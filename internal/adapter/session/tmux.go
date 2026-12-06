@@ -23,11 +23,8 @@ func NewTmuxAdapter(runner system.Runner, root string) TmuxAdapter {
 	return TmuxAdapter{Runner: runner, Root: root}
 }
 
-// defaultServerSocket is the socket name of the default tmux server, where
-// root sessions (and cells created before the dedicated server) live.
 const defaultServerSocket = "default"
 
-// withSocket prefixes tmux arguments with -L when socket is not the default server ("").
 func withSocket(socket string, args []string) []string {
 	if socket == "" {
 		return args
@@ -43,8 +40,6 @@ func (a TmuxAdapter) output(ctx context.Context, socket string, args ...string) 
 	return a.Runner.Output(ctx, "tmux", withSocket(socket, args)...)
 }
 
-// currentServerSocket returns the socket name of the tmux server running this
-// process ($TMUX), or "" outside tmux.
 func currentServerSocket() string {
 	value := os.Getenv("TMUX")
 	if value == "" {
@@ -54,22 +49,17 @@ func currentServerSocket() string {
 	return filepath.Base(path)
 }
 
-// locateCellSocket returns the socket holding the cell session: the project's
-// dedicated server, or "" for a cell created on the default server before the
-// dedicated server existed. Unknown sessions resolve to the dedicated server.
 func (a TmuxAdapter) locateCellSocket(ctx context.Context, resource cell.WorkspaceResource) string {
 	socket := resource.SocketName()
-	if err := a.run(ctx, socket, "has-session", "-t", "="+resource.Name); err == nil {
+	if err := a.run(ctx, socket, "has-session", "-t", "="+resource.Name()); err == nil {
 		return socket
 	}
-	if err := a.run(ctx, "", "has-session", "-t", "="+resource.Name); err == nil {
+	if err := a.run(ctx, "", "has-session", "-t", "="+resource.Name()); err == nil {
 		return ""
 	}
 	return socket
 }
 
-// switchTo returns the tmux arguments that move this terminal to a session on
-// targetSocket ("" is the default server).
 func switchTo(targetSocket string, name string) []string {
 	currentSocket := currentServerSocket()
 	if currentSocket == "" {
@@ -110,40 +100,49 @@ const (
 	paracellDefaultStatusRight = "#{?window_bigger,[#{window_offset_x}#,#{window_offset_y}] ,}" + paracellClockFormat
 )
 
+type tmuxWindow struct {
+	name    string
+	command string
+}
+
+func tmuxWindows(windows []cell.WorkspaceWindow) []tmuxWindow {
+	converted := make([]tmuxWindow, len(windows))
+	for i, window := range windows {
+		converted[i] = tmuxWindow{name: window.Name(), command: window.Command()}
+	}
+	return converted
+}
+
 func (a TmuxAdapter) CreateWorkspace(ctx context.Context, resource cell.WorkspaceResource) (returnErr error) {
 	socket := resource.SocketName()
-	if len(resource.Windows) > 0 {
-		windows := make([]cell.WorkspaceWindow, len(resource.Windows))
-		for i, window := range resource.Windows {
-			window.Name = windowNameWithoutWorkspaceLabel(window.Name, resource.DisplayLabel)
-			windows[i] = window
-		}
-		resource.Windows = windows
+	windows := tmuxWindows(resource.Windows())
+	for i := range windows {
+		windows[i].name = windowNameWithoutWorkspaceLabel(windows[i].name, resource.DisplayLabel())
 	}
-	if len(resource.Windows) == 0 {
-		if err := a.run(ctx, socket, "new-session", "-d", "-s", resource.Name, "-e", "PARACELL_CELL="+resource.CellName, "-e", "PARACELL_ROOT="+a.Root, "-c", resource.WorkingDirectory); err != nil {
+	if len(windows) == 0 {
+		if err := a.run(ctx, socket, "new-session", "-d", "-s", resource.Name(), "-e", "PARACELL_CELL="+resource.CellName(), "-e", "PARACELL_ROOT="+a.Root, "-c", resource.WorkingDirectory()); err != nil {
 			return err
 		}
 		defer a.cleanupFailedCreation(ctx, socket, resource, &returnErr)
-		return a.configureCellWorkspace(ctx, socket, resource)
+		return a.configureCellWorkspace(ctx, socket, resource, windows)
 	}
-	first := resource.Windows[0]
-	if err := a.run(ctx, socket, "new-session", "-d", "-s", resource.Name, "-e", "PARACELL_CELL="+resource.CellName, "-e", "PARACELL_ROOT="+a.Root, "-n", first.Name, "-c", resource.WorkingDirectory); err != nil {
+	first := windows[0]
+	if err := a.run(ctx, socket, "new-session", "-d", "-s", resource.Name(), "-e", "PARACELL_CELL="+resource.CellName(), "-e", "PARACELL_ROOT="+a.Root, "-n", first.name, "-c", resource.WorkingDirectory()); err != nil {
 		return err
 	}
 	defer a.cleanupFailedCreation(ctx, socket, resource, &returnErr)
 	if err := a.runWindowCommand(ctx, socket, resource, first); err != nil {
 		return err
 	}
-	for _, window := range resource.Windows[1:] {
-		if err := a.run(ctx, socket, "new-window", "-t", resource.Name, "-n", window.Name, "-c", resource.WorkingDirectory); err != nil {
+	for _, window := range windows[1:] {
+		if err := a.run(ctx, socket, "new-window", "-t", resource.Name(), "-n", window.name, "-c", resource.WorkingDirectory()); err != nil {
 			return err
 		}
 		if err := a.runWindowCommand(ctx, socket, resource, window); err != nil {
 			return err
 		}
 	}
-	return a.configureCellWorkspace(ctx, socket, resource)
+	return a.configureCellWorkspace(ctx, socket, resource, windows)
 }
 
 func (a TmuxAdapter) cleanupFailedCreation(ctx context.Context, socket string, resource cell.WorkspaceResource, returnErr *error) {
@@ -155,28 +154,28 @@ func (a TmuxAdapter) cleanupFailedCreation(ctx context.Context, socket string, r
 	}
 }
 
-func (a TmuxAdapter) runWindowCommand(ctx context.Context, socket string, resource cell.WorkspaceResource, window cell.WorkspaceWindow) error {
-	if window.Command == "" {
+func (a TmuxAdapter) runWindowCommand(ctx context.Context, socket string, resource cell.WorkspaceResource, window tmuxWindow) error {
+	if window.command == "" {
 		return nil
 	}
-	return a.run(ctx, socket, "send-keys", "-t", resource.Name+":"+window.Name, window.Command, "Enter")
+	return a.run(ctx, socket, "send-keys", "-t", resource.Name()+":"+window.name, window.command, "Enter")
 }
 
-func (a TmuxAdapter) configureCellWorkspace(ctx context.Context, socket string, resource cell.WorkspaceResource) error {
-	if err := a.run(ctx, socket, "set-environment", "-t", resource.Name, "PARACELL_CELL", resource.CellName); err != nil {
+func (a TmuxAdapter) configureCellWorkspace(ctx context.Context, socket string, resource cell.WorkspaceResource, windows []tmuxWindow) error {
+	if err := a.run(ctx, socket, "set-environment", "-t", resource.Name(), "PARACELL_CELL", resource.CellName()); err != nil {
 		return err
 	}
-	if err := a.run(ctx, socket, "set-environment", "-t", resource.Name, "PARACELL_ROOT", a.Root); err != nil {
+	if err := a.run(ctx, socket, "set-environment", "-t", resource.Name(), "PARACELL_ROOT", a.Root); err != nil {
 		return err
 	}
-	windowTargets := make([]string, 0, len(resource.Windows))
-	for _, window := range resource.Windows {
-		windowTargets = append(windowTargets, resource.Name+":"+window.Name)
+	windowTargets := make([]string, 0, len(windows))
+	for _, window := range windows {
+		windowTargets = append(windowTargets, resource.Name()+":"+window.name)
 	}
 	if len(windowTargets) == 0 {
-		windowTargets = append(windowTargets, resource.Name)
+		windowTargets = append(windowTargets, resource.Name())
 	}
-	return a.configureWorkspace(ctx, socket, resource.Name, resource.Project, resource.DisplayLabel, windowTargets)
+	return a.configureWorkspace(ctx, socket, resource.Name(), resource.Project(), resource.DisplayLabel(), windowTargets)
 }
 
 func (a TmuxAdapter) configureWorkspace(ctx context.Context, socket string, target string, project string, label string, windowTargets []string) error {
@@ -290,7 +289,7 @@ func (a TmuxAdapter) CleanWorkspace(ctx context.Context, resource cell.Workspace
 }
 
 func (a TmuxAdapter) killSession(ctx context.Context, socket string, resource cell.WorkspaceResource) error {
-	err := a.run(ctx, socket, "kill-session", "-t", resource.Name)
+	err := a.run(ctx, socket, "kill-session", "-t", resource.Name())
 	if err == nil {
 		return nil
 	}
@@ -308,17 +307,14 @@ func (a TmuxAdapter) EnterWorkspace(ctx context.Context, resource cell.Workspace
 	return a.Runner.Run(ctx, "tmux", args...)
 }
 
-// EnterArgs prepares the cell session and returns the tmux arguments that move
-// the current terminal to it.
 func (a TmuxAdapter) EnterArgs(ctx context.Context, resource cell.WorkspaceResource) ([]string, error) {
 	socket := a.locateCellSocket(ctx, resource)
-	if err := a.configureCellWorkspace(ctx, socket, resource); err != nil {
+	if err := a.configureCellWorkspace(ctx, socket, resource, tmuxWindows(resource.Windows())); err != nil {
 		return nil, err
 	}
-	return switchTo(socket, resource.Name), nil
+	return switchTo(socket, resource.Name()), nil
 }
 
-// EnterCommand is EnterArgs as a command for callers that run it themselves (the TUI).
 func (a TmuxAdapter) EnterCommand(ctx context.Context, resource cell.WorkspaceResource) (*exec.Cmd, error) {
 	args, err := a.EnterArgs(ctx, resource)
 	if err != nil {
@@ -328,7 +324,7 @@ func (a TmuxAdapter) EnterCommand(ctx context.Context, resource cell.WorkspaceRe
 }
 
 func (a TmuxAdapter) PrepareWorkspace(ctx context.Context, resource cell.WorkspaceResource) error {
-	return a.configureCellWorkspace(ctx, a.locateCellSocket(ctx, resource), resource)
+	return a.configureCellWorkspace(ctx, a.locateCellSocket(ctx, resource), resource, tmuxWindows(resource.Windows()))
 }
 
 func (a TmuxAdapter) EnterRootWorkspace(ctx context.Context, projectName string) error {
@@ -343,7 +339,6 @@ func (a TmuxAdapter) ExitWorkspace(ctx context.Context) error {
 	if os.Getenv("TMUX") == "" {
 		return errors.New("paracell exit must be run inside tmux")
 	}
-	// Without -L, tmux talks to the server named by $TMUX, i.e. the current one.
 	return a.Runner.Run(ctx, "tmux", "detach-client")
 }
 

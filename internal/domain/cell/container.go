@@ -1,24 +1,23 @@
 package cell
 
-import (
-	"fmt"
-
-	"github.com/hgsg11/paracell/internal/domain/template"
-)
+import "fmt"
 
 type Container struct {
-	Network         []string
-	SourceContainer string
-	Mode            template.Mode
+	network         []string
+	sourceContainer string
 }
 
-func NewContainer(network []string, sourceContainer string, mode template.Mode) (Container, error) {
+func NewContainer(network []string, sourceContainer string) (Container, error) {
 	if sourceContainer == "" {
 		return Container{}, fmt.Errorf("source container is required")
 	}
-	validatedMode, err := template.NewMode(string(mode))
-	if err != nil {
-		return Container{}, err
-	}
-	return Container{Network: append([]string(nil), network...), SourceContainer: sourceContainer, Mode: validatedMode}, nil
+	return Container{network: append([]string(nil), network...), sourceContainer: sourceContainer}, nil
+}
+
+func (c Container) Network() []string { return append([]string(nil), c.network...) }
+
+func (c Container) SourceContainer() string { return c.sourceContainer }
+
+func (c Container) connectedTo(network []string) Container {
+	return Container{network: append([]string(nil), network...), sourceContainer: c.sourceContainer}
 }

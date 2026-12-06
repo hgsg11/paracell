@@ -15,9 +15,8 @@ import (
 func TestSQLiteStateはReviewを保存しHandledUntilを進めチケットの終了と同じ更新で消す(t *testing.T) {
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
-	group, commander := persistedTestCell(t, "group-1", "commander-1", "175")
 	implementing := newTestTicket(t, "ticket-1", "175", ticket.Implementing)
-	group.TicketID = implementing.ID
+	group, commander := persistedTicketCell(t, "group-1", "commander-1", "175", implementing.ID)
 	rev, err := review.NewReview("review-1", implementing.ID, []review.PullRequestRef{{TargetCellID: "t-api", Number: "180"}, {TargetCellID: "t-web", Number: "12"}})
 	if err != nil {
 		t.Fatal(err)

@@ -10,12 +10,8 @@ import (
 
 	"github.com/hgsg11/paracell/internal/adapter/state"
 	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
-// prepareNotifierProject writes a project that notifies through a fake
-// terminal-notifier and stores one Cell "123". It returns the file the fake
-// notifier appends its calls to.
 func prepareNotifierProject(t *testing.T, dir string, notifierExitCode int, installNotifier bool) (string, state.SQLiteCellAdapter, cell.CellGroup) {
 	t.Helper()
 	t.Setenv("PARACELL_CELL", "123")
@@ -36,11 +32,15 @@ func prepareNotifierProject(t *testing.T, dir string, notifierExitCode int, inst
 	if err := os.WriteFile(filepath.Join(dir, "paracell.yaml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	group, err := cell.NewCellGroup("group-cell-1", "123", "myapp", "default", template.Git, template.None, template.TerminalNotifierNotification, "")
+	group, err := cell.NewCellGroup("group-cell-1", "123", "myapp", "default", "git", "none", "terminal-notifier", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	commander, err := cell.NewCommanderCell("cell-1", group.ID, cell.NewWorkspace(template.Tmux, nil))
+	workspace, err := cell.NewWorkspace("tmux", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commander, err := cell.NewCommanderCell("cell-1", group.ID(), workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestReadyTerminalNotifier(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				want := "call\n-message\nReady: " + group.Name().Value + "\n"
+				want := "call\n-message\nReady: " + group.Name() + "\n"
 				if string(got) != want {
 					t.Fatalf("calls = %q, want %q", got, want)
 				}
@@ -97,7 +97,7 @@ func TestPendingは通知しない(t *testing.T) {
 		t.Fatalf("pending notified: %v", err)
 	}
 	cells, err := store.LoadCells(context.Background())
-	if err != nil || cells.Commanders[0].Status != cell.Pending {
+	if err != nil || cells.Commanders[0].Status() != cell.Pending {
 		t.Fatalf("cells = %#v, %v", cells, err)
 	}
 }

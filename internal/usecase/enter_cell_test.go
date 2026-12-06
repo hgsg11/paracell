@@ -9,10 +9,11 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
-func TestEnterCellはCell名からWorkspaceへ入るコマンドを返す(t *testing.T) {
+func TestEnterCellはCell名からsourceを持つTargetのあるCellのディレクトリのWorkspaceへ入るコマンドを返す(t *testing.T) {
 	ctx := context.Background()
 	ports := newFakePorts()
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "webapp"})
+	addUsecaseSourceTarget(t, &ports.cells, "group-cell-1")
 
 	cmd, err := (EnterCellUseCase{Cells: ports, WorkspaceFactory: ports}).Execute(ctx, EnterCellInput{Cell: "123"})
 	if err != nil {
@@ -25,17 +26,38 @@ func TestEnterCellはCell名からWorkspaceへ入るコマンドを返す(t *tes
 	if !reflect.DeepEqual(ports.calls, wantCalls) {
 		t.Fatalf("呼び出し順 = %#v, want %#v", ports.calls, wantCalls)
 	}
-	if ports.workspaceResource.DisplayLabel != "123" || ports.workspaceResource.WorkingDirectory != ".paracell/cells/123" {
+	if ports.workspaceResource.DisplayLabel() != "123" || ports.workspaceResource.WorkingDirectory() != ".paracell/cells/123" {
 		t.Fatalf("resource = %#v", ports.workspaceResource)
+	}
+}
+
+func TestEnterCellはsourceを持つTargetのないCellではプロジェクトのルートのWorkspaceへ入るコマンドを返す(t *testing.T) {
+	ports := newFakePorts()
+	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "webapp"})
+
+	_, err := (EnterCellUseCase{Cells: ports, WorkspaceFactory: ports}).Execute(context.Background(), EnterCellInput{Cell: "123"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ports.workspaceResource.WorkingDirectory(); got != "." {
+		t.Fatalf("WorkingDirectory = %q, want .", got)
 	}
 }
 
 func TestEnterCellはtmux以外のWorkspaceドライバを拒否する(t *testing.T) {
 	ports := newFakePorts()
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "webapp"})
-	ports.cells.Commanders[0].Workspace = cell.NewWorkspace("screen", nil)
-	_, err := (EnterCellUseCase{Cells: ports, WorkspaceFactory: ports}).Execute(context.Background(), EnterCellInput{Cell: "123"})
-	if err == nil || !strings.Contains(err.Error(), `unsupported session driver "screen"`) {
+	workspace, err := cell.NewWorkspace("screen", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports.cells.Commanders[0], err = cell.CommanderCellFactory{}.Restore("cell-1", "group-cell-1", workspace, "ready", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = (EnterCellUseCase{Cells: ports, WorkspaceFactory: ports}).Execute(context.Background(), EnterCellInput{Cell: "123"})
+	if err == nil || !strings.Contains(err.Error(), `cell 123: unsupported session driver "screen"`) {
 		t.Fatalf("error = %v", err)
 	}
 	if len(ports.calls) != 0 {

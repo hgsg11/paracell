@@ -70,8 +70,7 @@ func enqueueState(t *testing.T, adapter SQLiteCellAdapter, ticketID, issue strin
 
 func startState(t *testing.T, adapter SQLiteCellAdapter, ticketID string, issue string) {
 	t.Helper()
-	group, commander := persistedTestCell(t, "group-"+issue, "commander-"+issue, issue)
-	group.TicketID = ticketID
+	group, commander := persistedTicketCell(t, "group-"+issue, "commander-"+issue, issue, ticketID)
 	if err := adapter.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
 		for i := range set.Tickets {
 			if set.Tickets[i].ID == ticketID {
@@ -124,13 +123,26 @@ func TestSQLiteStateは開始でCellGroupにTicketIDを書きチケットを進�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Groups[0].TicketID != "t1" || got.Tickets[0].Status != ticket.Implementing || got.Tickets[0].Version != 2 || len(got.QueueEntries) != 0 || got.Plans.Version != 1 {
+	if got.Groups[0].TicketID() != "t1" || got.Tickets[0].Status != ticket.Implementing || got.Tickets[0].Version != 2 || len(got.QueueEntries) != 0 || got.Plans.Version != 1 {
 		t.Fatalf("got = %#v", got)
 	}
-	_, record := readRecord(t, adapter, "commander-1")
-	if record["cellGroup"].(map[string]any)["ticketId"] != "t1" {
-		t.Fatalf("record = %#v", record)
+	if got := storedTicketID(t, adapter, "group-1"); got != "t1" {
+		t.Fatalf("ticket_id = %q", got)
 	}
+}
+
+func storedTicketID(t *testing.T, adapter SQLiteCellAdapter, groupID string) string {
+	t.Helper()
+	db, err := adapter.open(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ticketID string
+	if err := db.QueryRowContext(context.Background(), "SELECT ticket_id FROM cell_groups WHERE id = ?", groupID).Scan(&ticketID); err != nil {
+		t.Fatal(err)
+	}
+	return ticketID
 }
 
 func TestSQLiteStateはfork由来のCellGroupにticketIdを書かない(t *testing.T) {
@@ -141,9 +153,8 @@ func TestSQLiteStateはfork由来のCellGroupにticketIdを書かない(t *testi
 		t.Fatal(err)
 	}
 
-	_, record := readRecord(t, adapter, "commander-1")
-	if _, ok := record["cellGroup"].(map[string]any)["ticketId"]; ok {
-		t.Fatalf("record = %#v", record)
+	if got := storedTicketID(t, adapter, "group-1"); got != "" {
+		t.Fatalf("ticket_id = %q", got)
 	}
 }
 
@@ -338,8 +349,7 @@ func TestSQLiteStateはチケットを消す書き込みを拒否する(t *testi
 
 func TestSQLiteStateは知らないチケットを指すPlanとQueueEntryとCellGroupを拒否する(t *testing.T) {
 	adapter := newTestAdapter(t)
-	group, commander := persistedTestCell(t, "group-1", "commander-1", "1")
-	group.TicketID = "missing"
+	group, commander := persistedTicketCell(t, "group-1", "commander-1", "1", "missing")
 	entry, _ := queue.NewQueueEntry("e1", "missing", queue.ForkRequest{Template: "feat"})
 	item, _ := plan.NewPlan("missing", nil, []string{"a.go"})
 	for name, change := range map[string]func(*usecase.CellSet){

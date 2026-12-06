@@ -12,7 +12,7 @@ func (u EnterRootWorkspaceUseCase) Execute(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	session, err := u.WorkspaceFactory.Workspace(cfg.WorkspaceDriverType)
+	session, err := u.WorkspaceFactory.Workspace(string(cfg.WorkspaceDriverType))
 	if err != nil {
 		return err
 	}

@@ -5,17 +5,6 @@ import (
 	"fmt"
 )
 
-// earlierCellRecord captures the keys of the two formats written before
-// cellRecord. Both kept everything under "commander" and embedded the row
-// version there:
-//   - the previous format nested "cellGroup" (Go field names) and "creation"
-//     inside "commander";
-//   - the format before it had no CellGroup: the issue, project, note, template,
-//     drivers, and member Cell IDs were on "commander", and each member Cell named
-//     its CommanderID.
-//
-// JSON keys match case-insensitively, so the Go field names written then are read
-// by these tags.
 type earlierCellRecord struct {
 	Commander struct {
 		Version   uint64 `json:"version"`
@@ -28,49 +17,49 @@ type earlierCellRecord struct {
 			SourceDriver       string `json:"sourceDriver"`
 			ContainerDriver    string `json:"containerDriver"`
 		} `json:"cellGroup"`
-		Creation           creationRecord `json:"creation"`
-		Issue              string         `json:"issue"`
-		Project            string         `json:"project"`
-		Template           string         `json:"template"`
-		SourceDriver       string         `json:"sourceDriver"`
-		ContainerDriver    string         `json:"containerDriver"`
-		NotificationDriver string         `json:"notificationDriver"`
-		Targets            []string       `json:"targets"`
-		Dependencies       []string       `json:"dependencies"`
+		Creation           legacyCreationRecord `json:"creation"`
+		Issue              string               `json:"issue"`
+		Project            string               `json:"project"`
+		Template           string               `json:"template"`
+		SourceDriver       string               `json:"sourceDriver"`
+		ContainerDriver    string               `json:"containerDriver"`
+		NotificationDriver string               `json:"notificationDriver"`
+		Targets            []string             `json:"targets"`
+		Dependencies       []string             `json:"dependencies"`
 	} `json:"commander"`
 	Targets []struct {
-		CommanderID string           `json:"commanderId"`
-		Container   *containerRecord `json:"container"`
+		CommanderID string                 `json:"commanderId"`
+		Container   *legacyContainerRecord `json:"container"`
 	} `json:"targets"`
 	Dependencies []struct {
 		CommanderID string `json:"commanderId"`
 	} `json:"dependencies"`
 }
 
-func decodeCellRecord(data []byte, version uint64) (cellRecord, error) {
-	var record cellRecord
+func decodeLegacyCellRecord(data []byte, version uint64) (legacyCellRecord, error) {
+	var record legacyCellRecord
 	if err := json.Unmarshal(data, &record); err != nil {
-		return cellRecord{}, err
+		return legacyCellRecord{}, err
 	}
 	if record.CellGroup != nil {
 		return record, nil
 	}
 	var earlier earlierCellRecord
 	if err := json.Unmarshal(data, &earlier); err != nil {
-		return cellRecord{}, err
+		return legacyCellRecord{}, err
 	}
 	if earlier.Commander.Version != version {
-		return cellRecord{}, fmt.Errorf("CommanderCell %q version %d does not match its state row version %d", record.Commander.ID, earlier.Commander.Version, version)
+		return legacyCellRecord{}, fmt.Errorf("CommanderCell %q version %d does not match its state row version %d", record.Commander.ID, earlier.Commander.Version, version)
 	}
 	for i := range record.Targets {
 		if len(record.Targets[i].Containers) == 0 && i < len(earlier.Targets) && earlier.Targets[i].Container != nil {
-			record.Targets[i].Containers = []containerRecord{*earlier.Targets[i].Container}
+			record.Targets[i].Containers = []legacyContainerRecord{*earlier.Targets[i].Container}
 		}
 	}
 	old := earlier.Commander
 	if old.CellGroup != nil {
 		raw := old.CellGroup
-		record.CellGroup = &cellGroupRecord{
+		record.CellGroup = &legacyCellGroupRecord{
 			ID: raw.ID, Issue: raw.Issue, Project: raw.Project, Template: raw.Template,
 			NotificationDriver: raw.NotificationDriver, SourceDriver: raw.SourceDriver, ContainerDriver: raw.ContainerDriver,
 			Creation: old.Creation,
@@ -78,13 +67,13 @@ func decodeCellRecord(data []byte, version uint64) (cellRecord, error) {
 		record.Commander.CellGroupID = raw.ID
 		return record, nil
 	}
-	return decodeRecordWithoutCellGroup(record, earlier)
+	return decodeLegacyRecordWithoutCellGroup(record, earlier)
 }
 
-func decodeRecordWithoutCellGroup(record cellRecord, earlier earlierCellRecord) (cellRecord, error) {
+func decodeLegacyRecordWithoutCellGroup(record legacyCellRecord, earlier earlierCellRecord) (legacyCellRecord, error) {
 	old := earlier.Commander
 	groupID := record.Commander.ID
-	record.CellGroup = &cellGroupRecord{
+	record.CellGroup = &legacyCellGroupRecord{
 		ID: groupID, Issue: old.Issue, Project: old.Project, Template: old.Template,
 		NotificationDriver: old.NotificationDriver, SourceDriver: old.SourceDriver, ContainerDriver: old.ContainerDriver,
 		Creation: old.Creation,
@@ -101,7 +90,7 @@ func decodeRecordWithoutCellGroup(record cellRecord, earlier earlierCellRecord) 
 	for i := range record.Targets {
 		target := &record.Targets[i]
 		if i >= len(earlier.Targets) || earlier.Targets[i].CommanderID != record.Commander.ID || !targetIDs[target.ID] {
-			return cellRecord{}, fmt.Errorf("invalid legacy TargetCell membership %q", target.ID)
+			return legacyCellRecord{}, fmt.Errorf("invalid legacy TargetCell membership %q", target.ID)
 		}
 		delete(targetIDs, target.ID)
 		target.CellGroupID = groupID
@@ -109,13 +98,13 @@ func decodeRecordWithoutCellGroup(record cellRecord, earlier earlierCellRecord) 
 	for i := range record.Dependencies {
 		dependency := &record.Dependencies[i]
 		if i >= len(earlier.Dependencies) || earlier.Dependencies[i].CommanderID != record.Commander.ID || !dependencyIDs[dependency.ID] {
-			return cellRecord{}, fmt.Errorf("invalid legacy DependencyCell membership %q", dependency.ID)
+			return legacyCellRecord{}, fmt.Errorf("invalid legacy DependencyCell membership %q", dependency.ID)
 		}
 		delete(dependencyIDs, dependency.ID)
 		dependency.CellGroupID = groupID
 	}
 	if len(targetIDs) != 0 || len(dependencyIDs) != 0 {
-		return cellRecord{}, fmt.Errorf("legacy CommanderCell references missing Cells")
+		return legacyCellRecord{}, fmt.Errorf("legacy CommanderCell references missing Cells")
 	}
 	return record, nil
 }
