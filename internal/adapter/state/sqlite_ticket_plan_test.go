@@ -6,25 +6,22 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hgsg11/paracell/internal/domain"
 	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/queue"
-	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/query"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
-func newTestTicket(t *testing.T, id string, issue string, status ticket.TicketStatus) ticket.DevelopmentTicket {
+func newTestTicket(t *testing.T, id string, issue string) ticket.DevelopmentTicket {
 	t.Helper()
 	created, err := ticket.NewDevelopmentTicket(id, issue, "title of "+issue)
 	if err != nil {
 		t.Fatal(err)
 	}
-	created.Status = status
 	return created
 }
 
@@ -43,7 +40,7 @@ func planTestPaths(t *testing.T, values ...string) []plan.WorkspacePath {
 
 func enqueueState(t *testing.T, adapter SQLiteCellAdapter, ticketID, issue string, modify []string, create []string) {
 	t.Helper()
-	waiting := newTestTicket(t, ticketID, issue, ticket.Waiting)
+	waiting := newTestTicket(t, ticketID, issue)
 	item, err := plan.NewPlan(ticketID, modify, create)
 	if err != nil {
 		t.Fatal(err)
@@ -72,13 +69,6 @@ func startState(t *testing.T, adapter SQLiteCellAdapter, ticketID string, issue 
 	t.Helper()
 	group, commander := persistedTicketCell(t, "group-"+issue, "commander-"+issue, issue, ticketID)
 	if err := adapter.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
-		for i := range set.Tickets {
-			if set.Tickets[i].ID == ticketID {
-				if err := set.Tickets[i].Implementing(); err != nil {
-					return set, err
-				}
-			}
-		}
 		set.QueueEntries = queue.WithoutTicketEntry(set.QueueEntries, ticketID)
 		set.Groups = append(set.Groups, group)
 		set.Commanders = append(set.Commanders, commander)
@@ -99,7 +89,7 @@ func TestSQLiteStateはチケットとPlansとQueueEntryを保存し同じ値と
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Tickets) != 2 || got.Tickets[0] != (ticket.DevelopmentTicket{ID: "t1", Issue: "1", Title: "title of 1", Status: ticket.Waiting, Version: 1}) {
+	if len(got.Tickets) != 2 || got.Tickets[0] != (ticket.DevelopmentTicket{ID: "t1", Issue: "1", Title: "title of 1", Version: 1}) {
 		t.Fatalf("tickets = %#v", got.Tickets)
 	}
 	wantPlan, _ := plan.NewPlan("t1", []string{"b.go", "a.go"}, []string{"c.go"})
@@ -112,7 +102,7 @@ func TestSQLiteStateはチケットとPlansとQueueEntryを保存し同じ値と
 	}
 }
 
-func TestSQLiteStateは開始でCellGroupにTicketIDを書きチケットを進めQueueEntryを消す(t *testing.T) {
+func TestSQLiteStateは開始でCellGroupにTicketIDを書きQueueEntryを消しチケットはそのまま残す(t *testing.T) {
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	enqueueState(t, adapter, "t1", "1", []string{"a.go"}, nil)
@@ -123,7 +113,7 @@ func TestSQLiteStateは開始でCellGroupにTicketIDを書きチケットを進�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Groups[0].TicketID() != "t1" || got.Tickets[0].Status != ticket.Implementing || got.Tickets[0].Version != 2 || len(got.QueueEntries) != 0 || got.Plans.Version != 1 {
+	if got.Groups[0].TicketID() != "t1" || got.Tickets[0].Version != 1 || len(got.QueueEntries) != 0 || got.Plans.Version != 1 {
 		t.Fatalf("got = %#v", got)
 	}
 	if got := storedTicketID(t, adapter, "group-1"); got != "t1" {
@@ -167,19 +157,25 @@ func TestSQLiteState_AC9_古い版のチケットの書き込みはErrVersionCon
 	if err != nil {
 		t.Fatal(err)
 	}
-	startState(t, adapter, "t1", "1")
+	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
+		set.Tickets[0].Title = "first rename"
+		return set, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	err = adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
 		set.Tickets[1].Title = "renamed"
 		set.Tickets[0] = stale.Tickets[0]
-		return set, set.Tickets[0].Excluded()
+		set.Tickets[0].Title = "stale rename"
+		return set, nil
 	})
 
 	if !errors.Is(err, domain.ErrVersionConflict) || !strings.Contains(err.Error(), "version conflict") {
 		t.Fatalf("error = %v", err)
 	}
 	got, err := adapter.LoadCells(ctx)
-	if err != nil || got.Tickets[0].Status != ticket.Implementing || got.Tickets[0].Version != 2 || got.Tickets[1].Title != "title of 2" {
+	if err != nil || got.Tickets[0].Title != "first rename" || got.Tickets[0].Version != 2 || got.Tickets[1].Title != "title of 2" {
 		t.Fatalf("state changed after conflict: %#v, %v", got.Tickets, err)
 	}
 }
@@ -246,46 +242,6 @@ func TestSQLiteState_AC9_古い版のQueueEntryの書き込みはErrVersionConfl
 	}
 }
 
-func TestSQLiteState_AC9_古い版のReviewの書き込みはErrVersionConflictになりDBを変えない(t *testing.T) {
-	ctx := context.Background()
-	adapter := newTestAdapter(t)
-	enqueueState(t, adapter, "t1", "1", []string{"a.go"}, nil)
-	startState(t, adapter, "t1", "1")
-	rev, err := review.NewReview("review-1", "t1", []review.PullRequestRef{{TargetCellID: "t", Number: "1"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		set.Reviews = append(set.Reviews, rev)
-		return set, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	stale, err := adapter.LoadCells(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handled := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		return set, set.Reviews[0].Acknowledge(handled)
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	err = adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		set.Reviews[0] = stale.Reviews[0]
-		return set, set.Reviews[0].Acknowledge(handled.AddDate(0, 0, 1))
-	})
-
-	if stale.Reviews[0].Version != 1 || !errors.Is(err, domain.ErrVersionConflict) {
-		t.Fatalf("stale version = %d, error = %v", stale.Reviews[0].Version, err)
-	}
-	got, err := adapter.LoadCells(ctx)
-	if err != nil || got.Reviews[0].Version != 2 || !got.Reviews[0].HandledUntil.Equal(handled) {
-		t.Fatalf("review changed after conflict: %#v, %v", got.Reviews, err)
-	}
-}
-
 func TestSQLiteState_AC9_最初のPlans書き込みが競合したらErrVersionConflictになりチケットもentryも残さない(t *testing.T) {
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
@@ -294,7 +250,7 @@ func TestSQLiteState_AC9_最初のPlans書き込みが競合したらErrVersionC
 		t.Fatal(err)
 	}
 	enqueueState(t, adapter, "t1", "1", []string{"a.go"}, nil)
-	waiting := newTestTicket(t, "t2", "2", ticket.Waiting)
+	waiting := newTestTicket(t, "t2", "2")
 	item, err := plan.NewPlan("t2", nil, []string{"b.go"})
 	if err != nil {
 		t.Fatal(err)
@@ -331,31 +287,83 @@ func TestSQLiteState_AC9_最初のPlans書き込みが競合したらErrVersionC
 	}
 }
 
-func TestSQLiteStateはチケットを消す書き込みを拒否する(t *testing.T) {
+func TestSQLiteState_AC2_チケットとPlanとQueueEntryを消す書き込みを保存する(t *testing.T) {
+	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	enqueueState(t, adapter, "t1", "1", []string{"a.go"}, nil)
+	enqueueState(t, adapter, "t2", "2", []string{"b.go"}, nil)
 
-	err := adapter.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
-		set.Tickets = nil
-		set.Plans = plan.NewPlans()
-		set.QueueEntries = nil
+	err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
+		set.Tickets = ticket.WithoutTicket(set.Tickets, "t1")
+		set.Plans.Release("t1")
+		set.QueueEntries = queue.WithoutTicketEntry(set.QueueEntries, "t1")
 		return set, nil
 	})
 
-	if err == nil || !strings.Contains(err.Error(), "cannot be deleted") {
-		t.Fatalf("error = %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := adapter.LoadCells(ctx)
+	if err != nil || len(got.Tickets) != 1 || got.Tickets[0].ID != "t2" || len(got.Plans.Items) != 1 || len(got.QueueEntries) != 1 {
+		t.Fatalf("got = %#v, %v", got, err)
 	}
 }
 
-func TestSQLiteStateは知らないチケットを指すPlanとQueueEntryとCellGroupを拒否する(t *testing.T) {
+func TestSQLiteState_AC1_古い版のチケットを消す書き込みはErrVersionConflictになりDBを変えない(t *testing.T) {
+	ctx := context.Background()
 	adapter := newTestAdapter(t)
-	group, commander := persistedTicketCell(t, "group-1", "commander-1", "1", "missing")
+	enqueueState(t, adapter, "t1", "1", []string{"a.go"}, nil)
+	stale, err := adapter.LoadCells(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
+		set.Tickets[0].Title = "renamed"
+		return set, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	err = adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
+		set.Tickets = stale.Tickets
+		return set, nil
+	})
+
+	if !errors.Is(err, domain.ErrVersionConflict) {
+		t.Fatalf("error = %v", err)
+	}
+	got, err := adapter.LoadCells(ctx)
+	if err != nil || len(got.Tickets) != 1 || got.Tickets[0].Title != "renamed" {
+		t.Fatalf("state changed after conflict: %#v, %v", got.Tickets, err)
+	}
+}
+
+func TestSQLiteState_AC1_チケットのないCellGroupは残したまま読める(t *testing.T) {
+	ctx := context.Background()
+	adapter := newTestAdapter(t)
+	enqueueState(t, adapter, "t1", "1", []string{"a.go"}, nil)
+	startState(t, adapter, "t1", "1")
+
+	err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
+		set.Tickets = ticket.WithoutTicket(set.Tickets, "t1")
+		set.Plans.Release("t1")
+		return set, nil
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := adapter.LoadCells(ctx)
+	if err != nil || len(got.Groups) != 1 || got.Groups[0].TicketID() != "t1" || len(got.Tickets) != 0 {
+		t.Fatalf("got = %#v, %v", got, err)
+	}
+}
+
+func TestSQLiteStateは知らないチケットを指すPlanとQueueEntryを拒否する(t *testing.T) {
+	adapter := newTestAdapter(t)
 	entry, _ := queue.NewQueueEntry("e1", "missing", queue.ForkRequest{Template: "feat"})
 	item, _ := plan.NewPlan("missing", nil, []string{"a.go"})
 	for name, change := range map[string]func(*usecase.CellSet){
-		"group": func(set *usecase.CellSet) {
-			set.Groups, set.Commanders = append(set.Groups, group), append(set.Commanders, commander)
-		},
 		"queue entry": func(set *usecase.CellSet) { set.QueueEntries = append(set.QueueEntries, entry) },
 		"plan":        func(set *usecase.CellSet) { _, _ = set.Plans.Add(item, plan.NewExistingPaths(nil)) },
 	} {
@@ -383,7 +391,7 @@ func TestSQLiteStateは保存済みのQueueEntryの書き換えを拒否する(t
 	}
 }
 
-func TestQueueViewQuery_AC11_チケットのタイトルとステータスで待ちと実行中と待っている相手を返す(t *testing.T) {
+func TestQueueViewQuery_AC1_CellGroupの有無で待ちと実行中を決め待っている相手を返す(t *testing.T) {
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	views, err := adapter.ListQueueViews(ctx)

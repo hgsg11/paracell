@@ -5,14 +5,16 @@ import "context"
 type TicketView struct {
 	Issue     string
 	Title     string
-	Status    string
 	BlockedBy []string
-	Finished  bool
 	Cell      *CellView
 }
 
 func (v TicketView) HasTicket() bool {
-	return v.Status != ""
+	return v.Issue != ""
+}
+
+func (v TicketView) IsStarted() bool {
+	return v.Cell != nil
 }
 
 type TicketViewQuery interface {

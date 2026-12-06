@@ -23,7 +23,6 @@ type yamlProviders struct {
 	Container     string `yaml:"container,omitempty"`
 	Workspace     string `yaml:"workspace"`
 	Notifications string `yaml:"notifications,omitempty"`
-	Review        string `yaml:"review,omitempty"`
 }
 
 type yamlConfig struct {
@@ -181,10 +180,6 @@ func (a YAMLConfigAdapter) Load(ctx context.Context) (template.Templates, error)
 	if err != nil {
 		return template.Templates{}, err
 	}
-	reviewDriver, err := template.NewReviewDriverType(raw.Providers.Review)
-	if err != nil {
-		return template.Templates{}, err
-	}
 	items := make([]template.Template, 0, len(raw.Templates))
 	for _, name := range sortedMapKeys(raw.Templates) {
 		domainTemplate, err := raw.Templates[name].toDomain(name)
@@ -201,7 +196,6 @@ func (a YAMLConfigAdapter) Load(ctx context.Context) (template.Templates, error)
 	if err != nil {
 		return template.Templates{}, err
 	}
-	templates.ReviewDriverType = reviewDriver
 	return templates, nil
 }
 
@@ -322,9 +316,6 @@ func (a YAMLConfigAdapter) SaveConfig(ctx context.Context, cfg template.Template
 		Prefixes:  cfg.Prefixes,
 	}
 	raw.Project.Name = cfg.ProjectName
-	if cfg.ReviewDriverType.Enabled() {
-		raw.Providers.Review = string(cfg.ReviewDriverType)
-	}
 	if len(cfg.WorkspaceCopy) > 0 {
 		raw.Workspace = &rawWorkspaceConfig{Copy: append([]string(nil), cfg.WorkspaceCopy...)}
 	}

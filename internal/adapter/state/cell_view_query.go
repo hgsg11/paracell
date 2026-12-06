@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/query"
 )
 
@@ -59,10 +58,6 @@ func (a SQLiteCellAdapter) ListCellViews(ctx context.Context) ([]query.CellView,
 	if err != nil {
 		return nil, err
 	}
-	numbers, err := pullRequestNumbersByTicket(ctx, db)
-	if err != nil {
-		return nil, err
-	}
 	stored, err := queryTickets(ctx, db)
 	if err != nil {
 		return nil, err
@@ -73,17 +68,12 @@ func (a SQLiteCellAdapter) ListCellViews(ctx context.Context) ([]query.CellView,
 	}
 	views := make([]query.CellView, 0, len(rows))
 	for _, row := range rows {
-		view, err := newCellView(row, tickets)
-		if err != nil {
-			return nil, err
-		}
-		view.PullRequests = numbers[row.TicketID]
-		views = append(views, view)
+		views = append(views, newCellView(row, tickets))
 	}
 	return views, nil
 }
 
-func newCellView(row cellViewRow, tickets map[string]storedTicket) (query.CellView, error) {
+func newCellView(row cellViewRow, tickets map[string]storedTicket) query.CellView {
 	name := cell.NewCellName(row.Issue)
 	view := query.CellView{
 		Name: name, Label: name, Template: row.Template,
@@ -91,15 +81,10 @@ func newCellView(row cellViewRow, tickets map[string]storedTicket) (query.CellVi
 		CreationStatus: row.CreationStatus,
 	}
 	if stored, ok := tickets[row.TicketID]; ok && row.TicketID != "" {
-		view.Label, view.Progress = stored.Title, stored.Status
-		status, err := ticket.NewTicketStatus(stored.Status)
-		if err != nil {
-			return query.CellView{}, fmt.Errorf("ticket %q: %w", stored.ID, err)
-		}
-		view.Finished = status.IsTerminal()
+		view.Label = stored.Title
 	}
 	if row.CreationStatus == string(cell.CreationFailed) {
 		view.FailedStage, view.LastError = row.FailedStage, row.LastError
 	}
-	return view, nil
+	return view
 }

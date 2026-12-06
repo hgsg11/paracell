@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -23,7 +22,6 @@ import (
 	viewadapter "github.com/hgsg11/paracell/internal/adapter/view"
 	"github.com/hgsg11/paracell/internal/adapter/workspacefile"
 	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/query"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
@@ -44,20 +42,13 @@ var (
 		}
 		return uc.Execute(ctx)
 	}
-	runMarkInProgress = func(ctx context.Context, cells usecase.CellPort, cellName string) error {
-		uc := usecase.MarkCellInProgressUseCase{Cells: cells}
-		_, err := uc.Execute(ctx, usecase.MarkCellInProgressInput{Cell: cellName})
-		return err
+	runAbandon = func(ctx context.Context, cells usecase.CellPort, issue string) error {
+		uc := usecase.AbandonTicketUseCase{Cells: cells}
+		return uc.Execute(ctx, usecase.AbandonTicketInput{Issue: issue})
 	}
-	runMarkMerged = func(ctx context.Context, cells usecase.CellPort, cellName string) error {
-		uc := usecase.MarkCellMergedUseCase{Cells: cells}
-		_, err := uc.Execute(ctx, usecase.MarkCellMergedInput{Cell: cellName})
-		return err
-	}
-	runMarkAbandoned = func(ctx context.Context, cells usecase.CellPort, cellName string) error {
-		uc := usecase.MarkCellAbandonedUseCase{Cells: cells}
-		_, err := uc.Execute(ctx, usecase.MarkCellAbandonedInput{Cell: cellName})
-		return err
+	runDone = func(ctx context.Context, cells usecase.CellPort, factory provider.Factory, issue string, root string) error {
+		uc := usecase.DoneTicketUseCase{Cells: cells, Clean: newCleanCellUseCase(cells, factory, factory, factory, root)}
+		return uc.Execute(ctx, usecase.DoneTicketInput{Issue: issue})
 	}
 	runPending = func(ctx context.Context, cells usecase.CellPort, cellName string) error {
 		uc := usecase.MarkCellPendingUseCase{Cells: cells}
@@ -87,7 +78,6 @@ var (
 	}
 )
 
-// newForkCellUseCase builds the fork use case that paracell sync starts queued Cells with.
 func newForkCellUseCase(cfg usecase.ConfigPort, cells usecase.CellPort, factory provider.Factory, root string) usecase.ForkCellUseCase {
 	return usecase.ForkCellUseCase{
 		Config:           cfg,
@@ -100,7 +90,6 @@ func newForkCellUseCase(cfg usecase.ConfigPort, cells usecase.CellPort, factory 
 	}
 }
 
-// newCleanCellUseCase builds the clean use case that paracell clean and paracell sync clean Cells with.
 func newCleanCellUseCase(cells usecase.CellPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, root string) usecase.CleanCellUseCase {
 	return usecase.CleanCellUseCase{
 		Cells:            cells,
@@ -121,35 +110,30 @@ type CommandKind string
 const AppName = "paracell"
 
 const (
-	CommandInit      CommandKind = "init"
-	CommandFork      CommandKind = "fork"
-	CommandClean     CommandKind = "clean"
-	CommandList      CommandKind = "ls"
-	CommandPending   CommandKind = "pending"
-	CommandReady     CommandKind = "ready"
-	CommandReview    CommandKind = "review"
-	CommandImplement CommandKind = "implement"
-	CommandQueue     CommandKind = "queue"
-	CommandPlanned   CommandKind = "planned"
-	CommandDequeue   CommandKind = "dequeue"
-	CommandSync      CommandKind = "sync"
-	CommandMerge     CommandKind = "merge"
-	CommandMerged    CommandKind = "merged"
-	CommandAbandon   CommandKind = "abandon"
-	CommandRoot      CommandKind = "root"
-	CommandExit      CommandKind = "exit"
-	CommandView      CommandKind = "view"
-	CommandVersion   CommandKind = "version"
-	CommandHelp      CommandKind = "help"
+	CommandInit    CommandKind = "init"
+	CommandFork    CommandKind = "fork"
+	CommandClean   CommandKind = "clean"
+	CommandList    CommandKind = "ls"
+	CommandPending CommandKind = "pending"
+	CommandReady   CommandKind = "ready"
+	CommandQueue   CommandKind = "queue"
+	CommandPlanned CommandKind = "planned"
+	CommandDequeue CommandKind = "dequeue"
+	CommandStart   CommandKind = "start"
+	CommandDone    CommandKind = "done"
+	CommandAbandon CommandKind = "abandon"
+	CommandRoot    CommandKind = "root"
+	CommandExit    CommandKind = "exit"
+	CommandView    CommandKind = "view"
+	CommandVersion CommandKind = "version"
+	CommandHelp    CommandKind = "help"
 )
 
-const usage = "usage: paracell [init|fork|queue|planned|dequeue|sync|ls|view|clean|pending|ready|review|implement|merge|merged|abandon|exit|version|help]\n"
+const usage = "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
 
 const (
-	forkUsage   = "usage: paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>]"
-	queueUsage  = "usage: paracell queue <issue> --title <title> --template <template> [--prefix <prefix>] [--command <command>]"
-	reviewUsage = "usage: paracell review [--title <title> --body-file <file>]"
-	mergeUsage  = "usage: paracell merge <cell> [--squash|--rebase]"
+	forkUsage  = "usage: paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>]"
+	queueUsage = "usage: paracell queue <issue> --title <title> --template <template> [--prefix <prefix>] [--command <command>]"
 )
 
 var (
@@ -159,17 +143,15 @@ var (
 )
 
 type Command struct {
-	Kind        CommandKind
-	Issue       string
-	Template    string
-	Prefix      string
-	Command     string
-	Cell        string
-	Force       bool
-	PathPrefix  string
-	Title       *string
-	BodyFile    *string
-	MergeMethod usecase.MergeMethod
+	Kind       CommandKind
+	Issue      string
+	Template   string
+	Prefix     string
+	Command    string
+	Cell       string
+	Force      bool
+	PathPrefix string
+	Title      *string
 }
 
 func ParseCommand(args []string) (Command, error) {
@@ -212,25 +194,16 @@ func ParseCommand(args []string) (Command, error) {
 			return Command{}, errors.New("usage: paracell ready")
 		}
 		return Command{Kind: CommandReady}, nil
-	case "review":
-		return parseReviewCommand(args)
-	case "merge":
-		return parseMergeCommand(args)
-	case "implement":
-		if len(args) != 1 {
-			return Command{}, errors.New("usage: paracell implement")
-		}
-		return Command{Kind: CommandImplement}, nil
-	case "merged":
+	case "done":
 		if len(args) != 2 || args[1] == "" {
-			return Command{}, errors.New("usage: paracell merged <cell>")
+			return Command{}, errors.New("usage: paracell done <issue>")
 		}
-		return Command{Kind: CommandMerged, Cell: args[1]}, nil
+		return Command{Kind: CommandDone, Issue: args[1]}, nil
 	case "abandon":
 		if len(args) != 2 || args[1] == "" {
-			return Command{}, errors.New("usage: paracell abandon <cell>")
+			return Command{}, errors.New("usage: paracell abandon <issue>")
 		}
-		return Command{Kind: CommandAbandon, Cell: args[1]}, nil
+		return Command{Kind: CommandAbandon, Issue: args[1]}, nil
 	case "exit":
 		if len(args) != 1 {
 			return Command{}, errors.New("usage: paracell exit")
@@ -259,11 +232,11 @@ func ParseCommand(args []string) (Command, error) {
 			return Command{}, errors.New("usage: paracell dequeue <issue>")
 		}
 		return Command{Kind: CommandDequeue, Issue: args[1]}, nil
-	case "sync":
-		if len(args) != 1 {
-			return Command{}, errors.New("usage: paracell sync")
+	case "start":
+		if len(args) != 2 || args[1] == "" {
+			return Command{}, errors.New("usage: paracell start <issue>")
 		}
-		return Command{Kind: CommandSync}, nil
+		return Command{Kind: CommandStart, Issue: args[1]}, nil
 	case "clean":
 		if len(args) != 2 && !(len(args) == 3 && args[2] == "--force") {
 			return Command{}, errors.New("usage: paracell clean <cell> [--force]")
@@ -305,54 +278,6 @@ func parseForkCommand(args []string) (Command, error) {
 	}
 	if cmd.Template == "" {
 		return Command{}, errors.New(forkUsage)
-	}
-	return cmd, nil
-}
-
-// parseReviewCommand reads --title and --body-file once each. Both or neither
-// must be given.
-func parseReviewCommand(args []string) (Command, error) {
-	if (len(args)-1)%2 != 0 {
-		return Command{}, errors.New(reviewUsage)
-	}
-	cmd := Command{Kind: CommandReview}
-	for i := 1; i < len(args); i += 2 {
-		value := args[i+1]
-		switch args[i] {
-		case "--title":
-			if cmd.Title != nil || value == "" {
-				return Command{}, errors.New(reviewUsage)
-			}
-			cmd.Title = &value
-		case "--body-file":
-			if cmd.BodyFile != nil || value == "" {
-				return Command{}, errors.New(reviewUsage)
-			}
-			cmd.BodyFile = &value
-		default:
-			return Command{}, errors.New(reviewUsage)
-		}
-	}
-	if (cmd.Title == nil) != (cmd.BodyFile == nil) {
-		return Command{}, errors.New(reviewUsage)
-	}
-	return cmd, nil
-}
-
-func parseMergeCommand(args []string) (Command, error) {
-	if len(args) < 2 || len(args) > 3 || args[1] == "" {
-		return Command{}, errors.New(mergeUsage)
-	}
-	cmd := Command{Kind: CommandMerge, Cell: args[1]}
-	if len(args) == 3 {
-		switch args[2] {
-		case "--squash":
-			cmd.MergeMethod = usecase.MergeSquash
-		case "--rebase":
-			cmd.MergeMethod = usecase.MergeRebase
-		default:
-			return Command{}, errors.New(mergeUsage)
-		}
 	}
 	return cmd, nil
 }
@@ -446,11 +371,6 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 			return err
 		}
 		list := output.FormatCellList(cells)
-		undecided, err := undecidedReviews(ctx, configAdapter, cellsAdapter, provider.NewFactory(quietRunner, workdir))
-		if err != nil {
-			list += fmt.Sprintf("WARNING: could not check pull requests: %v\n", err)
-		}
-		list += output.FormatUndecidedReviews(undecided)
 		if waiting := output.FormatWaitingQueue(queue); waiting != "" {
 			list += "\n" + waiting
 		}
@@ -477,19 +397,18 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		return writeCLIOutput(logger, output.FormatPlannedPaths(paths))
 	case CommandDequeue:
 		uc := usecase.DequeueCellUseCase{Cells: cellsAdapter}
-		_, err := uc.Execute(ctx, usecase.DequeueCellInput{Issue: cmd.Issue})
-		return err
-	case CommandSync:
+		return uc.Execute(ctx, usecase.DequeueCellInput{Issue: cmd.Issue})
+	case CommandStart:
 		factory := provider.NewFactory(runner, workdir)
-		uc := usecase.SyncCellsUseCase{
-			Config:        configAdapter,
-			Cells:         cellsAdapter,
-			ReviewFactory: provider.NewFactory(quietRunner, workdir),
-			Clean:         newCleanCellUseCase(cellsAdapter, factory, factory, factory, workdir),
-			Fork:          newForkCellUseCase(configAdapter, cellsAdapter, factory, workdir),
+		uc := usecase.StartTicketUseCase{
+			Cells: cellsAdapter,
+			Fork:  newForkCellUseCase(configAdapter, cellsAdapter, factory, workdir),
 		}
-		result, err := uc.Execute(ctx)
-		return errors.Join(writeCLIOutput(logger, output.FormatSyncResult(syncResult(result))), err)
+		result, err := uc.Execute(ctx, usecase.StartTicketInput{Issue: cmd.Issue})
+		if err != nil {
+			return err
+		}
+		return writeCLIOutput(logger, output.FormatStartResult(cmd.Issue, result.Started))
 	case CommandPending:
 		cellName, err := currentCell(invocationWorkdir)
 		if err != nil {
@@ -502,51 +421,10 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 			return err
 		}
 		return runReady(ctx, cellsAdapter, provider.NewFactory(quietRunner, workdir), cellName)
-	case CommandReview:
-		cellName, err := currentCell(invocationWorkdir)
-		if err != nil {
-			return err
-		}
-		input := usecase.RequestReviewInput{Cell: cellName, Title: cmd.Title}
-		if cmd.BodyFile != nil {
-			body, err := os.ReadFile(resolvePath(invocationWorkdir, *cmd.BodyFile))
-			if err != nil {
-				return fmt.Errorf("read --body-file: %w", err)
-			}
-			text := string(body)
-			input.Body = &text
-		}
-		uc := usecase.RequestReviewUseCase{
-			Config:        configAdapter,
-			Cells:         cellsAdapter,
-			ReviewFactory: provider.NewFactory(quietRunner, workdir),
-			IDs:           id.RandomGenerator{},
-			Progress: output.ReviewProgress{Write: func(line string) {
-				_ = writeCLIOutput(logger, line+"\n")
-			}},
-			Sleep: sleepBetweenReviewPolls,
-		}
-		result, err := uc.Execute(ctx, input)
-		if err != nil {
-			return err
-		}
-		message := output.FormatReviewResult(result)
-		if message == "" {
-			return nil
-		}
-		return writeCLIOutput(logger, message+"\n")
-	case CommandMerge:
-		return runMerge(ctx, configAdapter, cellsAdapter, provider.NewFactory(runner, workdir), cmd.Cell, cmd.MergeMethod)
-	case CommandImplement:
-		cellName, err := currentCell(invocationWorkdir)
-		if err != nil {
-			return err
-		}
-		return runMarkInProgress(ctx, cellsAdapter, cellName)
-	case CommandMerged:
-		return runMarkMerged(ctx, cellsAdapter, cmd.Cell)
+	case CommandDone:
+		return runDone(ctx, cellsAdapter, provider.NewFactory(runner, workdir), cmd.Issue, workdir)
 	case CommandAbandon:
-		return runMarkAbandoned(ctx, cellsAdapter, cmd.Cell)
+		return runAbandon(ctx, cellsAdapter, cmd.Issue)
 	case CommandRoot:
 		return runEnterRoot(ctx, configAdapter, provider.NewFactory(runner, workdir))
 	case CommandExit:
@@ -568,12 +446,8 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		if err != nil {
 			return err
 		}
-		reviews := newReviewWatch(func() ([]string, error) {
-			return undecidedReviews(ctx, configAdapter, cellsAdapter, provider.NewFactory(viewRunner, workdir))
-		})
-		_, err = runView(viewContext, reviews.mark(tickets), names, os.Getenv("PARACELL_CELL"), func() ([]query.TicketView, error) {
-			tickets, err := cellsAdapter.ListTicketViews(ctx)
-			return reviews.mark(tickets), err
+		_, err = runView(viewContext, tickets, names, os.Getenv("PARACELL_CELL"), func() ([]query.TicketView, error) {
+			return cellsAdapter.ListTicketViews(ctx)
 		}, func(cellName string) tea.Cmd {
 			cmd, err := runEnterCmd(ctx, cellsAdapter, provider.NewFactory(viewRunner, workdir), cellName)
 			if err != nil {
@@ -585,16 +459,10 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		}, func(cellName string) error {
 			factory := provider.NewFactory(viewRunner, workdir)
 			return runClean(ctx, configAdapter, factory, factory, factory, cellsAdapter, cellName, workdir)
-		}, func(cellName string) error {
-			// A Cell in review is merged on the provider, like paracell merge.
-			factory := provider.NewFactory(viewRunner, workdir)
-			err := runMerge(ctx, configAdapter, cellsAdapter, factory, cellName, "")
-			if !errors.Is(err, usecase.ErrNoReview) {
-				return err
-			}
-			return runMarkMerged(ctx, cellsAdapter, cellName)
-		}, func(cellName string) error {
-			return runMarkAbandoned(ctx, cellsAdapter, cellName)
+		}, func(issue string) error {
+			return runDone(ctx, cellsAdapter, provider.NewFactory(viewRunner, workdir), issue, workdir)
+		}, func(issue string) error {
+			return runAbandon(ctx, cellsAdapter, issue)
 		}, func(issue string, template string) tea.Cmd {
 			return func() tea.Msg {
 				factory := provider.NewFactory(viewRunner, workdir)
@@ -625,52 +493,6 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 	default:
 		return fmt.Errorf("unsupported command %q", cmd.Kind)
 	}
-}
-
-func syncResult(result usecase.SyncCellsOutput) output.SyncResult {
-	formatted := output.SyncResult{Merged: result.Merged, Excluded: result.Excluded, Undecided: result.Undecided, Cleaned: result.Cleaned}
-	for _, held := range result.Held {
-		formatted.Held = append(formatted.Held, output.HeldCell{Cell: held.Cell, Reason: held.Err.Error()})
-	}
-	for _, failure := range result.CleanFailed {
-		formatted.CleanFailed = append(formatted.CleanFailed, output.FailedClean{Cell: failure.Cell, Reason: failure.Err.Error()})
-	}
-	for _, started := range result.Started {
-		formatted.Started = append(formatted.Started, started.Issue)
-	}
-	for _, failure := range result.Failed {
-		formatted.Failed = append(formatted.Failed, output.FailedStart{Issue: failure.Ticket.Issue, Reason: failure.Err.Error()})
-	}
-	return formatted
-}
-
-// runMerge merges the pull requests of a Cell in review. It fails with
-// usecase.ErrNoReview when the Cell has no Review.
-var runMerge = func(ctx context.Context, cfg usecase.ConfigPort, cells usecase.CellPort, factory provider.Factory, cellName string, method usecase.MergeMethod) error {
-	uc := usecase.MergeCellUseCase{Config: cfg, Cells: cells, ReviewFactory: factory}
-	_, err := uc.Execute(ctx, usecase.MergeCellInput{Cell: cellName, Method: method})
-	return err
-}
-
-// undecidedReviews returns the Cells, in name order, whose pull requests are
-// partly merged and partly closed. Without Cells in review it reads no config.
-func undecidedReviews(ctx context.Context, cfg usecase.ConfigPort, cells usecase.CellPort, factory usecase.ReviewProviderFactory) ([]string, error) {
-	outcomes, err := (usecase.CheckReviewsUseCase{Config: cfg, Cells: cells, ReviewFactory: factory}).Execute(ctx)
-	var names []string
-	for name, outcome := range outcomes {
-		if outcome == review.ReviewMixed {
-			names = append(names, name)
-		}
-	}
-	sort.Strings(names)
-	return names, err
-}
-
-func resolvePath(workdir string, path string) string {
-	if filepath.IsAbs(path) {
-		return path
-	}
-	return filepath.Join(workdir, path)
 }
 
 func formatVersion() string {

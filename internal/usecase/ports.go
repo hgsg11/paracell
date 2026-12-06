@@ -10,7 +10,6 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/queue"
-	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/domain/template"
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
@@ -30,7 +29,6 @@ type CellInitializer interface {
 
 type AgentHookPort interface {
 	InstallStatusHooks(ctx context.Context, hooks []agent.AgentStatusHook) error
-	AllowCommands(ctx context.Context, commands []string) error
 }
 
 type CellPort interface {
@@ -43,7 +41,6 @@ type CellSet struct {
 	Commanders   []cell.CommanderCell
 	Targets      []cell.TargetCell
 	Dependencies []cell.DependencyCell
-	Reviews      []review.Review
 	Tickets      []ticket.DevelopmentTicket
 	Plans        plan.Plans
 	QueueEntries []queue.QueueEntry
@@ -91,66 +88,37 @@ func (s CellSet) cellByGroupID(id string) (cell.CommanderCell, cell.CellGroup, e
 	return cell.CommanderCell{}, cell.CellGroup{}, fmt.Errorf("cell group %q not found", id)
 }
 
-func (s CellSet) review(ticketID string) (review.Review, bool) {
-	for _, r := range s.Reviews {
-		if r.TicketID == ticketID {
-			return r, true
+func (s *CellSet) removeTicket(ticketID string) {
+	s.Tickets = ticket.WithoutTicket(s.Tickets, ticketID)
+	s.QueueEntries = queue.WithoutTicketEntry(s.QueueEntries, ticketID)
+}
+
+func (s *CellSet) removeCellGroup(groupID string) {
+	groups := make([]cell.CellGroup, 0, len(s.Groups))
+	for _, current := range s.Groups {
+		if current.ID() != groupID {
+			groups = append(groups, current)
 		}
 	}
-	return review.Review{}, false
-}
-
-func (s CellSet) replaceReview(r review.Review) error {
-	for i := range s.Reviews {
-		if s.Reviews[i].ID == r.ID {
-			s.Reviews[i] = r
-			return nil
+	commanders := make([]cell.CommanderCell, 0, len(s.Commanders))
+	for _, current := range s.Commanders {
+		if current.CellGroupID() != groupID {
+			commanders = append(commanders, current)
 		}
 	}
-	return fmt.Errorf("review %q: %w", r.ID, domain.ErrNotFound)
-}
-
-func (s *CellSet) removeReview(ticketID string) {
-	s.Reviews = review.WithoutTicketReview(s.Reviews, ticketID)
-}
-
-func (s CellSet) groupTicket(group cell.CellGroup) (ticket.DevelopmentTicket, error) {
-	if group.TicketID() == "" {
-		return ticket.DevelopmentTicket{}, fmt.Errorf("cell %s was forked without a ticket", group.Name())
-	}
-	found, ok := ticket.FindTicket(s.Tickets, group.TicketID())
-	if !ok {
-		return ticket.DevelopmentTicket{}, fmt.Errorf("ticket %q of cell %s: %w", group.TicketID(), group.Name(), domain.ErrNotFound)
-	}
-	return found, nil
-}
-
-func (s CellSet) ticketGroup(ticketID string) (cell.CellGroup, bool) {
-	for _, group := range s.Groups {
-		if ticketID != "" && group.TicketID() == ticketID {
-			return group, true
+	targets := make([]cell.TargetCell, 0, len(s.Targets))
+	for _, target := range s.Targets {
+		if target.CellGroupID() != groupID {
+			targets = append(targets, target)
 		}
 	}
-	return cell.CellGroup{}, false
-}
-
-func (s CellSet) openTicket(issue string) (ticket.DevelopmentTicket, bool) {
-	for _, t := range s.Tickets {
-		if t.Issue == issue && t.IsOpen() {
-			return t, true
+	dependencies := make([]cell.DependencyCell, 0, len(s.Dependencies))
+	for _, dependency := range s.Dependencies {
+		if dependency.CellGroupID() != groupID {
+			dependencies = append(dependencies, dependency)
 		}
 	}
-	return ticket.DevelopmentTicket{}, false
-}
-
-func (s CellSet) replaceTicket(t ticket.DevelopmentTicket) error {
-	for i := range s.Tickets {
-		if s.Tickets[i].ID == t.ID {
-			s.Tickets[i] = t
-			return nil
-		}
-	}
-	return fmt.Errorf("ticket %q: %w", t.ID, domain.ErrNotFound)
+	s.Groups, s.Commanders, s.Targets, s.Dependencies = groups, commanders, targets, dependencies
 }
 
 func (s CellSet) ticketIssues(plans []plan.Plan) ([]string, error) {
@@ -279,38 +247,6 @@ type ContainerProviderFactory interface {
 
 type WorkspaceProviderFactory interface {
 	Workspace(driver string) (WorkspacePort, error)
-}
-
-type PullRequestReport struct {
-	Status review.PullRequestStatus
-	Events []review.Event
-	URL    string
-}
-
-type MergeMethod string
-
-const (
-	MergeCommit MergeMethod = "merge"
-	MergeSquash MergeMethod = "squash"
-	MergeRebase MergeMethod = "rebase"
-)
-
-type ReviewPort interface {
-	InspectSource(ctx context.Context, source cell.SourceResource) (review.WorktreeChanges, error)
-	Push(ctx context.Context, source cell.SourceResource) error
-	OpenPullRequest(ctx context.Context, source cell.SourceResource, issue string, title string, body string) (string, error)
-	PullRequest(ctx context.Context, source cell.SourceResource, number string) (PullRequestReport, error)
-	MergePullRequest(ctx context.Context, source cell.SourceResource, number string, method MergeMethod) error
-}
-
-type ReviewProgressPort interface {
-	PullRequestOpened(targetName string, number string)
-	PullRequestsPushed(pullRequests []review.PullRequestRef)
-	ReviewWaiting()
-}
-
-type ReviewProviderFactory interface {
-	Review(driver template.ReviewDriverType) (ReviewPort, error)
 }
 
 type IDGenerator interface {

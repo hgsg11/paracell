@@ -108,7 +108,7 @@ func TestInitは新しいProjectで設定の保存の後にAgentのHookを入れ
 		t.Fatalf("initでエラーが返った: %v", err)
 	}
 
-	wantCalls := []string{"ConfigExists", "Initialize", "SaveConfig", "InstallStatusHooks", "AllowCommands"}
+	wantCalls := []string{"ConfigExists", "Initialize", "SaveConfig", "InstallStatusHooks"}
 	if !reflect.DeepEqual(ports.calls, wantCalls) {
 		t.Fatalf("calls = %v, want %v", ports.calls, wantCalls)
 	}
@@ -125,7 +125,7 @@ func TestInitは既存設定があっても設定を保存せずにAgentのHook�
 		t.Fatalf("initでエラーが返った: %v", err)
 	}
 
-	wantCalls := []string{"ConfigExists", "Initialize", "InstallStatusHooks", "AllowCommands"}
+	wantCalls := []string{"ConfigExists", "Initialize", "InstallStatusHooks"}
 	if !reflect.DeepEqual(ports.calls, wantCalls) {
 		t.Fatalf("calls = %v, want %v", ports.calls, wantCalls)
 	}
@@ -169,7 +169,6 @@ type fakeInitPorts struct {
 	initializeErr error
 	installErr    error
 	installed     [][]agent.AgentStatusHook
-	allowed       [][]string
 	calls         []string
 }
 
@@ -188,12 +187,6 @@ func (f *fakeInitPorts) Initialize(ctx context.Context) error {
 	f.calls = append(f.calls, "Initialize")
 	f.initialized = true
 	return f.initializeErr
-}
-
-func (f *fakeInitPorts) AllowCommands(ctx context.Context, commands []string) error {
-	f.calls = append(f.calls, "AllowCommands")
-	f.allowed = append(f.allowed, commands)
-	return nil
 }
 
 func (f *fakeInitPorts) InstallStatusHooks(ctx context.Context, hooks []agent.AgentStatusHook) error {

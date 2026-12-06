@@ -8,19 +8,15 @@ import (
 
 type DevelopmentTicketFactory struct{}
 
-func (DevelopmentTicketFactory) Restore(id, issue, title, status string, version uint64) (DevelopmentTicket, error) {
+func (DevelopmentTicketFactory) Restore(id, issue, title string, version uint64) (DevelopmentTicket, error) {
 	t, err := NewDevelopmentTicket(id, issue, strings.Map(replaceUnprintable, title))
-	if err != nil {
-		return DevelopmentTicket{}, fmt.Errorf("restore ticket %q: %w", id, err)
-	}
-	validated, err := NewTicketStatus(status)
 	if err != nil {
 		return DevelopmentTicket{}, fmt.Errorf("restore ticket %q: %w", id, err)
 	}
 	if version == 0 {
 		return DevelopmentTicket{}, fmt.Errorf("restore ticket %q: version must be greater than zero", id)
 	}
-	t.Status, t.Version = validated, version
+	t.Version = version
 	return t, nil
 }
 

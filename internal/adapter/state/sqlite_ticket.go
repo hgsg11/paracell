@@ -12,7 +12,6 @@ var ticketSchema = []string{
 		id TEXT PRIMARY KEY,
 		issue TEXT NOT NULL,
 		title TEXT NOT NULL,
-		status TEXT NOT NULL,
 		version INTEGER NOT NULL
 	)`,
 }
@@ -21,12 +20,11 @@ type storedTicket struct {
 	ID      string
 	Issue   string
 	Title   string
-	Status  string
 	Version uint64
 }
 
 func queryTickets(ctx context.Context, queryer stateQueryer) ([]storedTicket, error) {
-	rows, err := queryer.QueryContext(ctx, "SELECT id, issue, title, status, version FROM tickets ORDER BY rowid")
+	rows, err := queryer.QueryContext(ctx, "SELECT id, issue, title, version FROM tickets ORDER BY rowid")
 	if err != nil {
 		return nil, fmt.Errorf("query tickets: %w", err)
 	}
@@ -34,7 +32,7 @@ func queryTickets(ctx context.Context, queryer stateQueryer) ([]storedTicket, er
 	var stored []storedTicket
 	for rows.Next() {
 		var row storedTicket
-		if err := rows.Scan(&row.ID, &row.Issue, &row.Title, &row.Status, &row.Version); err != nil {
+		if err := rows.Scan(&row.ID, &row.Issue, &row.Title, &row.Version); err != nil {
 			return nil, fmt.Errorf("scan ticket: %w", err)
 		}
 		stored = append(stored, row)
@@ -52,7 +50,7 @@ func loadTickets(ctx context.Context, queryer stateQueryer) ([]ticket.Developmen
 	}
 	tickets := make([]ticket.DevelopmentTicket, 0, len(stored))
 	for _, row := range stored {
-		restored, err := ticket.DevelopmentTicketFactory{}.Restore(row.ID, row.Issue, row.Title, row.Status, row.Version)
+		restored, err := ticket.DevelopmentTicketFactory{}.Restore(row.ID, row.Issue, row.Title, row.Version)
 		if err != nil {
 			return nil, err
 		}
@@ -71,8 +69,15 @@ func applyTicketChanges(ctx context.Context, execer stateExecer, current []ticke
 		nextByID[t.ID] = struct{}{}
 	}
 	for _, t := range current {
-		if _, exists := nextByID[t.ID]; !exists {
-			return fmt.Errorf("ticket %q of issue %s cannot be deleted", t.ID, t.Issue)
+		if _, exists := nextByID[t.ID]; exists {
+			continue
+		}
+		result, err := execer.ExecContext(ctx, "DELETE FROM tickets WHERE id = ? AND version = ?", t.ID, t.Version)
+		if err != nil {
+			return fmt.Errorf("delete ticket of issue %s: %w", t.Issue, err)
+		}
+		if err := requireVersionedRow(result, "delete", "ticket", t.ID, t.Version); err != nil {
+			return err
 		}
 	}
 	for _, t := range next {
@@ -81,8 +86,8 @@ func applyTicketChanges(ctx context.Context, execer stateExecer, current []ticke
 			if t.Version != 0 {
 				return fmt.Errorf("new ticket %q must not have a version, found %d", t.ID, t.Version)
 			}
-			if _, err := execer.ExecContext(ctx, "INSERT INTO tickets (id, issue, title, status, version) VALUES (?, ?, ?, ?, 1)",
-				t.ID, t.Issue, t.Title, string(t.Status)); err != nil {
+			if _, err := execer.ExecContext(ctx, "INSERT INTO tickets (id, issue, title, version) VALUES (?, ?, ?, 1)",
+				t.ID, t.Issue, t.Title); err != nil {
 				return fmt.Errorf("insert ticket of issue %s: %w", t.Issue, err)
 			}
 			continue
@@ -90,8 +95,8 @@ func applyTicketChanges(ctx context.Context, execer stateExecer, current []ticke
 		if stored == t {
 			continue
 		}
-		result, err := execer.ExecContext(ctx, "UPDATE tickets SET issue = ?, title = ?, status = ?, version = version + 1 WHERE id = ? AND version = ?",
-			t.Issue, t.Title, string(t.Status), t.ID, t.Version)
+		result, err := execer.ExecContext(ctx, "UPDATE tickets SET issue = ?, title = ?, version = version + 1 WHERE id = ? AND version = ?",
+			t.Issue, t.Title, t.ID, t.Version)
 		if err != nil {
 			return fmt.Errorf("update ticket of issue %s: %w", t.Issue, err)
 		}

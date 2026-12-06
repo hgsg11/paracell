@@ -76,6 +76,18 @@ func (c CellGroup) Matches(identifier string) bool {
 	return c.id == identifier || c.issue == identifier || c.Name() == identifier
 }
 
+func FindTicketGroup(groups []CellGroup, ticketID string) (CellGroup, bool) {
+	if ticketID == "" {
+		return CellGroup{}, false
+	}
+	for _, group := range groups {
+		if group.ticketID == ticketID {
+			return group, true
+		}
+	}
+	return CellGroup{}, false
+}
+
 func (c CellGroup) ResourcePrefix() string {
 	return fmt.Sprintf("paracell-%s-%s", SafeResourceName(c.project, "project"), c.Name())
 }

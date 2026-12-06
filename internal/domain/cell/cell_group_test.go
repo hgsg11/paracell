@@ -86,6 +86,22 @@ func TestCellGroupMatchesはIDとIssueとCell名だけを比べる(t *testing.T)
 	}
 }
 
+func TestFindTicketGroupはチケットのCellGroupを探し空のチケットIDでは見つけない(t *testing.T) {
+	withTicket, err := NewCellGroup("g1", "1", "app", "feat", "git", "none", "none", "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := []CellGroup{newTestCellGroup(t, "fork"), withTicket}
+
+	found, ok := FindTicketGroup(groups, "t1")
+	_, missing := FindTicketGroup(groups, "t2")
+	_, emptyFound := FindTicketGroup(groups, "")
+
+	if !ok || found.ID() != "g1" || missing || emptyFound {
+		t.Fatalf("found = %q %v, missing = %v, emptyFound = %v", found.ID(), ok, missing, emptyFound)
+	}
+}
+
 func TestCellGroupのリソース名は変更前と同じ値になる(t *testing.T) {
 	group := newTestCellGroup(t, "feat/118 api")
 	if got := group.Name(); got != "feat-118-api" {

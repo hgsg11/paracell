@@ -28,14 +28,6 @@ func TestAgentStatusHooksの戻り値を書き換えても次の呼び出しに�
 	}
 }
 
-func TestAgentAllowedCommandsはreviewとimplementを返す(t *testing.T) {
-	got := AgentAllowedCommands()
-
-	if want := []string{"paracell review", "paracell implement"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("commands = %v, want %v", got, want)
-	}
-}
-
 func TestAgentTriggerは作業の開始と終了を受け付ける(t *testing.T) {
 	for _, value := range []string{"turn-started", "turn-finished"} {
 		got, err := NewAgentTrigger(value)

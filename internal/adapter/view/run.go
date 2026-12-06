@@ -23,15 +23,15 @@ var newProgram = func(model tea.Model, opts ...tea.ProgramOption) program {
 	return tea.NewProgram(model, opts...)
 }
 
-func Run(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, goRoot func() error, delete func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (Result, error) {
+func Run(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, goRoot func() error, delete func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (Result, error) {
 	model := NewModel(tickets, templates)
 	model.Logger, _ = ctx.Value(loggerContextKey{}).(*logging.Logger)
 	model.CurrentCell = currentCell
 	model.Reload = reload
 	model.Enter = enter
 	model.Delete = delete
-	model.MarkMerged = markMerged
-	model.MarkAbandoned = markAbandoned
+	model.MarkDone = markDone
+	model.Abandon = abandon
 	model.Fork = fork
 	p := newProgram(model)
 	final, err := p.Run()

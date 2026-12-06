@@ -14,7 +14,6 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/queue"
-	"github.com/hgsg11/paracell/internal/domain/review"
 	"github.com/hgsg11/paracell/internal/domain/template"
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
@@ -170,6 +169,7 @@ type fakePorts struct {
 	cleanedSources     []cell.SourceResource
 	createdSources     []cell.SourceResource
 	containerResources cell.ContainerResources
+	cleanedContainers  cell.ContainerResources
 	workspaceResource  cell.WorkspaceResource
 }
 
@@ -252,9 +252,6 @@ func (f *fakePorts) UpdateCells(_ context.Context, update func(CellSet) (CellSet
 		}
 		next.Tickets[i].Version++
 	}
-	if len(next.Tickets) < len(f.cells.Tickets) {
-		return fmt.Errorf("tickets cannot be deleted")
-	}
 	if !reflect.DeepEqual(next.Plans.Items, f.cells.Plans.Items) {
 		if next.Plans.Version != f.cells.Plans.Version {
 			return fmt.Errorf("%w: plans", domain.ErrVersionConflict)
@@ -264,11 +261,6 @@ func (f *fakePorts) UpdateCells(_ context.Context, update func(CellSet) (CellSet
 	for i, entry := range next.QueueEntries {
 		if entry.Version == 0 {
 			next.QueueEntries[i].Version = 1
-		}
-	}
-	for i, rev := range next.Reviews {
-		if rev.Version == 0 {
-			next.Reviews[i].Version = 1
 		}
 	}
 	f.cells = next
@@ -351,10 +343,6 @@ func copyCellSet(set CellSet) CellSet {
 		item.Create = append([]plan.WorkspacePath(nil), item.Create...)
 		copied.Plans.Items = append(copied.Plans.Items, item)
 	}
-	for _, rev := range set.Reviews {
-		rev.PullRequests = append([]review.PullRequestRef(nil), rev.PullRequests...)
-		copied.Reviews = append(copied.Reviews, rev)
-	}
 	return copied
 }
 
@@ -412,8 +400,9 @@ func (f *fakePorts) CreateContainers(_ context.Context, resources cell.Container
 	}
 	return networks, nil
 }
-func (f *fakePorts) CleanContainers(context.Context, cell.ContainerResources) error {
+func (f *fakePorts) CleanContainers(_ context.Context, resources cell.ContainerResources) error {
 	f.calls = append(f.calls, "containers:clean")
+	f.cleanedContainers = resources
 	return nil
 }
 func (f *fakePorts) CreateWorkspace(_ context.Context, resource cell.WorkspaceResource) error {
@@ -486,7 +475,7 @@ func newUsecaseCellSet(t *testing.T, cells ...[3]string) CellSet {
 	set := NewCellSet(nil, nil, nil, nil)
 	for _, triple := range cells {
 		group, commander := newUsecaseTestCell(t, triple[0], triple[1], triple[2])
-		implementing, err := ticket.DevelopmentTicketFactory{}.Restore(group.TicketID(), triple[1], "title of "+triple[1], string(ticket.Implementing), 1)
+		implementing, err := ticket.DevelopmentTicketFactory{}.Restore(group.TicketID(), triple[1], "title of "+triple[1], 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -506,17 +495,6 @@ func (f *fakePorts) ticketOf(t *testing.T, issue string) ticket.DevelopmentTicke
 	}
 	t.Fatalf("ticket of issue %s not found in %#v", issue, f.cells.Tickets)
 	return ticket.DevelopmentTicket{}
-}
-
-func (f *fakePorts) setTicketStatus(t *testing.T, issue string, status ticket.TicketStatus) {
-	t.Helper()
-	for i := range f.cells.Tickets {
-		if f.cells.Tickets[i].Issue == issue {
-			f.cells.Tickets[i].Status = status
-			return
-		}
-	}
-	t.Fatalf("ticket of issue %s not found", issue)
 }
 
 func TestCellGroupsPreserveTemplateLinksAndCleanOnlySelectedGroup(t *testing.T) {
@@ -570,62 +548,28 @@ func TestCellGroupsPreserveTemplateLinksAndCleanOnlySelectedGroup(t *testing.T) 
 	}
 }
 
-func TestCleanCellはチケットが実装中かレビュー中のCellを消さない(t *testing.T) {
-	for _, status := range []ticket.TicketStatus{ticket.Implementing, ticket.InReview} {
-		ports := newFakePorts()
-		ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
-		ports.setTicketStatus(t, "123", status)
-		clean := CleanCellUseCase{Cells: ports, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
-
-		err := clean.Execute(context.Background(), CleanCellInput{Cell: "123"})
-
-		if err == nil {
-			t.Fatalf("a cell whose ticket is %s was cleaned", status)
-		}
-		if len(ports.cells.Groups) != 1 || len(ports.calls) != 0 {
-			t.Fatalf("cells = %#v, calls = %#v", ports.cells, ports.calls)
-		}
-	}
-}
-
-func TestCleanCellはチケットが終端のCellを消しチケットは残す(t *testing.T) {
-	for _, status := range []ticket.TicketStatus{ticket.Merged, ticket.Excluded} {
-		ports := newFakePorts()
-		ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
-		ports.setTicketStatus(t, "123", status)
-		clean := CleanCellUseCase{Cells: ports, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
-
-		err := clean.Execute(context.Background(), CleanCellInput{Cell: "123"})
-
-		if err != nil {
-			t.Fatalf("%s: %v", status, err)
-		}
-		if len(ports.cells.Groups) != 0 || len(ports.cells.Tickets) != 1 || ports.cells.Tickets[0].Status != status {
-			t.Fatalf("%s: cells = %#v", status, ports.cells)
-		}
-	}
-}
-
-func TestCleanCellはsyncからはマージ済みのチケットのCellだけを消す(t *testing.T) {
+func TestCleanCell_AC1_チケットのあるCellも消しチケットとPlanは残す(t *testing.T) {
 	ports := newFakePorts()
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
-	ports.setTicketStatus(t, "123", ticket.Excluded)
+	planTicket(t, &ports.cells, "ticket-cell-1", []string{"a.go"}, nil)
 	clean := CleanCellUseCase{Cells: ports, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
 
-	err := clean.Execute(context.Background(), CleanCellInput{Cell: "group-cell-1", BySync: true})
+	err := clean.Execute(context.Background(), CleanCellInput{Cell: "123"})
 
-	if err == nil || !strings.Contains(err.Error(), "not cleaned by sync") {
-		t.Fatalf("error = %v, want the not cleaned by sync error", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(ports.cells.Groups) != 1 || ports.saves != 0 || len(ports.calls) != 0 {
-		t.Fatalf("sync cleaned an excluded cell: groups = %d, saves = %d, calls = %#v", len(ports.cells.Groups), ports.saves, ports.calls)
+	if len(ports.cells.Groups) != 0 || len(ports.cells.Commanders) != 0 || len(ports.cells.Tickets) != 1 {
+		t.Fatalf("cells = %#v", ports.cells)
+	}
+	if _, kept := ports.cells.Plans.Plan("ticket-cell-1"); !kept || len(ports.cells.Plans.Items) != 1 {
+		t.Fatalf("plans = %#v", ports.cells.Plans.Items)
 	}
 }
 
 func TestCleanCellは見つからないCellを伝える(t *testing.T) {
 	ports := newFakePorts()
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
-	ports.setTicketStatus(t, "123", ticket.Merged)
 	clean := CleanCellUseCase{Cells: ports, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
 	for _, identifier := range []string{"missing", "cell-1"} {
 		if err := clean.Execute(context.Background(), CleanCellInput{Cell: identifier}); err == nil || !strings.Contains(err.Error(), "not found") {
@@ -836,7 +780,6 @@ func TestCleanCell_AC4_未知のdriver名を持つCellをCell名とdriverが分�
 		t.Run(name, func(t *testing.T) {
 			ports := newFakePorts()
 			ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
-			ports.setTicketStatus(t, "123", ticket.Merged)
 			group, err := cell.CellGroupFactory{}.Restore("group-cell-1", "ticket-cell-1", "123", "myapp", "feat", drivers[0], drivers[1], "none", "ready", "", "", 1)
 			if err != nil {
 				t.Fatal(err)
@@ -873,7 +816,6 @@ func TestCleanCellはsourceを持つTargetがあるCellのWorkspaceをCellのデ
 	ports := newFakePorts()
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
 	addUsecaseSourceTarget(t, &ports.cells, "group-cell-1")
-	ports.setTicketStatus(t, "123", ticket.Merged)
 
 	err := newCleanCellUseCase(ports).Execute(context.Background(), CleanCellInput{Cell: "123"})
 

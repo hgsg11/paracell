@@ -8,6 +8,7 @@ import (
 
 	"github.com/hgsg11/paracell/internal/domain"
 	"github.com/hgsg11/paracell/internal/domain/plan"
+	"github.com/hgsg11/paracell/internal/domain/service"
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/query"
 	"github.com/hgsg11/paracell/internal/usecase"
@@ -30,7 +31,7 @@ func (a SQLiteCellAdapter) ListQueueViews(ctx context.Context) ([]query.QueueVie
 			Issue: planned.Issue, Title: planned.Title, State: query.QueueStateRunning,
 			Modify: pathValues(item.Modify), Create: pathValues(item.Create),
 		}
-		if planned.Status == ticket.Waiting {
+		if !service.IsTicketStartedService(planned, set.Groups) {
 			view.State = query.QueueStateWaiting
 			for _, blocker := range set.Plans.Blockers(item.TicketID) {
 				blocking, err := plannedTicket(set.Tickets, blocker.TicketID)
