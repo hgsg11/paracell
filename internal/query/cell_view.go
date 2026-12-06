@@ -9,13 +9,9 @@ type CellView struct {
 	Label          string
 	Template       string
 	Status         string
-	Progress       string
-	Finished       bool
 	CreationStatus string
 	FailedStage    string
 	LastError      string
-	PullRequests   []string
-	NeedsDecision  bool
 }
 
 // CellViewQuery lists Cells in their persisted order without restoring domain models.

@@ -1,4 +1,4 @@
 interface:
   display_name: "Paracell Dispatcher"
-  short_description: "Prepare development tickets and dispatch Paracell cells"
+  short_description: "Prepare development tickets, dispatch Paracell cells, and finish them with done"
   default_prompt: "Use $paracell to prepare and dispatch this development ticket outside a cell."

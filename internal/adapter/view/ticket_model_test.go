@@ -1,6 +1,8 @@
 package view
 
 import (
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -19,8 +21,8 @@ func ticketRowFields(line string) []string {
 
 func TestModel_AC1_待機中のチケットだけでもnoCellsではなくチケットの行を出す(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		{Issue: "901", Title: "テスト一", Status: "waiting"},
-		{Issue: "902", Title: "テスト二", Status: "waiting", BlockedBy: []string{"901"}},
+		{Issue: "901", Title: "テスト一"},
+		{Issue: "902", Title: "テスト二", BlockedBy: []string{"901"}},
 	}, []string{"self"})
 
 	view := stripANSI(model.View())
@@ -45,8 +47,8 @@ func TestModelはチケットがなければnoTicketsを出す(t *testing.T) {
 
 func TestModel_AC2_塞ぐPlanのない待機中はreadyで塞がれた待機中はwaitと塞ぐissueを出す(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		{Issue: "901", Title: "テスト一", Status: "waiting"},
-		{Issue: "902", Title: "テスト二", Status: "waiting", BlockedBy: []string{"901", "903"}},
+		{Issue: "901", Title: "テスト一"},
+		{Issue: "902", Title: "テスト二", BlockedBy: []string{"901", "903"}},
 	}, []string{"self"})
 
 	lines := ticketRowLines(model)
@@ -59,27 +61,19 @@ func TestModel_AC2_塞ぐPlanのない待機中はreadyで塞がれた待機中�
 	}
 }
 
-func TestModel_AC3_実装中とレビュー中とマージ済みと実装対象外をそれぞれの略称で出す(t *testing.T) {
-	var tickets []query.TicketView
-	for _, status := range []string{"implementing", "in_review", "merged", "excluded"} {
-		row := implementingTicketRow(status, "self")
-		row.Status = status
-		tickets = append(tickets, row)
-	}
-	model := NewModel(tickets, []string{"self"})
+func TestModel_AC8_開始済みのチケットは進み具合もPR番号も出さずハイフンを出す(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("123", "self")}, []string{"self"})
 
 	lines := ticketRowLines(model)
 
-	for i, want := range []string{"impl", "review", "merged", "exclude"} {
-		if fields := ticketRowFields(lines[2+i]); len(fields) < 3 || fields[2] != want {
-			t.Fatalf("row %d = %q, want status %q", i, lines[2+i], want)
-		}
+	if fields := ticketRowFields(lines[2]); strings.Join(fields, " ") != "123 self -" {
+		t.Fatalf("started row = %q", lines[2])
 	}
 }
 
 func TestModel_AC5_チケットのないCellをCell名とテンプレートとステータスのハイフンで出す(t *testing.T) {
 	forked := query.TicketView{Cell: &query.CellView{Name: "fork-500", Label: "stale-label", Template: "self", Status: "ready"}}
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "self"), forked}, []string{"self"})
+	model := NewModel([]query.TicketView{startedTicketRow("123", "self"), forked}, []string{"self"})
 
 	lines := ticketRowLines(model)
 
@@ -88,20 +82,18 @@ func TestModel_AC5_チケットのないCellをCell名とテンプレートと�
 	}
 }
 
-func TestModel_AC6_Cellのない行でenterとdeleteとmergedとabandonを押すとエラー行を出し何もしない(t *testing.T) {
-	waiting := query.TicketView{Issue: "902", Title: "テスト二", Status: "waiting", BlockedBy: []string{"901"}}
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "self"), waiting}, []string{"self"})
+func TestModel_AC6_Cellのない行でenterとdeleteを押すとエラー行を出し何もしない(t *testing.T) {
+	waiting := query.TicketView{Issue: "902", Title: "テスト二", BlockedBy: []string{"901"}}
+	model := NewModel([]query.TicketView{startedTicketRow("123", "self"), waiting}, []string{"self"})
 	model.Selected = 1
 	called := ""
 	model.Enter = func(name string) tea.Cmd { called = "enter " + name; return nil }
 	model.Delete = func(name string) error { called = "delete " + name; return nil }
-	model.MarkMerged = func(name string) error { called = "merged " + name; return nil }
-	model.MarkAbandoned = func(name string) error { called = "abandon " + name; return nil }
+	model.MarkDone = func(issue string) error { called = "done " + issue; return nil }
+	model.Abandon = func(issue string) error { called = "abandon " + issue; return nil }
 	presses := map[string][]tea.KeyMsg{
-		"enter":   {{Type: tea.KeySpace}},
-		"delete":  {{Type: tea.KeyRunes, Runes: []rune{'d'}}, {Type: tea.KeyRunes, Runes: []rune{'d'}}},
-		"merged":  {{Type: tea.KeyRunes, Runes: []rune{'m'}}, {Type: tea.KeyRunes, Runes: []rune{'m'}}},
-		"abandon": {{Type: tea.KeyRunes, Runes: []rune{'a'}}, {Type: tea.KeyRunes, Runes: []rune{'a'}}},
+		"enter":  {{Type: tea.KeySpace}},
+		"delete": {{Type: tea.KeyRunes, Runes: []rune{'d'}}, {Type: tea.KeyRunes, Runes: []rune{'d'}}},
 	}
 
 	for action, keys := range presses {
@@ -113,8 +105,8 @@ func TestModel_AC6_Cellのない行でenterとdeleteとmergedとabandonを押す
 			got = next.(Model)
 		}
 
-		if cmd != nil || called != "" || got.AwaitingProgress != "" || got.Error != "ticket 902 has no cell" {
-			t.Fatalf("%s: cmd = %v, called = %q, awaiting = %q, error = %q", action, cmd != nil, called, got.AwaitingProgress, got.Error)
+		if cmd != nil || called != "" || got.AwaitingTicketAction != "" || got.Error != "ticket 902 has no cell" {
+			t.Fatalf("%s: cmd = %v, called = %q, awaiting = %q, error = %q", action, cmd != nil, called, got.AwaitingTicketAction, got.Error)
 		}
 		if len(got.Tickets) != 2 || !strings.Contains(stripANSI(got.View()), "error: ticket 902 has no cell") {
 			t.Fatalf("%s: tickets = %#v, view = %q", action, got.Tickets, stripANSI(got.View()))
@@ -122,18 +114,41 @@ func TestModel_AC6_Cellのない行でenterとdeleteとmergedとabandonを押す
 	}
 }
 
-func TestModelは選択が一覧の範囲外ならenterとdeleteとmergedとabandonを押してもエラー行を出し何もしない(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "self"), implementingTicketRow("456", "self")}, []string{"self"})
+func TestModel_AC1_Cellのない行でaを2回押すと中止を呼び拒否のエラー行を出す(t *testing.T) {
+	waiting := query.TicketView{Issue: "902", Title: "テスト二"}
+	model := NewModel([]query.TicketView{startedTicketRow("123", "self"), waiting}, []string{"self"})
+	model.Selected = 1
+	var abandoned []string
+	model.Abandon = func(issue string) error {
+		abandoned = append(abandoned, issue)
+		return errors.New("issue 902 has not started; use paracell dequeue")
+	}
+
+	got, _ := pressKey(t, model, 'a')
+	got, cmd := pressKey(t, got, 'a')
+	updated, _ := got.Update(cmd())
+	got = updated.(Model)
+
+	if !reflect.DeepEqual(abandoned, []string{"902"}) || got.Error != "issue 902 has not started; use paracell dequeue" {
+		t.Fatalf("abandoned = %#v, error = %q", abandoned, got.Error)
+	}
+	if len(got.Tickets) != 2 || !got.Tickets[1].HasTicket() {
+		t.Fatalf("tickets = %#v", got.Tickets)
+	}
+}
+
+func TestModelは選択が一覧の範囲外ならenterとdeleteとdoneとabandonを押してもエラー行を出し何もしない(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("123", "self"), startedTicketRow("456", "self")}, []string{"self"})
 	model.Selected = 2
 	called := ""
 	model.Enter = func(name string) tea.Cmd { called = "enter " + name; return nil }
 	model.Delete = func(name string) error { called = "delete " + name; return nil }
-	model.MarkMerged = func(name string) error { called = "merged " + name; return nil }
-	model.MarkAbandoned = func(name string) error { called = "abandon " + name; return nil }
+	model.MarkDone = func(issue string) error { called = "done " + issue; return nil }
+	model.Abandon = func(issue string) error { called = "abandon " + issue; return nil }
 	presses := map[string][]tea.KeyMsg{
 		"enter":   {{Type: tea.KeySpace}},
 		"delete":  {{Type: tea.KeyRunes, Runes: []rune{'d'}}, {Type: tea.KeyRunes, Runes: []rune{'d'}}},
-		"merged":  {{Type: tea.KeyRunes, Runes: []rune{'m'}}, {Type: tea.KeyRunes, Runes: []rune{'m'}}},
+		"done":    {{Type: tea.KeyRunes, Runes: []rune{'m'}}, {Type: tea.KeyRunes, Runes: []rune{'m'}}},
 		"abandon": {{Type: tea.KeyRunes, Runes: []rune{'a'}}, {Type: tea.KeyRunes, Runes: []rune{'a'}}},
 	}
 
@@ -146,17 +161,28 @@ func TestModelは選択が一覧の範囲外ならenterとdeleteとmergedとaban
 			got = next.(Model)
 		}
 
-		if cmd != nil || called != "" || got.AwaitingProgress != "" || got.Error != "no tickets available" {
-			t.Fatalf("%s: cmd = %v, called = %q, awaiting = %q, error = %q", action, cmd != nil, called, got.AwaitingProgress, got.Error)
+		if cmd != nil || called != "" || got.AwaitingTicketAction != "" || got.Error != "no tickets available" {
+			t.Fatalf("%s: cmd = %v, called = %q, awaiting = %q, error = %q", action, cmd != nil, called, got.AwaitingTicketAction, got.Error)
 		}
 	}
 }
 
+func TestModel_AC1_Cellのないチケットの行でmを押すとdoneの確認を出す(t *testing.T) {
+	waiting := query.TicketView{Issue: "902", Title: "テスト二"}
+	model := NewModel([]query.TicketView{waiting}, []string{"self"})
+
+	got, cmd := pressKey(t, model, 'm')
+
+	if cmd != nil || got.AwaitingTicketAction != "done" || got.AwaitingTicketIssue != "902" || got.Error != "" {
+		t.Fatalf("awaiting = %q %q, error = %q", got.AwaitingTicketAction, got.AwaitingTicketIssue, got.Error)
+	}
+}
+
 func TestModelはチケット行を選び再読み込みしても同じチケットを選んだままにする(t *testing.T) {
-	waiting := query.TicketView{Issue: "902", Title: "テスト二", Status: "waiting"}
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "self"), waiting}, []string{"self"})
+	waiting := query.TicketView{Issue: "902", Title: "テスト二"}
+	model := NewModel([]query.TicketView{startedTicketRow("123", "self"), waiting}, []string{"self"})
 	model.Reload = func() ([]query.TicketView, error) {
-		return []query.TicketView{{Issue: "900", Title: "新規", Status: "waiting"}, implementingTicketRow("123", "self"), waiting}, nil
+		return []query.TicketView{{Issue: "900", Title: "新規"}, startedTicketRow("123", "self"), waiting}, nil
 	}
 
 	moved, _ := pressKey(t, model, 'j')
@@ -172,7 +198,7 @@ func TestModelはチケットのないCell行を選び再読み込みしても�
 	forkB := query.TicketView{Cell: &query.CellView{Name: "fork-b", Template: "self", Status: "ready"}}
 	model := NewModel([]query.TicketView{forkA, forkB}, []string{"self"})
 	model.Reload = func() ([]query.TicketView, error) {
-		return []query.TicketView{{Issue: "900", Title: "新規", Status: "waiting"}, forkB, forkA}, nil
+		return []query.TicketView{{Issue: "900", Title: "新規"}, forkB, forkA}, nil
 	}
 
 	next, _ := model.Update(refreshMsg{})

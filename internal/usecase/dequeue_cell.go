@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hgsg11/paracell/internal/domain/service"
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
@@ -15,23 +16,21 @@ type DequeueCellUseCase struct {
 	Cells CellPort
 }
 
-func (u DequeueCellUseCase) Execute(ctx context.Context, input DequeueCellInput) (ticket.DevelopmentTicket, error) {
-	var excluded ticket.DevelopmentTicket
-	if err := u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
-		waiting, ok := latest.openTicket(input.Issue)
+func (u DequeueCellUseCase) Execute(ctx context.Context, input DequeueCellInput) error {
+	if input.Issue == "" {
+		return fmt.Errorf("issue is required")
+	}
+	return u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
+		queued, ok := ticket.FindIssueTicket(latest.Tickets, input.Issue)
 		if !ok {
-			return CellSet{}, fmt.Errorf("open ticket for issue %q not found", input.Issue)
+			return latest, nil
 		}
-		if waiting.Status != ticket.Waiting {
-			return CellSet{}, fmt.Errorf("issue %q is already %s; use paracell merged or paracell abandon", input.Issue, waiting.Status)
+		if service.IsTicketStartedService(queued, latest.Groups) {
+			return CellSet{}, fmt.Errorf("issue %s has already started; use paracell done or paracell abandon", input.Issue)
 		}
-		var err error
-		if excluded, err = excludeTicket(&latest, waiting); err != nil {
+		if err := withdrawTicket(&latest, queued); err != nil {
 			return CellSet{}, err
 		}
 		return latest, nil
-	}); err != nil {
-		return ticket.DevelopmentTicket{}, err
-	}
-	return excluded, nil
+	})
 }

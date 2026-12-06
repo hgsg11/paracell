@@ -98,7 +98,7 @@ func (p queueTestPorts) enqueueUseCase() EnqueueCellUseCase {
 
 func (p queueTestPorts) sync(t *testing.T) SyncCellsOutput {
 	t.Helper()
-	output, err := (SyncCellsUseCase{Config: p, Cells: p, Clean: p.clean(), Fork: p.fork()}).Execute(context.Background())
+	output, err := (SyncCellsUseCase{Cells: p, Fork: p.fork()}).Execute(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,11 +153,11 @@ func TestEnqueueCell_AC5_チケットとPlanとQueueEntryを一度に登録しCe
 
 	output := ports.enqueue(t, queueInput{Issue: "1", Title: "  開発チケット\tを導入 ", Template: "feat", Modify: []string{"a.go"}, Create: []string{"b.go"}})
 
-	if output.Ticket.ID == "" || output.Ticket.Status != ticket.Waiting || len(output.BlockedBy) != 0 {
+	if output.Ticket.ID == "" || len(output.BlockedBy) != 0 {
 		t.Fatalf("output = %#v", output)
 	}
 	stored := ports.ticketOf(t, "1")
-	if stored.Status != ticket.Waiting || stored.Title != "開発チケット を導入" || stored.Version != 1 {
+	if stored.Title != "開発チケット を導入" || stored.Version != 1 {
 		t.Fatalf("ticket = %#v", stored)
 	}
 	item, ok := ports.cells.Plans.Plan(stored.ID)
@@ -228,7 +228,7 @@ func TestEnqueueCellは重なる先行チケットがあれば待つ相手を返
 	}
 }
 
-func TestEnqueueCellは同じissueの終わっていないチケットやCellがあれば拒否する(t *testing.T) {
+func TestEnqueueCellは同じissueのチケットやCellがあれば拒否する(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-x", "9", "feat"})
 	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
@@ -237,10 +237,10 @@ func TestEnqueueCellは同じissueの終わっていないチケットやCellが
 	_, ticketErr := ports.enqueueUseCase().Execute(context.Background(), ports.declare(queueInput{Issue: "9", Template: "feat", Modify: []string{"a.go"}}))
 	_, waitingErr := ports.enqueueUseCase().Execute(context.Background(), ports.declare(queueInput{Issue: "1", Template: "feat", Create: []string{"z.go"}}))
 
-	if ticketErr == nil || !strings.Contains(ticketErr.Error(), "open ticket") {
-		t.Fatalf("implementing ticket: error = %v", ticketErr)
+	if ticketErr == nil || !strings.Contains(ticketErr.Error(), "already has a ticket") {
+		t.Fatalf("started ticket: error = %v", ticketErr)
 	}
-	if waitingErr == nil || !strings.Contains(waitingErr.Error(), "open ticket") {
+	if waitingErr == nil || !strings.Contains(waitingErr.Error(), "already has a ticket") {
 		t.Fatalf("waiting ticket: error = %v", waitingErr)
 	}
 	if !reflect.DeepEqual(ports.cells, before) {
@@ -263,21 +263,21 @@ func TestEnqueueCellは同じCell名になる別のissueのチケットがあれ
 	}
 }
 
-func TestEnqueueCellは実装対象外になったissueをもう一度登録できる(t *testing.T) {
+func TestEnqueueCellはdequeueしたissueをもう一度登録できる(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
-	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
-	if _, err := (DequeueCellUseCase{Cells: ports}).Execute(context.Background(), DequeueCellInput{Issue: "1"}); err != nil {
+	first := ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	if err := (DequeueCellUseCase{Cells: ports}).Execute(context.Background(), DequeueCellInput{Issue: "1"}); err != nil {
 		t.Fatal(err)
 	}
 
 	output := ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
 
-	if len(ports.cells.Tickets) != 2 || ports.cells.Tickets[0].Status != ticket.Excluded || output.Ticket.Status != ticket.Waiting {
+	if len(ports.cells.Tickets) != 1 || ports.cells.Tickets[0].ID != output.Ticket.ID || output.Ticket.ID == first.Ticket.ID {
 		t.Fatalf("tickets = %#v", ports.cells.Tickets)
 	}
 }
 
-func TestSync_AC6_開始できるチケットのQueueEntryからCellを作りentryを消して実装中にする(t *testing.T) {
+func TestSync_AC1_開始できるチケットのQueueEntryからCellを作りentryはチケットを消すまで残す(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
 	ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Modify: []string{"a.go"}})
@@ -293,10 +293,10 @@ func TestSync_AC6_開始できるチケットのQueueEntryからCellを作りent
 	if !ok || group.TicketID() != first.ID || group.Template() != "feat" || group.Creation().Status() != cell.CreationReady {
 		t.Fatalf("group = %#v", group)
 	}
-	if ports.ticketOf(t, "1").Status != ticket.Implementing || ports.ticketOf(t, "3").Status != ticket.Implementing || ports.ticketOf(t, "2").Status != ticket.Waiting {
-		t.Fatalf("tickets = %#v", ports.cells.Tickets)
+	if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1", "3"}) || len(ports.cells.Tickets) != 3 {
+		t.Fatalf("cells = %v, tickets = %#v", got, ports.cells.Tickets)
 	}
-	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"2"}) {
+	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"1", "2", "3"}) {
 		t.Fatalf("queue entries = %v", got)
 	}
 	if got := ports.plannedIssues(); !reflect.DeepEqual(got, []string{"1", "2", "3"}) {
@@ -307,119 +307,239 @@ func TestSync_AC6_開始できるチケットのQueueEntryからCellを作りent
 	}
 }
 
-func TestMarkCellMergedとAbandonedはPlanを外し次のSyncが待っていたチケットをSequence順に開始する(t *testing.T) {
-	for _, mark := range []string{"merged", "abandon"} {
-		t.Run(mark, func(t *testing.T) {
-			ports := newQueueTestPorts("a.go", "b.go")
-			ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go", "b.go"}})
-			ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Modify: []string{"b.go"}})
-			ports.enqueue(t, queueInput{Issue: "3", Template: "feat", Modify: []string{"a.go"}})
-			ports.enqueue(t, queueInput{Issue: "4", Template: "feat", Modify: []string{"a.go"}})
-			ports.sync(t)
+func TestDoneTicket_AC2_CellとチケットとPlanを消し次のSyncが待っていたチケットをSequence順に開始する(t *testing.T) {
+	ports := newQueueTestPorts("a.go", "b.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go", "b.go"}})
+	ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Modify: []string{"b.go"}})
+	ports.enqueue(t, queueInput{Issue: "3", Template: "feat", Modify: []string{"a.go"}})
+	ports.enqueue(t, queueInput{Issue: "4", Template: "feat", Modify: []string{"a.go"}})
+	ports.sync(t)
 
-			var err error
-			if mark == "merged" {
-				_, err = (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "1"})
-			} else {
-				_, err = (MarkCellAbandonedUseCase{Cells: ports}).Execute(context.Background(), MarkCellAbandonedInput{Cell: "1"})
-			}
-			if err != nil {
+	err := (DoneTicketUseCase{Cells: ports, Clean: ports.clean()}).Execute(context.Background(), DoneTicketInput{Issue: "1"})
+	synced := ports.sync(t)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := ticket.FindIssueTicket(ports.cells.Tickets, "1"); found {
+		t.Fatalf("tickets = %#v", ports.cells.Tickets)
+	}
+	if indexOf(ports.calls, "workspace:clean", false) < 0 || indexOf(ports.calls, "source:clean", false) < 0 || indexOf(ports.calls, "celldir:remove", false) < 0 {
+		t.Fatalf("done did not clean the cell resources: %q", ports.calls)
+	}
+	if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"2", "3"}) {
+		t.Fatalf("cells = %#v", got)
+	}
+	if got := startedTicketIssues(synced.Started); !reflect.DeepEqual(got, []string{"2", "3"}) {
+		t.Fatalf("started = %v", got)
+	}
+	if got := ports.plannedIssues(); !reflect.DeepEqual(got, []string{"2", "3", "4"}) {
+		t.Fatalf("plans = %v", got)
+	}
+}
+
+func TestDoneTicket_AC2_コンテナのあるCellのコンテナも消す(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.config = newContainerTemplatePorts(t, "app").config
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.sync(t)
+	ports.calls = nil
+
+	err := (DoneTicketUseCase{Cells: ports, Clean: ports.clean()}).Execute(context.Background(), DoneTicketInput{Issue: "1"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if indexOf(ports.calls, "containers:clean", false) < 0 || len(ports.cleanedContainers.Items()) != 1 {
+		t.Fatalf("calls = %q, cleaned containers = %#v", ports.calls, ports.cleanedContainers)
+	}
+	if len(ports.cells.Groups)+len(ports.cells.Tickets)+len(ports.cells.Plans.Items) != 0 {
+		t.Fatalf("done left state: %#v", ports.cells)
+	}
+}
+
+func TestSync_AC1_Cellを片付けた開始済みのチケットを失敗せずにもう一度開始する(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.sync(t)
+	group, _ := ports.groupForIssue("1")
+	if err := ports.clean().Execute(context.Background(), CleanCellInput{Cell: group.ID()}); err != nil {
+		t.Fatal(err)
+	}
+
+	synced, err := (SyncCellsUseCase{Cells: ports, Fork: ports.fork()}).Execute(context.Background())
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := startedTicketIssues(synced.Started); !reflect.DeepEqual(got, []string{"1"}) || len(synced.Failed) != 0 {
+		t.Fatalf("started = %v, failed = %#v", got, synced.Failed)
+	}
+	if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1"}) {
+		t.Fatalf("cells = %v", got)
+	}
+}
+
+func TestDoneAbandonDequeueは空のissueを拒否し何も変えない(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.calls = nil
+	before := copyCellSet(ports.cells)
+
+	errs := map[string]error{
+		"done":    (DoneTicketUseCase{Cells: ports, Clean: ports.clean()}).Execute(context.Background(), DoneTicketInput{Issue: ""}),
+		"abandon": (AbandonTicketUseCase{Cells: ports}).Execute(context.Background(), AbandonTicketInput{Issue: ""}),
+		"dequeue": (DequeueCellUseCase{Cells: ports}).Execute(context.Background(), DequeueCellInput{Issue: ""}),
+	}
+
+	for name, err := range errs {
+		if err == nil || !strings.Contains(err.Error(), "issue is required") {
+			t.Fatalf("%s: error = %v", name, err)
+		}
+	}
+	if !reflect.DeepEqual(ports.cells, before) || len(ports.calls) != 0 {
+		t.Fatalf("state = %#v, calls = %q", ports.cells, ports.calls)
+	}
+}
+
+func TestAbandonTicket_AC1_チケットとPlanを消しCellを残して次のSyncが待っていたチケットを開始する(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Modify: []string{"a.go"}})
+	ports.sync(t)
+
+	err := (AbandonTicketUseCase{Cells: ports}).Execute(context.Background(), AbandonTicketInput{Issue: "1"})
+	synced := ports.sync(t)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := ticket.FindIssueTicket(ports.cells.Tickets, "1"); found {
+		t.Fatalf("tickets = %#v", ports.cells.Tickets)
+	}
+	if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1", "2"}) {
+		t.Fatalf("cells = %#v", got)
+	}
+	if got := startedTicketIssues(synced.Started); !reflect.DeepEqual(got, []string{"2"}) {
+		t.Fatalf("started = %v", got)
+	}
+	for _, call := range ports.calls {
+		if call == "source:clean" || call == "celldir:remove" || call == "workspace:clean" {
+			t.Fatalf("abandon cleaned the cell: %q", ports.calls)
+		}
+	}
+}
+
+func TestAbandonTicketは開始前のチケットを拒否し何も変えない(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	before := copyCellSet(ports.cells)
+
+	err := (AbandonTicketUseCase{Cells: ports}).Execute(context.Background(), AbandonTicketInput{Issue: "1"})
+
+	if err == nil || !strings.Contains(err.Error(), "paracell dequeue") {
+		t.Fatalf("error = %v", err)
+	}
+	if !reflect.DeepEqual(ports.cells, before) {
+		t.Fatalf("rejected abandon changed the state: %#v", ports.cells)
+	}
+}
+
+func TestDoneTicketは開始前のチケットとPlanとQueueEntryを消す(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+
+	err := (DoneTicketUseCase{Cells: ports, Clean: ports.clean()}).Execute(context.Background(), DoneTicketInput{Issue: "1"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ports.cells.Tickets)+len(ports.cells.Plans.Items)+len(ports.cells.QueueEntries) != 0 || len(ports.calls) != 0 {
+		t.Fatalf("cells = %#v, calls = %q", ports.cells, ports.calls)
+	}
+}
+
+func TestDoneTicketはCellの片付けに失敗したらチケットとPlanを残しやり直せる(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.sync(t)
+	ports.cleanSourceErr = errors.New("remove worktree")
+	done := DoneTicketUseCase{Cells: ports, Clean: ports.clean()}
+
+	err := done.Execute(context.Background(), DoneTicketInput{Issue: "1"})
+
+	if !errors.Is(err, ports.cleanSourceErr) {
+		t.Fatalf("error = %v", err)
+	}
+	if len(ports.cells.Groups) != 1 || len(ports.cells.Tickets) != 1 || len(ports.cells.Plans.Items) != 1 {
+		t.Fatalf("a failed done changed the state: %#v", ports.cells)
+	}
+	ports.cleanSourceErr = nil
+	if err := done.Execute(context.Background(), DoneTicketInput{Issue: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ports.cells.Groups)+len(ports.cells.Tickets)+len(ports.cells.Plans.Items) != 0 {
+		t.Fatalf("retry left state: %#v", ports.cells)
+	}
+}
+
+func TestDoneAbandonDequeue_AC3_存在しないチケットには何もせず成功する(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	if _, err := ports.fork().Execute(context.Background(), ForkCellInput{Issue: "9", Template: "feat"}); err != nil {
+		t.Fatal(err)
+	}
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.calls = nil
+	before := copyCellSet(ports.cells)
+
+	errs := map[string]error{
+		"done":    (DoneTicketUseCase{Cells: ports, Clean: ports.clean()}).Execute(context.Background(), DoneTicketInput{Issue: "9"}),
+		"abandon": (AbandonTicketUseCase{Cells: ports}).Execute(context.Background(), AbandonTicketInput{Issue: "missing"}),
+		"dequeue": (DequeueCellUseCase{Cells: ports}).Execute(context.Background(), DequeueCellInput{Issue: "missing"}),
+	}
+
+	for name, err := range errs {
+		if err != nil {
+			t.Fatalf("%s: error = %v", name, err)
+		}
+	}
+	if !reflect.DeepEqual(ports.cells, before) || len(ports.calls) != 0 {
+		t.Fatalf("state = %#v, calls = %q", ports.cells, ports.calls)
+	}
+}
+
+func TestDoneAbandonDequeue_AC3_同じチケットに2回呼んでも2回目は何もせず成功する(t *testing.T) {
+	for name, finish := range map[string]func(queueTestPorts) error{
+		"done": func(ports queueTestPorts) error {
+			return (DoneTicketUseCase{Cells: ports, Clean: ports.clean()}).Execute(context.Background(), DoneTicketInput{Issue: "1"})
+		},
+		"abandon": func(ports queueTestPorts) error {
+			return (AbandonTicketUseCase{Cells: ports}).Execute(context.Background(), AbandonTicketInput{Issue: "1"})
+		},
+		"dequeue": func(ports queueTestPorts) error {
+			return (DequeueCellUseCase{Cells: ports}).Execute(context.Background(), DequeueCellInput{Issue: "2"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ports := newQueueTestPorts("a.go")
+			ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+			ports.sync(t)
+			ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Create: []string{"b.go"}})
+			if err := finish(ports); err != nil {
 				t.Fatal(err)
 			}
-			synced := ports.sync(t)
+			after := copyCellSet(ports.cells)
 
-			want, cleaned, status := []string{"1", "2", "3"}, []string(nil), ticket.Excluded
-			if mark == "merged" {
-				want, cleaned, status = []string{"2", "3"}, []string{"1"}, ticket.Merged
-			}
-			if ports.ticketOf(t, "1").Status != status {
-				t.Fatalf("ticket = %#v", ports.ticketOf(t, "1"))
-			}
-			if got := ports.startedIssues(); !reflect.DeepEqual(got, want) {
-				t.Fatalf("cells = %#v", got)
-			}
-			if !reflect.DeepEqual(synced.Cleaned, cleaned) {
-				t.Fatalf("cleaned = %#v", synced.Cleaned)
-			}
-			if got := startedTicketIssues(synced.Started); !reflect.DeepEqual(got, []string{"2", "3"}) {
-				t.Fatalf("started = %v", got)
-			}
-			if got := ports.plannedIssues(); !reflect.DeepEqual(got, []string{"2", "3", "4"}) {
-				t.Fatalf("plans = %v", got)
+			err := finish(ports)
+
+			if err != nil || !reflect.DeepEqual(ports.cells, after) {
+				t.Fatalf("second call: err = %v, state = %#v", err, ports.cells)
 			}
 		})
 	}
 }
 
-func TestMarkCellは終端のチケットを動かさず保存しない(t *testing.T) {
-	marks := map[string]func(*fakePorts) error{
-		"review": func(ports *fakePorts) error {
-			_, err := (MarkCellInReviewUseCase{Cells: ports}).Execute(context.Background(), MarkCellInReviewInput{Cell: "123"})
-			return err
-		},
-		"implement": func(ports *fakePorts) error {
-			_, err := (MarkCellInProgressUseCase{Cells: ports}).Execute(context.Background(), MarkCellInProgressInput{Cell: "123"})
-			return err
-		},
-		"merged": func(ports *fakePorts) error {
-			_, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "123"})
-			return err
-		},
-		"abandon": func(ports *fakePorts) error {
-			_, err := (MarkCellAbandonedUseCase{Cells: ports}).Execute(context.Background(), MarkCellAbandonedInput{Cell: "123"})
-			return err
-		},
-	}
-	for _, terminal := range []ticket.TicketStatus{ticket.Merged, ticket.Excluded} {
-		for name, mark := range marks {
-			ports := newFakePorts()
-			ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
-			ports.setTicketStatus(t, "123", terminal)
-
-			err := mark(ports)
-
-			if err == nil || !strings.Contains(err.Error(), "cannot move") {
-				t.Fatalf("%s on %s: error = %v", name, terminal, err)
-			}
-			if stored := ports.ticketOf(t, "123"); stored.Status != terminal || stored.Version != 1 {
-				t.Fatalf("%s on %s: stored = %#v", name, terminal, stored)
-			}
-		}
-	}
-}
-
-func TestMarkCellInReviewとInProgressはチケットのステータスを行き来させる(t *testing.T) {
-	ports := newFakePorts()
-	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"}, [3]string{"cell-2", "456", "feat"})
-
-	reviewed, reviewErr := (MarkCellInReviewUseCase{Cells: ports}).Execute(context.Background(), MarkCellInReviewInput{Cell: "456"})
-	implementing, implementErr := (MarkCellInProgressUseCase{Cells: ports}).Execute(context.Background(), MarkCellInProgressInput{Cell: "group-cell-2"})
-
-	if reviewErr != nil || reviewed.Status != ticket.InReview {
-		t.Fatalf("review = %#v, %v", reviewed, reviewErr)
-	}
-	if implementErr != nil || implementing.Status != ticket.Implementing || ports.ticketOf(t, "456").Version != 3 {
-		t.Fatalf("implement = %#v, %v, stored = %#v", implementing, implementErr, ports.ticketOf(t, "456"))
-	}
-	if other := ports.ticketOf(t, "123"); other.Status != ticket.Implementing || other.Version != 1 {
-		t.Fatalf("another ticket changed: %#v", other)
-	}
-}
-
-func TestMarkCellはチケットのないForkのCellを動かさない(t *testing.T) {
-	ports := newQueueTestPorts("a.go")
-	if _, err := ports.fork().Execute(context.Background(), ForkCellInput{Issue: "9", Template: "feat"}); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "9"})
-
-	if err == nil || !strings.Contains(err.Error(), "without a ticket") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestDequeueCellは実装待機のチケットを実装対象外にし実装中はエラーにする(t *testing.T) {
+func TestDequeueCell_AC1_開始前のチケットとPlanを消し開始済みはエラーにする(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
 	ports.sync(t)
@@ -428,23 +548,19 @@ func TestDequeueCellは実装待機のチケットを実装対象外にし実装
 	ports.enqueue(t, queueInput{Issue: "4", Template: "feat", Create: []string{"d.go"}})
 	dequeue := DequeueCellUseCase{Cells: ports}
 
-	_, runningErr := dequeue.Execute(context.Background(), DequeueCellInput{Issue: "1"})
-	_, missingErr := dequeue.Execute(context.Background(), DequeueCellInput{Issue: "missing"})
-	excluded, err := dequeue.Execute(context.Background(), DequeueCellInput{Issue: "2"})
+	runningErr := dequeue.Execute(context.Background(), DequeueCellInput{Issue: "1"})
+	err := dequeue.Execute(context.Background(), DequeueCellInput{Issue: "2"})
 
-	if runningErr == nil || !strings.Contains(runningErr.Error(), "paracell merged") {
+	if runningErr == nil || !strings.Contains(runningErr.Error(), "paracell done") {
 		t.Fatalf("running ticket: error = %v", runningErr)
 	}
-	if missingErr == nil || !strings.Contains(missingErr.Error(), "not found") {
-		t.Fatalf("missing ticket: error = %v", missingErr)
-	}
-	if err != nil || excluded.Issue != "2" || excluded.Status != ticket.Excluded || ports.ticketOf(t, "2").Status != ticket.Excluded {
-		t.Fatalf("excluded = %#v, err = %v", excluded, err)
+	if _, found := ticket.FindIssueTicket(ports.cells.Tickets, "2"); err != nil || found {
+		t.Fatalf("tickets = %#v, err = %v", ports.cells.Tickets, err)
 	}
 	if got := ports.plannedIssues(); !reflect.DeepEqual(got, []string{"1", "3", "4"}) {
 		t.Fatalf("plans = %v", got)
 	}
-	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"3", "4"}) {
+	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"1", "3", "4"}) {
 		t.Fatalf("queue entries = %v", got)
 	}
 	if got := ports.startedIssues(); !reflect.DeepEqual(got, []string{"1"}) {
@@ -452,14 +568,14 @@ func TestDequeueCellは実装待機のチケットを実装対象外にし実装
 	}
 }
 
-func TestDequeueCell_AC8_依存しているPlanがあれば拒否し依存しているissueを表示する(t *testing.T) {
+func TestDequeueCell_AC4_依存しているPlanがあれば拒否し依存しているissueを表示する(t *testing.T) {
 	ports := newQueueTestPorts()
 	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Create: []string{"new.go"}})
 	ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Modify: []string{"new.go"}})
 	ports.enqueue(t, queueInput{Issue: "3", Template: "feat", Modify: []string{"new.go"}})
 	before := copyCellSet(ports.cells)
 
-	_, err := (DequeueCellUseCase{Cells: ports}).Execute(context.Background(), DequeueCellInput{Issue: "1"})
+	err := (DequeueCellUseCase{Cells: ports}).Execute(context.Background(), DequeueCellInput{Issue: "1"})
 
 	if !errors.Is(err, plan.ErrHasDependents) || !strings.Contains(err.Error(), "issues 2, 3") {
 		t.Fatalf("error = %v", err)
@@ -469,14 +585,14 @@ func TestDequeueCell_AC8_依存しているPlanがあれば拒否し依存して
 	}
 }
 
-func TestAbandon_AC8_依存しているPlanがあれば拒否し依存しているissueを表示する(t *testing.T) {
+func TestAbandonTicket_AC4_依存しているPlanがあれば拒否し依存しているissueを表示する(t *testing.T) {
 	ports := newQueueTestPorts()
 	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Create: []string{"new.go"}})
 	ports.sync(t)
 	ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Modify: []string{"new.go"}})
 	before := copyCellSet(ports.cells)
 
-	_, err := (MarkCellAbandonedUseCase{Cells: ports}).Execute(context.Background(), MarkCellAbandonedInput{Cell: "1"})
+	err := (AbandonTicketUseCase{Cells: ports}).Execute(context.Background(), AbandonTicketInput{Issue: "1"})
 
 	if !errors.Is(err, plan.ErrHasDependents) || !strings.Contains(err.Error(), "issues 2") {
 		t.Fatalf("error = %v", err)
@@ -486,13 +602,13 @@ func TestAbandon_AC8_依存しているPlanがあれば拒否し依存してい�
 	}
 }
 
-func TestMarkCellMergedは依存しているPlanがあっても外し後続を開始できるようにする(t *testing.T) {
+func TestDoneTicket_AC2_依存しているPlanがあっても外し後続を開始できるようにする(t *testing.T) {
 	ports := newQueueTestPorts()
 	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Create: []string{"new.go"}})
 	ports.sync(t)
 	ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Modify: []string{"new.go"}})
 
-	_, err := (MarkCellMergedUseCase{Cells: ports}).Execute(context.Background(), MarkCellMergedInput{Cell: "1"})
+	err := (DoneTicketUseCase{Cells: ports, Clean: ports.clean()}).Execute(context.Background(), DoneTicketInput{Issue: "1"})
 	synced := ports.sync(t)
 
 	if err != nil {
@@ -503,13 +619,13 @@ func TestMarkCellMergedは依存しているPlanがあっても外し後続を�
 	}
 }
 
-func TestSyncはForkが失敗したチケットを報告しCellGroupがあれば実装中として残す(t *testing.T) {
+func TestSyncはForkが失敗したチケットを報告しCellGroupがあれば開始済みとして残す(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
 	ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Create: []string{"b.go"}})
 	ports.createSourceErr = errors.New("create source")
 
-	output, err := (SyncCellsUseCase{Config: ports, Cells: ports, Clean: ports.clean(), Fork: ports.fork()}).Execute(context.Background())
+	output, err := (SyncCellsUseCase{Cells: ports, Fork: ports.fork()}).Execute(context.Background())
 
 	if !errors.Is(err, ports.createSourceErr) {
 		t.Fatalf("error = %v", err)
@@ -518,7 +634,7 @@ func TestSyncはForkが失敗したチケットを報告しCellGroupがあれば
 		t.Fatalf("output = %#v", output)
 	}
 	group, ok := ports.groupForIssue("1")
-	if !ok || group.Creation().Status() != cell.CreationFailed || ports.ticketOf(t, "1").Status != ticket.Implementing {
+	if !ok || group.Creation().Status() != cell.CreationFailed || group.TicketID() != ports.ticketOf(t, "1").ID {
 		t.Fatalf("group = %#v, ticket = %#v", group, ports.ticketOf(t, "1"))
 	}
 	ports.createSourceErr = nil
@@ -536,12 +652,12 @@ func TestSyncは開始前に失敗したチケットを次の実行でやり直�
 	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
 	ports.configErr = errors.New("config is broken")
 
-	output, err := (SyncCellsUseCase{Config: ports, Cells: ports, Clean: ports.clean(), Fork: ports.fork()}).Execute(context.Background())
+	output, err := (SyncCellsUseCase{Cells: ports, Fork: ports.fork()}).Execute(context.Background())
 
 	if !errors.Is(err, ports.configErr) || len(output.Failed) != 1 {
 		t.Fatalf("output = %#v, err = %v", output, err)
 	}
-	if _, ok := ports.groupForIssue("1"); ok || ports.ticketOf(t, "1").Status != ticket.Waiting {
+	if _, ok := ports.groupForIssue("1"); ok || len(ports.queuedIssues()) != 1 {
 		t.Fatal("a fork failing before the CellGroup started the ticket")
 	}
 	ports.configErr = nil

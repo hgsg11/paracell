@@ -5,13 +5,13 @@ import (
 	"testing"
 )
 
-func TestNewDevelopmentTicketは空白を詰めたタイトルで実装待機の未保存チケットを作る(t *testing.T) {
+func TestNewDevelopmentTicket_AC1_空白を詰めたタイトルで状態を持たない未保存チケットを作る(t *testing.T) {
 	created, err := NewDevelopmentTicket("t1", "197", "  開発チケットを\t導入する\n")
 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created != (DevelopmentTicket{ID: "t1", Issue: "197", Title: "開発チケットを 導入する", Status: Waiting}) {
+	if created != (DevelopmentTicket{ID: "t1", Issue: "197", Title: "開発チケットを 導入する"}) {
 		t.Fatalf("ticket = %#v", created)
 	}
 }
@@ -42,7 +42,7 @@ func TestNewDevelopmentTicketは端末の制御文字と書式文字を含むタ
 }
 
 func TestDevelopmentTicketFactoryRestoreは保存済みタイトルの制御文字と書式文字を置き換えて読む(t *testing.T) {
-	restored, err := DevelopmentTicketFactory{}.Restore("t1", "197", "a\x1b[31mb\u202ec\td", "waiting", 1)
+	restored, err := DevelopmentTicketFactory{}.Restore("t1", "197", "a\x1b[31mb\u202ec\td", 1)
 
 	if err != nil {
 		t.Fatal(err)
@@ -52,86 +52,23 @@ func TestDevelopmentTicketFactoryRestoreは保存済みタイトルの制御文�
 	}
 }
 
-func TestDevelopmentTicket_AC1_ステータスは決めた遷移だけで変わる(t *testing.T) {
-	moves := map[TicketStatus]func(*DevelopmentTicket) error{
-		Implementing: (*DevelopmentTicket).Implementing,
-		InReview:     (*DevelopmentTicket).InReview,
-		Merged:       (*DevelopmentTicket).Merged,
-		Excluded:     (*DevelopmentTicket).Excluded,
-	}
-	allowed := map[[2]TicketStatus]bool{
-		{Waiting, Implementing}:  true,
-		{Waiting, Excluded}:      true,
-		{Implementing, InReview}: true,
-		{Implementing, Merged}:   true,
-		{Implementing, Excluded}: true,
-		{InReview, Implementing}: true,
-		{InReview, Merged}:       true,
-		{InReview, Excluded}:     true,
-	}
-	for _, from := range []TicketStatus{Waiting, Implementing, InReview, Merged, Excluded} {
-		for to, move := range moves {
-			subject := DevelopmentTicket{ID: "t1", Issue: "1", Title: "title", Status: from}
-
-			err := move(&subject)
-
-			if allowed[[2]TicketStatus{from, to}] {
-				if err != nil || subject.Status != to {
-					t.Fatalf("%s -> %s: err = %v, status = %s", from, to, err, subject.Status)
-				}
-				continue
-			}
-			if err == nil || subject.Status != from {
-				t.Fatalf("%s -> %s: err = %v, status = %s, want rejected", from, to, err, subject.Status)
-			}
-		}
-	}
-}
-
-func TestDevelopmentTicket_AC1_終端のステータスからはどこにも移れない(t *testing.T) {
-	for _, terminal := range []TicketStatus{Merged, Excluded} {
-		subject := DevelopmentTicket{ID: "t1", Issue: "1", Title: "title", Status: terminal}
-
-		errs := []error{subject.Implementing(), subject.InReview(), subject.Merged(), subject.Excluded()}
-
-		for _, err := range errs {
-			if err == nil || !strings.Contains(err.Error(), "cannot move") {
-				t.Fatalf("%s: error = %v", terminal, err)
-			}
-		}
-		if subject.Status != terminal || subject.IsOpen() || !terminal.IsTerminal() {
-			t.Fatalf("%s: ticket = %#v", terminal, subject)
-		}
-	}
-}
-
-func TestTicketStatusIsTerminalはマージ済みと実装対象外だけを終端にする(t *testing.T) {
-	for status, want := range map[TicketStatus]bool{Waiting: false, Implementing: false, InReview: false, Merged: true, Excluded: true} {
-		if got := status.IsTerminal(); got != want {
-			t.Fatalf("%s: IsTerminal = %v, want %v", status, got, want)
-		}
-	}
-}
-
 func TestDevelopmentTicketFactoryRestoreは保存値を検証して戻す(t *testing.T) {
-	restored, err := DevelopmentTicketFactory{}.Restore("t1", "197", "title", "in_review", 3)
+	restored, err := DevelopmentTicketFactory{}.Restore("t1", "197", "title", 3)
 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restored != (DevelopmentTicket{ID: "t1", Issue: "197", Title: "title", Status: InReview, Version: 3}) {
+	if restored != (DevelopmentTicket{ID: "t1", Issue: "197", Title: "title", Version: 3}) {
 		t.Fatalf("ticket = %#v", restored)
 	}
 	for name, input := range map[string]struct {
-		status  string
 		title   string
 		version uint64
 	}{
-		"status":  {"done", "title", 1},
-		"title":   {"waiting", " ", 1},
-		"version": {"waiting", "title", 0},
+		"title":   {" ", 1},
+		"version": {"title", 0},
 	} {
-		if _, err := (DevelopmentTicketFactory{}).Restore("t1", "197", input.title, input.status, input.version); err == nil {
+		if _, err := (DevelopmentTicketFactory{}).Restore("t1", "197", input.title, input.version); err == nil {
 			t.Fatalf("%s: invalid value accepted", name)
 		}
 	}
@@ -145,5 +82,26 @@ func TestFindTicketはIDで探し空のIDでは見つけない(t *testing.T) {
 
 	if !ok || found.Issue != "2" || emptyFound {
 		t.Fatalf("found = %#v, ok = %v, empty = %v", found, ok, emptyFound)
+	}
+}
+
+func TestFindIssueTicketはissueで探しないissueでは見つけない(t *testing.T) {
+	tickets := []DevelopmentTicket{{ID: "t1", Issue: "1"}, {ID: "t2", Issue: "2"}}
+
+	found, ok := FindIssueTicket(tickets, "2")
+	_, missing := FindIssueTicket(tickets, "3")
+
+	if !ok || found.ID != "t2" || missing {
+		t.Fatalf("found = %#v, ok = %v, missing = %v", found, ok, missing)
+	}
+}
+
+func TestWithoutTicketはIDのチケットを除いた新しい一覧を返す(t *testing.T) {
+	tickets := []DevelopmentTicket{{ID: "t1", Issue: "1"}, {ID: "t2", Issue: "2"}}
+
+	kept := WithoutTicket(tickets, "t1")
+
+	if len(kept) != 1 || kept[0].ID != "t2" || len(tickets) != 2 {
+		t.Fatalf("kept = %#v, tickets = %#v", kept, tickets)
 	}
 }

@@ -18,7 +18,6 @@ import (
 	"github.com/hgsg11/paracell/internal/adapter/system"
 	viewadapter "github.com/hgsg11/paracell/internal/adapter/view"
 	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/service"
 	"github.com/hgsg11/paracell/internal/domain/template"
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/query"
@@ -88,9 +87,6 @@ func saveTicketedAppCells(t *testing.T, store state.SQLiteCellAdapter, cells ...
 			if err != nil {
 				return set, err
 			}
-			if err := created.Implementing(); err != nil {
-				return set, err
-			}
 			c = appTicketCell(c.Commander.ID(), c.Group.Issue(), c.Group.Template(), created.ID)
 			set.Tickets = append(set.Tickets, created)
 			set.Groups = append(set.Groups, c.Group)
@@ -102,17 +98,15 @@ func saveTicketedAppCells(t *testing.T, store state.SQLiteCellAdapter, cells ...
 	}
 }
 
-func appTicketStatuses(t *testing.T, store state.SQLiteCellAdapter) []ticket.TicketStatus {
+func useSucceedingCommands(t *testing.T, commands ...string) {
 	t.Helper()
-	cells, err := store.LoadCells(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	bin := t.TempDir()
+	for _, command := range commands {
+		if err := os.WriteFile(filepath.Join(bin, command), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var statuses []ticket.TicketStatus
-	for _, current := range cells.Tickets {
-		statuses = append(statuses, current.Status)
-	}
-	return statuses
+	t.Setenv("PATH", bin)
 }
 
 func saveAppCells(store state.SQLiteCellAdapter, cells ...appCell) error {
@@ -354,33 +348,26 @@ func TestReadyコマンドを解析できる(t *testing.T) {
 	}
 }
 
-func Test進み具合のコマンドを解析できる(t *testing.T) {
+func Test_AC1_doneとabandonはissueを受け取りreviewとimplementとmergeとmergedはなくなっている(t *testing.T) {
 	for _, tc := range []struct {
-		args []string
-		kind CommandKind
-		cell string
+		args  []string
+		kind  CommandKind
+		issue string
 	}{
-		{[]string{"review"}, CommandReview, ""},
-		{[]string{"review", "--title", "T", "--body-file", "body.md"}, CommandReview, ""},
-		{[]string{"implement"}, CommandImplement, ""},
-		{[]string{"merge", "123"}, CommandMerge, "123"},
-		{[]string{"merge", "123", "--squash"}, CommandMerge, "123"},
-		{[]string{"merged", "123"}, CommandMerged, "123"},
+		{[]string{"done", "123"}, CommandDone, "123"},
 		{[]string{"abandon", "123"}, CommandAbandon, "123"},
 	} {
 		cmd, err := ParseCommand(tc.args)
 		if err != nil {
 			t.Fatalf("%v: %v", tc.args, err)
 		}
-		if cmd.Kind != tc.kind || cmd.Cell != tc.cell {
+		if cmd.Kind != tc.kind || cmd.Issue != tc.issue {
 			t.Fatalf("%v: command = %#v", tc.args, cmd)
 		}
 	}
 	for _, args := range [][]string{
-		{"review", "123"}, {"review", "--title", "T"}, {"review", "--body-file", "b"}, {"review", "--title", "T", "--title", "U"},
-		{"review", "--title", "", "--body-file", "b"}, {"review", "--other", "x"},
-		{"implement", "123"}, {"merged"}, {"merged", ""}, {"merged", "1", "2"}, {"abandon"},
-		{"merge"}, {"merge", ""}, {"merge", "1", "--fast"}, {"merge", "1", "--squash", "--rebase"},
+		{"done"}, {"done", ""}, {"done", "1", "2"}, {"abandon"}, {"abandon", ""}, {"abandon", "1", "2"},
+		{"review"}, {"implement"}, {"merge", "1"}, {"merged", "1"},
 	} {
 		if _, err := ParseCommand(args); err == nil {
 			t.Fatalf("%v returned no error", args)
@@ -420,7 +407,7 @@ func TestRunはHelpでUsageを出力する(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "usage: paracell [init|fork|queue|planned|dequeue|sync|ls|view|clean|pending|ready|review|implement|merge|merged|abandon|exit|version|help]\n"
+	want := "usage: paracell [init|fork|queue|planned|dequeue|sync|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -498,7 +485,7 @@ func TestRunはCLI解析エラーもProjectログへ保存する(t *testing.T) {
 	}
 }
 
-func TestRunはLs_AC11_でチケットのタイトルとステータスを出しチケットのないCellはCell名を出す(t *testing.T) {
+func TestRunはLs_AC8_でPROGRESSとPRを出さずチケットのタイトルとチケットのないCellはCell名を出す(t *testing.T) {
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
@@ -519,7 +506,7 @@ func TestRunはLs_AC11_でチケットのタイトルとステータスを出し
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\ntitle of 123\tdefault\tready\tready\timplementing\t-\t-\t-\n456\twebapp\tready\tready\t-\t-\t-\t-\n"
+	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tFAILED_STAGE\tLAST_ERROR\ntitle of 123\tdefault\tready\tready\t-\t-\n456\twebapp\tready\tready\t-\t-\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -536,7 +523,7 @@ func TestRunはLsでStateがなくてもヘッダーだけ出力する(t *testin
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\n"
+	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tFAILED_STAGE\tLAST_ERROR\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -564,7 +551,7 @@ func TestRunはCellSource内からLsしてもProjectRootのStateを読む(t *tes
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\n123\tdefault\tready\tready\t-\t-\t-\t-\n456\twebapp\tready\tready\t-\t-\t-\t-\n"
+	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tFAILED_STAGE\tLAST_ERROR\n123\tdefault\tready\tready\t-\t-\n456\twebapp\tready\tready\t-\t-\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -586,7 +573,7 @@ func TestRunはPARACELLROOTがあればProject外からLsしてもProjectRootの
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\n123\tdefault\tready\tready\t-\t-\t-\t-\n456\twebapp\tready\tready\t-\t-\t-\t-\n"
+	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tFAILED_STAGE\tLAST_ERROR\n123\tdefault\tready\tready\t-\t-\n456\twebapp\tready\tready\t-\t-\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -603,7 +590,7 @@ func TestRunはLsでPdevYmlがなくても成功する(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\n"
+	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tFAILED_STAGE\tLAST_ERROR\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -625,7 +612,7 @@ func TestRunはView_AC1_AC5_で待機中のチケットとチケットのないC
 	defer func() { runClean = originalClean }()
 
 	var got []query.TicketView
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = ctx
 		_ = templates
 		_ = currentCell
@@ -633,7 +620,7 @@ func TestRunはView_AC1_AC5_で待機中のチケットとチケットのないC
 		_ = enter
 		_ = exit
 		_ = clean
-		_ = markMerged
+		_ = markDone
 		_ = fork
 		got = append([]query.TicketView(nil), tickets...)
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
@@ -651,7 +638,7 @@ func TestRunはView_AC1_AC5_で待機中のチケットとチケットのないC
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	want := []query.TicketView{
-		{Issue: "7", Title: "waiting ticket", Status: "waiting"},
+		{Issue: "7", Title: "waiting ticket"},
 		{Cell: &query.CellView{Name: "123", Label: "123", Template: "default", Status: "ready", CreationStatus: "ready"}},
 		{Cell: &query.CellView{Name: "456", Label: "456", Template: "webapp", Status: "ready", CreationStatus: "ready"}},
 	}
@@ -706,7 +693,7 @@ templates:
 	defer func() { runView = originalView }()
 
 	var gotTemplates []string
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = ctx
 		_ = tickets
 		_ = currentCell
@@ -714,7 +701,7 @@ templates:
 		_ = enter
 		_ = exit
 		_ = clean
-		_ = markMerged
+		_ = markDone
 		_ = fork
 		gotTemplates = append([]string(nil), templates...)
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
@@ -752,7 +739,7 @@ templates:
 	defer func() { runView = originalView }()
 
 	gotCurrentCell := ""
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = ctx
 		_ = tickets
 		_ = templates
@@ -760,7 +747,7 @@ templates:
 		_ = enter
 		_ = exit
 		_ = clean
-		_ = markMerged
+		_ = markDone
 		_ = fork
 		gotCurrentCell = currentCell
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
@@ -819,7 +806,7 @@ templates:
 		}
 		return appTestCell("cell-1", "123", "default").Commander, nil
 	}
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = ctx
 		_ = tickets
 		_ = templates
@@ -828,7 +815,7 @@ templates:
 		_ = enter
 		_ = exit
 		_ = clean
-		_ = markMerged
+		_ = markDone
 		cmd := fork("123", "default")
 		if cmd == nil {
 			t.Fatal("fork handlerがコマンドを返さなかった")
@@ -900,7 +887,7 @@ templates:
 		}
 		return appTestCell("cell-1", "123", "default").Commander, nil
 	}
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = ctx
 		_ = tickets
 		_ = templates
@@ -909,7 +896,7 @@ templates:
 		_ = enter
 		_ = exit
 		_ = clean
-		_ = markMerged
+		_ = markDone
 		cmd := fork("123", "default")
 		if cmd == nil {
 			t.Fatal("fork handlerがコマンドを返さなかった")
@@ -965,14 +952,14 @@ templates: {}
 		gotProject = loaded.ProjectName
 		return nil
 	}
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = templates
 		_ = currentCell
 		_ = reload
 		_ = enter
 		_ = exit
 		_ = clean
-		_ = markMerged
+		_ = markDone
 		_ = fork
 		t.Fatal("viewが呼ばれた")
 		return viewadapter.Result{}, nil
@@ -1062,7 +1049,7 @@ templates:
 		return nil
 	}
 	called := false
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = ctx
 		_ = tickets
 		_ = templates
@@ -1071,7 +1058,7 @@ templates:
 		_ = enter
 		_ = exit
 		_ = clean
-		_ = markMerged
+		_ = markDone
 		_ = fork
 		called = true
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
@@ -1112,14 +1099,14 @@ templates: {}
 	defer func() { runClean = originalClean }()
 
 	var entered string
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = ctx
 		_ = templates
 		_ = currentCell
 		_ = reload
 		_ = exit
 		_ = clean
-		_ = markMerged
+		_ = markDone
 		_ = fork
 		cmd := enter(tickets[0].Cell.Name)
 		if cmd == nil {
@@ -1175,14 +1162,14 @@ templates: {}
 	defer func() { runClean = originalClean }()
 
 	var deleted string
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = ctx
 		_ = templates
 		_ = currentCell
 		_ = reload
 		_ = enter
 		_ = exit
-		_ = markMerged
+		_ = markDone
 		_ = fork
 		if err := clean(tickets[0].Cell.Name); err != nil {
 			t.Fatalf("cleanでエラーが返った: %v", err)
@@ -1208,9 +1195,10 @@ templates: {}
 	}
 }
 
-func TestRunはViewのmerge済みと中止をCell名でStateに保存する(t *testing.T) {
+func TestRunはView_AC1_のdoneと中止をissueでStateに保存する(t *testing.T) {
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
+	useSucceedingCommands(t, "tmux", "git")
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
 	saveTicketedAppCells(t, store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp"))
 	if err := os.WriteFile(filepath.Join(dir, "paracell.yaml"), []byte("project:\n  name: myapp\nproviders:\n  source: git\n  workspace: tmux\ntemplates: {}\n"), 0o644); err != nil {
@@ -1221,20 +1209,22 @@ func TestRunはViewのmerge済みと中止をCell名でStateに保存する(t *t
 
 	var views []query.TicketView
 	var errs []error
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
-		errs = append(errs, markMerged("456"), markAbandoned("123"))
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, exit func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+		errs = append(errs, markDone("456"), abandon("123"))
 		views, _ = reload()
-		errs = append(errs, markMerged("456"), markAbandoned("456"), markMerged("123"))
+		errs = append(errs, markDone("456"), abandon("456"), markDone("123"))
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
 	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	if errs[0] != nil || errs[1] != nil || errs[2] == nil || errs[3] == nil || errs[4] == nil {
-		t.Fatalf("errors = %v", errs)
+	for _, err := range errs {
+		if err != nil {
+			t.Fatalf("errors = %v", errs)
+		}
 	}
-	if len(views) != 2 || views[0].Status != "excluded" || views[1].Status != "merged" || views[0].Title != "title of 123" || views[0].Cell.Name != "123" {
+	if len(views) != 1 || views[0].HasTicket() || views[0].Cell.Name != "123" {
 		t.Fatalf("views = %#v", views)
 	}
 }
@@ -1274,7 +1264,7 @@ templates:
 		goRootCalled = true
 		return nil
 	}
-	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, goRoot func() error, clean func(string) error, markMerged func(string) error, markAbandoned func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
+	runView = func(ctx context.Context, tickets []query.TicketView, templates []string, currentCell string, reload func() ([]query.TicketView, error), enter func(string) tea.Cmd, goRoot func() error, clean func(string) error, markDone func(string) error, abandon func(string) error, fork func(issue string, template string) tea.Cmd) (viewadapter.Result, error) {
 		_ = ctx
 		_ = tickets
 		_ = templates
@@ -1282,7 +1272,7 @@ templates:
 		_ = reload
 		_ = enter
 		_ = clean
-		_ = markMerged
+		_ = markDone
 		_ = fork
 		if err := goRoot(); err != nil {
 			t.Fatalf("goRootでエラーが返った: %v", err)
@@ -1449,66 +1439,30 @@ func TestRunはPendingでPARACELL_CELLのStatusを更新する(t *testing.T) {
 	}
 }
 
-func TestRunはReviewとImplementでPARACELL_CELLの進み具合を更新する(t *testing.T) {
+func TestRun_AC1_doneとabandonをCellの外からissueで実行しdoneはCellも片付ける(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("PARACELL_CELL", "456")
+	t.Setenv("PARACELL_CELL", "")
 	t.Setenv("PARACELL_ROOT", "")
-	config := []byte("project:\n  name: myapp\nproviders:\n  source: git\n  workspace: tmux\ntemplates: {}\n")
-	if err := os.WriteFile(filepath.Join(dir, "paracell.yaml"), config, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	useSucceedingCommands(t, "tmux", "git")
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
 	saveTicketedAppCells(t, store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp"))
-	if err := Run(context.Background(), []string{"review"}, dir); err != nil {
-		t.Fatal(err)
-	}
-	if got := appTicketStatuses(t, store); !reflect.DeepEqual(got, []ticket.TicketStatus{ticket.Implementing, ticket.InReview}) {
-		t.Fatalf("after review = %v", got)
-	}
-	if err := Run(context.Background(), []string{"review"}, dir); err == nil {
-		t.Fatal("review on an in-review cell returned no error")
-	}
-	if err := Run(context.Background(), []string{"implement"}, dir); err != nil {
-		t.Fatal(err)
-	}
-	if got := appTicketStatuses(t, store); !reflect.DeepEqual(got, []ticket.TicketStatus{ticket.Implementing, ticket.Implementing}) {
-		t.Fatalf("after implement = %v", got)
-	}
-	t.Setenv("PARACELL_CELL", "")
-	for _, command := range []string{"review", "implement"} {
-		if err := Run(context.Background(), []string{command}, dir); err == nil || err.Error() != "PARACELL_CELL is required" {
-			t.Fatalf("%s outside a cell: error = %v", command, err)
-		}
-	}
-}
 
-func TestRunはMergedとAbandonをCellの外から名前で記録しclean可能にする(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("PARACELL_CELL", "")
-	t.Setenv("PARACELL_ROOT", "")
-	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
-	saveTicketedAppCells(t, store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp"))
-	if err := Run(context.Background(), []string{"merged", "123"}, dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := Run(context.Background(), []string{"abandon", "456"}, dir); err != nil {
-		t.Fatal(err)
+	doneErr := Run(context.Background(), []string{"done", "123"}, dir)
+	abandonErr := Run(context.Background(), []string{"abandon", "456"}, dir)
+
+	if doneErr != nil || abandonErr != nil {
+		t.Fatalf("done = %v, abandon = %v", doneErr, abandonErr)
 	}
 	cells, err := store.LoadCells(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cells.Tickets[0].Status != ticket.Merged || cells.Tickets[1].Status != ticket.Excluded {
-		t.Fatalf("tickets = %#v", cells.Tickets)
+	if len(cells.Tickets) != 0 || len(cells.Groups) != 1 || cells.Groups[0].Issue() != "456" {
+		t.Fatalf("cells = %#v", cells)
 	}
-	for _, args := range [][]string{{"abandon", "123"}, {"merged", "456"}, {"merged", "missing"}} {
-		if err := Run(context.Background(), args, dir); err == nil {
-			t.Fatalf("%v returned no error", args)
-		}
-	}
-	for _, group := range cells.Groups {
-		if err := service.EnsureCellCleanableService(group, cells.Tickets); err != nil {
-			t.Fatalf("%s cannot be cleaned: %v", group.ID(), err)
+	for _, args := range [][]string{{"done", "123"}, {"abandon", "456"}, {"dequeue", "missing"}} {
+		if err := Run(context.Background(), args, dir); err != nil {
+			t.Fatalf("%v: error = %v", args, err)
 		}
 	}
 }
@@ -1742,27 +1696,4 @@ func joinArgs(args []string) string {
 		out += " " + arg
 	}
 	return out
-}
-
-func TestParseCommandはReviewのTitleとBodyFileとMergeの方法を読む(t *testing.T) {
-	cmd, err := ParseCommand([]string{"review", "--body-file", "body.md", "--title", "feat: x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cmd.Title == nil || *cmd.Title != "feat: x" || cmd.BodyFile == nil || *cmd.BodyFile != "body.md" {
-		t.Fatalf("command = %#v", cmd)
-	}
-	for args, want := range map[string]usecase.MergeMethod{"": "", "--squash": usecase.MergeSquash, "--rebase": usecase.MergeRebase} {
-		input := []string{"merge", "123"}
-		if args != "" {
-			input = append(input, args)
-		}
-		cmd, err := ParseCommand(input)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if cmd.MergeMethod != want {
-			t.Fatalf("%v: method = %q, want %q", input, cmd.MergeMethod, want)
-		}
-	}
 }

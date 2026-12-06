@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/ticket"
 	"github.com/hgsg11/paracell/internal/query"
 	"github.com/hgsg11/paracell/internal/usecase"
 )
@@ -47,14 +45,14 @@ func TestListCellViewsは旧cellsテーブルから移した3つの形式の行�
 	}
 }
 
-func TestListCellViews_AC11_チケットのタイトルをラベルにしチケットのステータスを進み具合にする(t *testing.T) {
+func TestListCellViews_AC8_チケットのタイトルをラベルにする(t *testing.T) {
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
-	reviewing := newTestTicket(t, "ticket-1", "42", ticket.InReview)
-	group, commander := persistedTicketCell(t, "group-1", "commander-1", "42", reviewing.ID)
+	stored := newTestTicket(t, "ticket-1", "42")
+	group, commander := persistedTicketCell(t, "group-1", "commander-1", "42", stored.ID)
 	forkedGroup, forked := persistedTestCell(t, "group-2", "commander-2", "43")
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		set.Tickets = append(set.Tickets, reviewing)
+		set.Tickets = append(set.Tickets, stored)
 		set.Groups = append(set.Groups, group, forkedGroup)
 		set.Commanders = append(set.Commanders, commander, forked)
 		return set, nil
@@ -67,72 +65,11 @@ func TestListCellViews_AC11_チケットのタイトルをラベルにしチケ�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(views) != 2 || views[0].Label != reviewing.Title || views[0].Progress != "in_review" || views[0].Name != "42" {
+	if len(views) != 2 || views[0].Label != stored.Title || views[0].Name != "42" {
 		t.Fatalf("ticket view = %#v", views)
 	}
-	if views[1].Label != "43" || views[1].Progress != "" {
+	if views[1].Label != "43" {
 		t.Fatalf("forked view = %#v", views[1])
-	}
-}
-
-func TestListCellViewsはマージ済みと実装対象外のチケットのCellだけを終わったとする(t *testing.T) {
-	ctx := context.Background()
-	adapter := newTestAdapter(t)
-	statuses := []ticket.TicketStatus{ticket.Implementing, ticket.InReview, ticket.Merged, ticket.Excluded}
-	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		for i, status := range statuses {
-			number := strconv.Itoa(40 + i)
-			stored := newTestTicket(t, "ticket-"+number, number, status)
-			group, commander := persistedTicketCell(t, "group-"+number, "commander-"+number, number, stored.ID)
-			set.Tickets = append(set.Tickets, stored)
-			set.Groups = append(set.Groups, group)
-			set.Commanders = append(set.Commanders, commander)
-		}
-		return set, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
-	views, err := adapter.ListCellViews(ctx)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	var finished []bool
-	for _, view := range views {
-		finished = append(finished, view.Finished)
-	}
-	if want := []bool{false, false, true, true}; !reflect.DeepEqual(finished, want) {
-		t.Fatalf("finished = %v, want %v", finished, want)
-	}
-}
-
-func TestListCellViewsは読めないチケットのステータスをチケットIDつきのエラーにする(t *testing.T) {
-	ctx := context.Background()
-	adapter := newTestAdapter(t)
-	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
-		stored := newTestTicket(t, "ticket-42", "42", ticket.Implementing)
-		group, commander := persistedTicketCell(t, "group-42", "commander-42", "42", stored.ID)
-		set.Tickets = append(set.Tickets, stored)
-		set.Groups = append(set.Groups, group)
-		set.Commanders = append(set.Commanders, commander)
-		return set, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	db, err := adapter.open(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, "UPDATE tickets SET status = ? WHERE id = ?", "unknown", "ticket-42"); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-
-	views, err := adapter.ListCellViews(ctx)
-
-	if err == nil || !strings.Contains(err.Error(), `ticket "ticket-42"`) || views != nil {
-		t.Fatalf("views = %#v, error = %v", views, err)
 	}
 }
 

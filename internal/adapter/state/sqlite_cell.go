@@ -81,9 +81,6 @@ func (a SQLiteCellAdapter) UpdateCells(ctx context.Context, update func(usecase.
 	if err := applyQueueEntryChanges(ctx, conn, current.QueueEntries, next.QueueEntries); err != nil {
 		return err
 	}
-	if err := applyReviewChanges(ctx, conn, current.Reviews, next.Reviews); err != nil {
-		return err
-	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return fmt.Errorf("commit state update: %w", err)
 	}
@@ -118,7 +115,7 @@ func (a SQLiteCellAdapter) open(ctx context.Context) (*sql.DB, error) {
 		db.Close()
 		return nil, fmt.Errorf("enable state WAL: %w", err)
 	}
-	for _, schema := range [][]string{cellSchema, ticketSchema, planSchema, queueSchema, reviewSchema} {
+	for _, schema := range [][]string{cellSchema, ticketSchema, planSchema, queueSchema} {
 		for _, statement := range schema {
 			if _, err := db.ExecContext(ctx, statement); err != nil {
 				db.Close()
@@ -127,6 +124,10 @@ func (a SQLiteCellAdapter) open(ctx context.Context) (*sql.DB, error) {
 		}
 	}
 	if err := migrateLegacyCells(ctx, db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := migrateTicketStatus(ctx, db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -207,11 +208,6 @@ func loadCells(ctx context.Context, queryer stateQueryer) (usecase.CellSet, erro
 		return usecase.CellSet{}, err
 	}
 	set.QueueEntries = entries
-	reviews, err := loadReviews(ctx, queryer)
-	if err != nil {
-		return usecase.CellSet{}, err
-	}
-	set.Reviews = reviews
 	if err := validateCellSet(set); err != nil {
 		return usecase.CellSet{}, fmt.Errorf("validate persisted Cells: %w", err)
 	}
@@ -235,9 +231,6 @@ func validateCellSet(set usecase.CellSet) error {
 		groups[group.ID()] = false
 		if group.TicketID() == "" {
 			continue
-		}
-		if _, exists := tickets[group.TicketID()]; !exists {
-			return fmt.Errorf("CellGroup %q has unknown ticket %q", group.ID(), group.TicketID())
 		}
 		if _, exists := startedTickets[group.TicketID()]; exists {
 			return fmt.Errorf("ticket %q has more than one CellGroup", group.TicketID())
@@ -298,20 +291,6 @@ func validateCellSet(set usecase.CellSet) error {
 			return fmt.Errorf("duplicate DependencyCell id %q", dependency.ID())
 		}
 		dependencies[dependency.ID()] = struct{}{}
-	}
-	reviews := make(map[string]struct{}, len(set.Reviews))
-	reviewedTickets := make(map[string]struct{}, len(set.Reviews))
-	for _, review := range set.Reviews {
-		if _, exists := tickets[review.TicketID]; !exists {
-			return fmt.Errorf("review %q has unknown ticket %q", review.ID, review.TicketID)
-		}
-		if _, exists := reviews[review.ID]; exists {
-			return fmt.Errorf("duplicate review id %q", review.ID)
-		}
-		if _, exists := reviewedTickets[review.TicketID]; exists {
-			return fmt.Errorf("ticket %q has more than one review", review.TicketID)
-		}
-		reviews[review.ID], reviewedTickets[review.TicketID] = struct{}{}, struct{}{}
 	}
 	return nil
 }
@@ -394,6 +373,5 @@ func cloneCellSet(set usecase.CellSet) usecase.CellSet {
 	cloned.Tickets = append([]ticket.DevelopmentTicket(nil), set.Tickets...)
 	cloned.Plans = clonePlans(set.Plans)
 	cloned.QueueEntries = append([]queue.QueueEntry(nil), set.QueueEntries...)
-	cloned.Reviews = cloneReviews(set.Reviews)
 	return cloned
 }

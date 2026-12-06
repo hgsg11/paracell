@@ -7,14 +7,14 @@ import (
 	"github.com/hgsg11/paracell/internal/query"
 )
 
-const listHeader = "CELL\tTEMPLATE\tCREATION\tSTATUS\tPROGRESS\tPR\tFAILED_STAGE\tLAST_ERROR\n"
+const listHeader = "CELL\tTEMPLATE\tCREATION\tSTATUS\tFAILED_STAGE\tLAST_ERROR\n"
 
 func outputCell(issue string, templateName string, title string) query.CellView {
 	label := title
 	if label == "" {
 		label = issue
 	}
-	return query.CellView{Name: issue, Label: label, Template: templateName, Status: "ready", Progress: "implementing", CreationStatus: "ready"}
+	return query.CellView{Name: issue, Label: label, Template: templateName, Status: "ready", CreationStatus: "ready"}
 }
 
 func TestFormatCellListはNameとTemplateを表で出力する(t *testing.T) {
@@ -25,8 +25,8 @@ func TestFormatCellListはNameとTemplateを表で出力する(t *testing.T) {
 
 	got := FormatCellList(cells)
 	want := listHeader +
-		"123\tdefault\tready\tready\timplementing\t-\t-\t-\n" +
-		"456\twebapp\tready\tready\timplementing\t-\t-\t-\n"
+		"123\tdefault\tready\tready\t-\t-\n" +
+		"456\twebapp\tready\tready\t-\t-\n"
 
 	if got != want {
 		t.Fatalf("output = %q, want %q", got, want)
@@ -47,7 +47,7 @@ func TestFormatCellListはFailed工程と単一行に整形したErrorを出力�
 	cell.CreationStatus, cell.FailedStage, cell.LastError = "failed", "containers", "docker failed\nport already used\ttry another"
 
 	got := FormatCellList([]query.CellView{cell})
-	if !strings.Contains(got, "failed\tready\timplementing\t-\tcontainers\tdocker failed port already used try another") {
+	if !strings.Contains(got, "failed\tready\tcontainers\tdocker failed port already used try another") {
 		t.Fatalf("output = %q", got)
 	}
 }
@@ -59,24 +59,24 @@ func TestFormatCellListは長いErrorを120文字に切り詰め空のErrorは�
 	empty.CreationStatus, empty.FailedStage = "failed", "source"
 
 	lines := strings.Split(strings.TrimSuffix(FormatCellList([]query.CellView{long, empty}), "\n"), "\n")
-	if want := "123\twebapp\tfailed\tready\timplementing\t-\tworkspace\t" + strings.Repeat("あ", 119) + "…"; lines[1] != want {
+	if want := "123\twebapp\tfailed\tready\tworkspace\t" + strings.Repeat("あ", 119) + "…"; lines[1] != want {
 		t.Fatalf("line = %q, want %q", lines[1], want)
 	}
-	if want := "456\twebapp\tfailed\tready\timplementing\t-\tsource\t-"; lines[2] != want {
+	if want := "456\twebapp\tfailed\tready\tsource\t-"; lines[2] != want {
 		t.Fatalf("line = %q, want %q", lines[2], want)
 	}
 }
 
-func TestFormatCellListはPendingと進み具合と作成中を出力し失敗以外の段階は出さない(t *testing.T) {
+func TestFormatCellList_AC8_PROGRESS列とPR列を持たずPendingと作成中を出力し失敗以外の段階は出さない(t *testing.T) {
 	cell := outputCell("123", "webapp", "")
-	cell.Status, cell.Progress, cell.CreationStatus = "pending", "merged", "creating"
+	cell.Status, cell.CreationStatus = "pending", "creating"
 	unknown := outputCell("456", "webapp", "")
-	unknown.Status, unknown.Progress = "", ""
+	unknown.Status = ""
 
 	got := FormatCellList([]query.CellView{cell, unknown})
-	want := listHeader +
-		"123\twebapp\tcreating\tpending\tmerged\t-\t-\t-\n" +
-		"456\twebapp\tready\tready\t-\t-\t-\t-\n"
+	want := "CELL\tTEMPLATE\tCREATION\tSTATUS\tFAILED_STAGE\tLAST_ERROR\n" +
+		"123\twebapp\tcreating\tpending\t-\t-\n" +
+		"456\twebapp\tready\tready\t-\t-\n"
 	if got != want {
 		t.Fatalf("output = %q, want %q", got, want)
 	}
@@ -90,29 +90,10 @@ func TestFormatCellListはチケットのタイトルをCell名より優先す�
 
 	got := FormatCellList(cells)
 	want := listHeader +
-		"PostgreSQL案\tdefault\tready\tready\timplementing\t-\t-\t-\n" +
-		"456\twebapp\tready\tready\timplementing\t-\t-\t-\n"
+		"PostgreSQL案\tdefault\tready\tready\t-\t-\n" +
+		"456\twebapp\tready\tready\t-\t-\n"
 	if got != want {
 		t.Fatalf("output = %q, want %q", got, want)
-	}
-}
-
-func TestFormatCellListはレビュー中のPR番号を出力する(t *testing.T) {
-	cell := outputCell("123", "default", "")
-	cell.Progress, cell.PullRequests = "in_review", []string{"180", "181"}
-
-	if got, want := FormatCellList([]query.CellView{cell}), listHeader+"123\tdefault\tready\tready\tin_review\t#180,#181\t-\t-\n"; got != want {
-		t.Fatalf("output = %q, want %q", got, want)
-	}
-}
-
-func TestFormatUndecidedReviewsは人が選ぶコマンドを出す(t *testing.T) {
-	got := FormatUndecidedReviews([]string{"123"})
-	if !strings.Contains(got, "WARNING: cell 123") || !strings.Contains(got, "paracell merged 123") || !strings.Contains(got, "paracell abandon 123") {
-		t.Fatalf("output = %q", got)
-	}
-	if FormatUndecidedReviews(nil) != "" {
-		t.Fatal("no warning expected")
 	}
 }
 

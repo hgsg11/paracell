@@ -11,8 +11,7 @@ import (
 )
 
 type CleanCellInput struct {
-	Cell   string
-	BySync bool
+	Cell string
 }
 
 type CleanCellUseCase struct {
@@ -28,19 +27,9 @@ func (u CleanCellUseCase) Execute(ctx context.Context, input CleanCellInput) err
 	if err != nil {
 		return err
 	}
-	find := cells.resolve
-	if input.BySync {
-		find = cells.cellByGroupID
-	}
-	commander, group, err := find(input.Cell)
+	commander, group, err := cells.resolve(input.Cell)
 	if err != nil {
 		return err
-	}
-	if err := service.EnsureCellCleanableService(group, cells.Tickets); err != nil {
-		return err
-	}
-	if input.BySync && !service.IsCleanedBySyncService(group, cells.Tickets) {
-		return fmt.Errorf("cell %q is not cleaned by sync: its ticket is not merged", input.Cell)
 	}
 	workspace, err := u.WorkspaceFactory.Workspace(commander.Workspace().Driver())
 	if err != nil {
@@ -74,32 +63,7 @@ func (u CleanCellUseCase) Execute(ctx context.Context, input CleanCellInput) err
 		}
 	}
 	return u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
-		groups := make([]cell.CellGroup, 0, len(latest.Groups))
-		for _, current := range latest.Groups {
-			if current.ID() != group.ID() {
-				groups = append(groups, current)
-			}
-		}
-		commanders := make([]cell.CommanderCell, 0, len(latest.Commanders))
-		for _, current := range latest.Commanders {
-			if current.CellGroupID() != group.ID() {
-				commanders = append(commanders, current)
-			}
-		}
-		remainingTargets := make([]cell.TargetCell, 0, len(latest.Targets))
-		for _, target := range latest.Targets {
-			if target.CellGroupID() != group.ID() {
-				remainingTargets = append(remainingTargets, target)
-			}
-		}
-		remainingDependencies := make([]cell.DependencyCell, 0, len(latest.Dependencies))
-		for _, dependency := range latest.Dependencies {
-			if dependency.CellGroupID() != group.ID() {
-				remainingDependencies = append(remainingDependencies, dependency)
-			}
-		}
-		latest.Groups, latest.Commanders, latest.Targets, latest.Dependencies = groups, commanders, remainingTargets, remainingDependencies
-		latest.removeReview(group.TicketID())
+		latest.removeCellGroup(group.ID())
 		return latest, nil
 	})
 }

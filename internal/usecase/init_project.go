@@ -13,9 +13,6 @@ type InitProjectUseCase struct {
 	AgentHooks AgentHookPort
 }
 
-// Execute saves paracell.yaml only when it does not exist yet, and installs the
-// agent status hooks in both cases. The hooks come after the config so that a
-// failed hook install leaves the config in place and a rerun only adds the hooks.
 func (u InitProjectUseCase) Execute(ctx context.Context) (template.Templates, error) {
 	exists, err := u.Config.ConfigExists(ctx)
 	if err != nil {
@@ -32,9 +29,6 @@ func (u InitProjectUseCase) Execute(ctx context.Context) (template.Templates, er
 		}
 	}
 	if err := u.AgentHooks.InstallStatusHooks(ctx, agent.AgentStatusHooks()); err != nil {
-		return template.Templates{}, err
-	}
-	if err := u.AgentHooks.AllowCommands(ctx, agent.AgentAllowedCommands()); err != nil {
 		return template.Templates{}, err
 	}
 	return cfg, nil

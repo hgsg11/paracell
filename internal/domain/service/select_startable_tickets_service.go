@@ -3,18 +3,19 @@ package service
 import (
 	"sort"
 
+	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
 
-func SelectStartableTicketsService(tickets []ticket.DevelopmentTicket, plans plan.Plans) []ticket.DevelopmentTicket {
+func SelectStartableTicketsService(tickets []ticket.DevelopmentTicket, groups []cell.CellGroup, plans plan.Plans) []ticket.DevelopmentTicket {
 	type candidate struct {
 		ticket   ticket.DevelopmentTicket
 		sequence uint64
 	}
 	var candidates []candidate
 	for _, t := range tickets {
-		if t.Status != ticket.Waiting || !plans.IsStartable(t.ID) {
+		if IsTicketStartedService(t, groups) || !plans.IsStartable(t.ID) {
 			continue
 		}
 		item, _ := plans.Plan(t.ID)

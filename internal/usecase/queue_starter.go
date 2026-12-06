@@ -29,7 +29,7 @@ func (s queueStarter) StartReleased(ctx context.Context) ([]ticket.DevelopmentTi
 	}
 	var started []ticket.DevelopmentTicket
 	var failures []QueueStartFailure
-	for _, waiting := range service.SelectStartableTicketsService(set.Tickets, set.Plans) {
+	for _, waiting := range service.SelectStartableTicketsService(set.Tickets, set.Groups, set.Plans) {
 		entry, err := queue.FindTicketEntry(set.QueueEntries, waiting.ID)
 		if err != nil {
 			failures = append(failures, QueueStartFailure{Ticket: waiting, Err: err})

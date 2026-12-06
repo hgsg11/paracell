@@ -21,14 +21,14 @@ import (
 var errTestReload = errors.New("reload failed")
 var ansiPattern = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 
-func implementingTicketRow(issue string, templateName string) query.TicketView {
-	return query.TicketView{Issue: issue, Title: issue, Status: "implementing", Cell: &query.CellView{Name: issue, Label: issue, Template: templateName, Status: "ready", Progress: "implementing", CreationStatus: "ready"}}
+func startedTicketRow(issue string, templateName string) query.TicketView {
+	return query.TicketView{Issue: issue, Title: issue, Cell: &query.CellView{Name: issue, Label: issue, Template: templateName, Status: "ready", CreationStatus: "ready"}}
 }
 
 func TestModelはjで選択を下げる(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
-		implementingTicketRow("456", "webapp"),
+		startedTicketRow("123", "default"),
+		startedTicketRow("456", "webapp"),
 	})
 
 	next, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
@@ -40,8 +40,8 @@ func TestModelはjで選択を下げる(t *testing.T) {
 
 func TestModelはkで選択を上げる(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
-		implementingTicketRow("456", "webapp"),
+		startedTicketRow("123", "default"),
+		startedTicketRow("456", "webapp"),
 	})
 	model.Selected = 1
 
@@ -54,7 +54,7 @@ func TestModelはkで選択を上げる(t *testing.T) {
 
 func TestModelは境界で選択を超えない(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 
 	next, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
@@ -67,7 +67,7 @@ func TestModelは境界で選択を超えない(t *testing.T) {
 
 func TestModelViewは2ペインでTemplateとCellを分離する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 	model.Templates = []string{"default", "webapp"}
 
@@ -85,7 +85,7 @@ func TestModelViewは2ペインでTemplateとCellを分離する(t *testing.T) {
 }
 
 func TestModelViewはCell一覧にNameTemplateDoneStatusを表示する(t *testing.T) {
-	cell := implementingTicketRow("123", "default")
+	cell := startedTicketRow("123", "default")
 	cell.Cell.Status = "pending"
 	model := NewModel([]query.TicketView{cell})
 	model.CurrentCell = "123"
@@ -101,18 +101,15 @@ func TestModelViewはCell一覧にNameTemplateDoneStatusを表示する(t *testi
 	if !strings.Contains(got, "default") {
 		t.Fatal("template not shown")
 	}
-	if !strings.Contains(got, "impl") {
-		t.Fatal("progress not shown")
-	}
-	if !strings.Contains(got, "impl     ..") {
+	if !strings.Contains(got, "-      ..") {
 		t.Fatalf("pending status not shown at row end: %q", got)
 	}
 }
 
 func TestModelViewは選択中Cell行をReverse表示する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
-		implementingTicketRow("456", "webapp"),
+		startedTicketRow("123", "default"),
+		startedTicketRow("456", "webapp"),
 	})
 
 	got := model.View()
@@ -130,8 +127,8 @@ func TestModelViewは選択中Cell行をReverse表示する(t *testing.T) {
 
 func TestModelViewは現在のCellにだけ中点マーカーを表示する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
-		implementingTicketRow("456", "webapp"),
+		startedTicketRow("123", "default"),
+		startedTicketRow("456", "webapp"),
 	})
 	model.CurrentCell = "456"
 
@@ -146,7 +143,7 @@ func TestModelViewは現在のCellにだけ中点マーカーを表示する(t *
 }
 
 func TestModelView_AC11_チケットのタイトルだけを表示してStatusを維持する(t *testing.T) {
-	cell := implementingTicketRow("123", "default")
+	cell := startedTicketRow("123", "default")
 	cell.Title = "API実装中"
 	cell.Cell.Status = "pending"
 	model := NewModel([]query.TicketView{cell})
@@ -158,14 +155,14 @@ func TestModelView_AC11_チケットのタイトルだけを表示してStatus�
 	if strings.Contains(got, "123") || strings.Contains(got, " | ") {
 		t.Fatalf("cell name or separator should not appear: %q", got)
 	}
-	if !strings.Contains(got, "impl     ..") {
+	if !strings.Contains(got, "-      ..") {
 		t.Fatalf("pending status missing: %q", got)
 	}
 }
 
 func TestModelViewは長いTemplateを省略表示する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "very-long-template-name"),
+		startedTicketRow("123", "very-long-template-name"),
 	})
 
 	got := model.View()
@@ -193,7 +190,7 @@ func TestModelViewはTemplate一覧の長い名前を省略表示する(t *testi
 }
 
 func TestModelViewは長いIssueを省略してPendingStatusを表示する(t *testing.T) {
-	cell := implementingTicketRow("very-long-issue-name-12345", "default")
+	cell := startedTicketRow("very-long-issue-name-12345", "default")
 	cell.Cell.Status = "pending"
 	model := NewModel([]query.TicketView{cell})
 	model.Width = 80
@@ -205,13 +202,13 @@ func TestModelViewは長いIssueを省略してPendingStatusを表示する(t *t
 	if strings.Contains(got, cell.Cell.Name) {
 		t.Fatalf("full issue should not be shown: %q", got)
 	}
-	if !strings.Contains(got, "impl     ..") {
+	if !strings.Contains(got, "-      ..") {
 		t.Fatalf("pending status should remain visible: %q", got)
 	}
 }
 
 func TestModelViewはReadyでStatusを表示しない(t *testing.T) {
-	cell := implementingTicketRow("123", "default")
+	cell := startedTicketRow("123", "default")
 	cell.Cell.Status = "ready"
 	model := NewModel([]query.TicketView{cell})
 
@@ -220,14 +217,14 @@ func TestModelViewはReadyでStatusを表示しない(t *testing.T) {
 	if strings.Contains(got, "✓") {
 		t.Fatalf("ready status should be blank: %q", got)
 	}
-	if !strings.Contains(got, "default   impl") {
+	if !strings.Contains(got, "default   -") {
 		t.Fatalf("ready row layout unexpected: %q", got)
 	}
 }
 
 func TestModelViewはCell列ヘッダーを表示しない(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 
 	got := model.View()
@@ -239,7 +236,7 @@ func TestModelViewはCell列ヘッダーを表示しない(t *testing.T) {
 
 func TestModelViewはCells見出しを表示しない(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 
 	got := model.View()
@@ -251,7 +248,7 @@ func TestModelViewはCells見出しを表示しない(t *testing.T) {
 
 func TestModelViewはTemplates見出しを表示しない(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	}, []string{"default", "planning"})
 
 	got := model.View()
@@ -263,7 +260,7 @@ func TestModelViewはTemplates見出しを表示しない(t *testing.T) {
 
 func TestModelViewはSelectedセクションを表示しない(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 
 	got := model.View()
@@ -275,7 +272,7 @@ func TestModelViewはSelectedセクションを表示しない(t *testing.T) {
 
 func TestModelViewは選択中GoRoot行をReverse表示する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 	model.Focus = FocusExit
 
@@ -294,7 +291,7 @@ func TestModelViewは選択中GoRoot行をReverse表示する(t *testing.T) {
 
 func TestModelViewはIssue入力用の行をGoRootの直前に常設する(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 	model.Focus = FocusTemplates
@@ -323,7 +320,7 @@ func TestModelViewはIssue入力用の行をGoRootの直前に常設する(t *te
 
 func TestModelViewは全体65列の最大幅で描画する(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 	updated, _ := model.Update(tea.WindowSizeMsg{Width: 120, Height: 10})
@@ -345,7 +342,7 @@ func TestModelViewは全体65列の最大幅で描画する(t *testing.T) {
 }
 
 func TestModelViewは選択中のCell行全体をReverse表示する(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "default")}, []string{"default"})
+	model := NewModel([]query.TicketView{startedTicketRow("123", "default")}, []string{"default"})
 	model.Width = 80
 
 	row := strings.Split(model.View(), "\n")[2]
@@ -381,7 +378,7 @@ func TestModelViewはTemplateとGoRootも選択行全体をReverse表示する(t
 }
 
 func TestModelViewはHeaderと一覧の間に空行を表示する(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "default")}, []string{"default"})
+	model := NewModel([]query.TicketView{startedTicketRow("123", "default")}, []string{"default"})
 	model.Width = 80
 
 	lines := strings.Split(model.View(), "\n")
@@ -392,7 +389,7 @@ func TestModelViewはHeaderと一覧の間に空行を表示する(t *testing.T)
 
 func TestModelViewは80列未満でもTemplateとCellを左右に配置する(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 	model.Width = 79
@@ -406,9 +403,9 @@ func TestModelViewは80列未満でもTemplateとCellを左右に配置する(t 
 
 func TestModelViewは表示高を超えて移動しても選択行を表示する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("one", "default"),
-		implementingTicketRow("two", "default"),
-		implementingTicketRow("three", "default"),
+		startedTicketRow("one", "default"),
+		startedTicketRow("two", "default"),
+		startedTicketRow("three", "default"),
 	}, []string{"default"})
 	model.Width = 40
 	model.Height = 5
@@ -431,7 +428,7 @@ func TestModelはWindowSizeの幅と高さを保持する(t *testing.T) {
 
 func TestModelViewはIssue入力中にGoRootの直前へ内容を表示する(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 	model.Focus = FocusTemplates
@@ -489,7 +486,7 @@ func stripANSI(value string) string {
 
 func TestModelはqで終了する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 
 	next, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
@@ -507,8 +504,8 @@ func TestModelはqで終了する(t *testing.T) {
 
 func TestModelはspaceで選択中Cellを返す(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
-		implementingTicketRow("456", "webapp"),
+		startedTicketRow("123", "default"),
+		startedTicketRow("456", "webapp"),
 	})
 	model.Selected = 1
 	model.Enter = func(name string) tea.Cmd {
@@ -534,8 +531,8 @@ func TestModelはspaceで選択中Cellを返す(t *testing.T) {
 
 func TestModelはddで選択中Cellを削除する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
-		implementingTicketRow("456", "webapp"),
+		startedTicketRow("123", "default"),
+		startedTicketRow("456", "webapp"),
 	})
 	model.Delete = func(name string) error {
 		if name != "123" {
@@ -575,10 +572,10 @@ func TestModelはddで選択中Cellを削除する(t *testing.T) {
 
 func TestModelはRefreshでCellのStatusを再読込する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 	model.Reload = func() ([]query.TicketView, error) {
-		cell := implementingTicketRow("123", "default")
+		cell := startedTicketRow("123", "default")
 		cell.Cell.Status = "ready"
 		return []query.TicketView{cell}, nil
 	}
@@ -595,7 +592,7 @@ func TestModelはRefreshでCellのStatusを再読込する(t *testing.T) {
 }
 
 func TestModelはRefreshでPendingStatusのアニメーションを進める(t *testing.T) {
-	cell := implementingTicketRow("123", "default")
+	cell := startedTicketRow("123", "default")
 	cell.Cell.Status = "pending"
 	model := NewModel([]query.TicketView{cell})
 
@@ -606,17 +603,17 @@ func TestModelはRefreshでPendingStatusのアニメーションを進める(t *
 	if first == second {
 		t.Fatalf("view did not animate: first=%q second=%q", first, second)
 	}
-	if !strings.Contains(first, "impl     ..") {
+	if !strings.Contains(first, "-      ..") {
 		t.Fatalf("first frame = %q, want initial pending frame", first)
 	}
-	if !strings.Contains(second, "impl     o.") {
+	if !strings.Contains(second, "-      o.") {
 		t.Fatalf("second frame = %q, want advanced pending frame", second)
 	}
 }
 
 func TestModelはRefresh失敗時に次のポーリングを予約しない(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 	model.Reload = func() ([]query.TicketView, error) {
 		return nil, errTestReload
@@ -635,11 +632,11 @@ func TestModelはRefresh失敗時に次のポーリングを予約しない(t *t
 
 func TestModelはRefresh成功時に既存エラーを保持する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 	model.Error = "attach failed"
 	model.Reload = func() ([]query.TicketView, error) {
-		return []query.TicketView{implementingTicketRow("123", "default")}, nil
+		return []query.TicketView{startedTicketRow("123", "default")}, nil
 	}
 
 	next, cmd := model.Update(refreshMsg{})
@@ -655,15 +652,15 @@ func TestModelはRefresh成功時に既存エラーを保持する(t *testing.T)
 
 func TestModelはRefreshで順番が変わっても選択中のCellを名前で保つ(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
-		implementingTicketRow("456", "webapp"),
+		startedTicketRow("123", "default"),
+		startedTicketRow("456", "webapp"),
 	})
 	model.Selected = 1
 	model.Reload = func() ([]query.TicketView, error) {
 		return []query.TicketView{
-			implementingTicketRow("789", "default"),
-			implementingTicketRow("456", "webapp"),
-			implementingTicketRow("123", "default"),
+			startedTicketRow("789", "default"),
+			startedTicketRow("456", "webapp"),
+			startedTicketRow("123", "default"),
 		}, nil
 	}
 
@@ -674,7 +671,7 @@ func TestModelはRefreshで順番が変わっても選択中のCellを名前で�
 	}
 
 	got.Reload = func() ([]query.TicketView, error) {
-		return []query.TicketView{implementingTicketRow("123", "default")}, nil
+		return []query.TicketView{startedTicketRow("123", "default")}, nil
 	}
 	next, _ = got.Update(refreshMsg{})
 	if got := next.(Model); got.Selected != 1 || len(got.Tickets) != 1 {
@@ -684,7 +681,7 @@ func TestModelはRefreshで順番が変わっても選択中のCellを名前で�
 
 func TestModelViewはエラー行を常に一行分だけ予約する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 
 	withoutError := model.View()
@@ -701,8 +698,8 @@ func TestModelViewはエラー行を常に一行分だけ予約する(t *testing
 
 func TestModelは移動してもエラー表示を保持する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
-		implementingTicketRow("456", "webapp"),
+		startedTicketRow("123", "default"),
+		startedTicketRow("456", "webapp"),
 	})
 	model.Error = "attach failed"
 
@@ -722,7 +719,7 @@ func TestModelは移動してもエラー表示を保持する(t *testing.T) {
 
 func TestModelViewはエラーの改行を潰して幅で切り詰める(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 	model.Width = 20
 	model.Error = "first line\nsecond line is very long"
@@ -840,7 +837,7 @@ func TestLoggedCapturedExecCommandは成功時もstdoutと完了を保存する(
 
 func TestModelはGoRootをCleanできない(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
+		startedTicketRow("123", "default"),
 	})
 	model.Focus = FocusExit
 	model.Delete = func(name string) error {
@@ -857,8 +854,8 @@ func TestModelはGoRootをCleanできない(t *testing.T) {
 
 func TestModelはdのあと別キーなら削除待機を解除する(t *testing.T) {
 	model := NewModel([]query.TicketView{
-		implementingTicketRow("123", "default"),
-		implementingTicketRow("456", "webapp"),
+		startedTicketRow("123", "default"),
+		startedTicketRow("456", "webapp"),
 	})
 
 	next, cmd := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
@@ -885,7 +882,7 @@ func TestModelはdのあと別キーなら削除待機を解除する(t *testing
 
 func TestModelはtabでTemplate一覧へフォーカスを切り替える(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 
@@ -899,7 +896,7 @@ func TestModelはtabでTemplate一覧へフォーカスを切り替える(t *tes
 
 func TestModelはtabでTemplateCellExitを巡回する(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 
@@ -924,7 +921,7 @@ func TestModelはtabでTemplateCellExitを巡回する(t *testing.T) {
 
 func TestModelはExitParacellでjk移動しない(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 	model.Focus = FocusExit
@@ -1215,7 +1212,7 @@ func TestModelはIssue入力中に文字入力とBackspaceができる(t *testin
 
 func TestModelViewはTemplate一覧とCell一覧を並べて表示する(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 
@@ -1233,7 +1230,7 @@ func TestModelViewはTemplate一覧とCell一覧を並べて表示する(t *test
 }
 func TestModelはlでTemplateからCellsへフォーカスを移す(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 	model.Focus = FocusTemplates
@@ -1248,7 +1245,7 @@ func TestModelはlでTemplateからCellsへフォーカスを移す(t *testing.T
 
 func TestModelはhでCellsからTemplateへフォーカスを移す(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 	model.Focus = FocusCells
@@ -1263,7 +1260,7 @@ func TestModelはhでCellsからTemplateへフォーカスを移す(t *testing.T
 
 func TestModelはlでCells端からExitParacellへフォーカスを移す(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 	model.Focus = FocusCells
@@ -1278,7 +1275,7 @@ func TestModelはlでCells端からExitParacellへフォーカスを移す(t *te
 
 func TestModelはhでTemplates端からExitParacellへフォーカスを移す(t *testing.T) {
 	model := NewModel(
-		[]query.TicketView{implementingTicketRow("123", "default")},
+		[]query.TicketView{startedTicketRow("123", "default")},
 		[]string{"default", "planning"},
 	)
 	model.Focus = FocusTemplates
@@ -1297,193 +1294,165 @@ func pressKey(t *testing.T, model Model, key rune) (Model, tea.Cmd) {
 	return next.(Model), cmd
 }
 
-func TestModelはmを2回押すと確認してmerge済みにする(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("122", "default"), implementingTicketRow("123", "default")})
+func TestModel_AC1_mを2回押すと確認してチケットをdoneにする(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("122", "default"), startedTicketRow("123", "default")})
 	model.Selected = 1
-	var merged []string
-	model.MarkMerged = func(name string) error {
-		merged = append(merged, name)
+	var done []string
+	model.MarkDone = func(issue string) error {
+		done = append(done, issue)
 		return nil
 	}
-	model.MarkAbandoned = func(name string) error {
-		t.Fatalf("mark abandoned was called for %q", name)
+	model.Abandon = func(issue string) error {
+		t.Fatalf("abandon was called for %q", issue)
 		return nil
 	}
 	model.Reload = func() ([]query.TicketView, error) {
-		reloaded := implementingTicketRow("123", "default")
-		reloaded.Status, reloaded.Finished = "merged", true
-		return []query.TicketView{implementingTicketRow("122", "default"), reloaded}, nil
+		return []query.TicketView{startedTicketRow("122", "default")}, nil
 	}
 	got, cmd := pressKey(t, model, 'm')
-	if cmd != nil || len(merged) != 0 {
+	if cmd != nil || len(done) != 0 {
 		t.Fatal("the first m ran the handler without confirmation")
 	}
-	if got.AwaitingProgress != "merged" || !strings.Contains(got.View(), "mark 123 merged? press m again (cannot be undone)") {
-		t.Fatalf("confirmation not shown: awaiting = %q, view = %q", got.AwaitingProgress, got.View())
+	if got.AwaitingTicketAction != "done" || !strings.Contains(got.View(), "done 123? press m again (cannot be undone)") {
+		t.Fatalf("confirmation not shown: awaiting = %q, view = %q", got.AwaitingTicketAction, got.View())
 	}
 	got, cmd = pressKey(t, got, 'm')
 	if cmd == nil {
 		t.Fatal("the second m returned no command")
 	}
-	if got.AwaitingProgress != "" || got.Tickets[1].Status != "implementing" {
+	if got.AwaitingTicketAction != "" || len(got.Tickets) != 2 {
 		t.Fatalf("model changed before the handler finished: %#v", got)
 	}
 	updated, _ := got.Update(cmd())
 	got = updated.(Model)
-	if len(merged) != 1 || merged[0] != "123" || got.Tickets[1].Status != "merged" || got.Tickets[0].Status != "implementing" {
-		t.Fatalf("merged calls = %#v, cells = %#v", merged, got.Tickets)
+	if len(done) != 1 || done[0] != "123" || len(got.Tickets) != 1 {
+		t.Fatalf("done calls = %#v, cells = %#v", done, got.Tickets)
 	}
-	if !strings.Contains(got.View(), "merged") || got.Error != "" || got.Result.Action != ActionNone {
-		t.Fatalf("model = %#v, view = %q", got, got.View())
+	if got.Error != "" || got.Result.Action != ActionNone {
+		t.Fatalf("model = %#v", got)
 	}
 }
 
-func TestModelはaを2回押すと確認して中止にする(t *testing.T) {
-	cell := implementingTicketRow("123", "default")
-	cell.Status = "in_review"
-	model := NewModel([]query.TicketView{cell})
+func TestModel_AC1_aを2回押すと確認してチケットを中止する(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("123", "default")})
 	var abandoned []string
-	model.MarkAbandoned = func(name string) error {
-		abandoned = append(abandoned, name)
+	model.Abandon = func(issue string) error {
+		abandoned = append(abandoned, issue)
 		return nil
 	}
 	model.Reload = func() ([]query.TicketView, error) {
-		reloaded := implementingTicketRow("123", "default")
-		reloaded.Status, reloaded.Finished = "excluded", true
-		return []query.TicketView{reloaded}, nil
+		return []query.TicketView{{Cell: startedTicketRow("123", "default").Cell}}, nil
 	}
 	got, _ := pressKey(t, model, 'a')
-	if !strings.Contains(got.View(), "mark 123 excluded? press a again (cannot be undone)") {
+	if !strings.Contains(got.View(), "abandon 123? press a again (cannot be undone)") {
 		t.Fatalf("confirmation not shown: %q", got.View())
 	}
 	got, cmd := pressKey(t, got, 'a')
 	updated, _ := got.Update(cmd())
 	got = updated.(Model)
-	if len(abandoned) != 1 || abandoned[0] != "123" || got.Tickets[0].Status != "excluded" || !strings.Contains(got.View(), "exclude") {
+	if len(abandoned) != 1 || abandoned[0] != "123" || got.Tickets[0].HasTicket() {
 		t.Fatalf("abandoned calls = %#v, cells = %#v", abandoned, got.Tickets)
 	}
 }
 
-func TestModelは確認中に別キーを押すとmergeと中止を取り消す(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "default"), implementingTicketRow("456", "webapp")})
-	model.MarkMerged = func(name string) error {
-		t.Fatalf("mark merged was called for %q", name)
+func TestModelは確認中に別キーを押すとdoneと中止を取り消す(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("123", "default"), startedTicketRow("456", "webapp")})
+	model.MarkDone = func(issue string) error {
+		t.Fatalf("done was called for %q", issue)
 		return nil
 	}
-	model.MarkAbandoned = func(name string) error {
-		t.Fatalf("mark abandoned was called for %q", name)
+	model.Abandon = func(issue string) error {
+		t.Fatalf("abandon was called for %q", issue)
 		return nil
 	}
 	got, _ := pressKey(t, model, 'm')
 	got, cmd := pressKey(t, got, 'j')
-	if cmd != nil || got.AwaitingProgress != "" || got.Selected != 1 {
-		t.Fatalf("m then j: awaiting = %q, selected = %d", got.AwaitingProgress, got.Selected)
+	if cmd != nil || got.AwaitingTicketAction != "" || got.Selected != 1 {
+		t.Fatalf("m then j: awaiting = %q, selected = %d", got.AwaitingTicketAction, got.Selected)
 	}
 	got, _ = pressKey(t, got, 'm')
 	got, cmd = pressKey(t, got, 'a')
-	if cmd != nil || got.AwaitingProgress != "excluded" {
-		t.Fatalf("m then a: awaiting = %q, want the abandon confirmation", got.AwaitingProgress)
+	if cmd != nil || got.AwaitingTicketAction != "abandon" {
+		t.Fatalf("m then a: awaiting = %q, want the abandon confirmation", got.AwaitingTicketAction)
 	}
-	if strings.Contains(got.View(), "merged?") {
-		t.Fatalf("the merge confirmation is still shown: %q", got.View())
+	if strings.Contains(got.View(), "done 456?") {
+		t.Fatalf("the done confirmation is still shown: %q", got.View())
 	}
 }
 
-func TestModel_AC7_終端のチケットの行でmとaを押すと拒否する(t *testing.T) {
-	for _, progress := range []string{"merged", "excluded"} {
-		for _, key := range []rune{'m', 'a'} {
-			cell := implementingTicketRow("123", "default")
-			cell.Status, cell.Finished = progress, true
-			model := NewModel([]query.TicketView{cell})
-			model.MarkMerged = func(name string) error {
-				t.Fatalf("mark merged was called for %q", name)
-				return nil
-			}
-			model.MarkAbandoned = model.MarkMerged
-			got, cmd := pressKey(t, model, key)
-			want := "cell 123 is already " + progress + " and cannot be changed"
-			if cmd != nil || got.AwaitingProgress != "" || got.Error != want {
-				t.Fatalf("%s/%c: error = %q, awaiting = %q", progress, key, got.Error, got.AwaitingProgress)
-			}
+func TestModelはチケットのないCellの行でmとaを押すと拒否する(t *testing.T) {
+	for _, key := range []rune{'m', 'a'} {
+		forked := query.TicketView{Cell: startedTicketRow("fork-1", "default").Cell}
+		model := NewModel([]query.TicketView{forked})
+		model.MarkDone = func(issue string) error {
+			t.Fatalf("done was called for %q", issue)
+			return nil
 		}
-	}
-}
+		model.Abandon = model.MarkDone
 
-func TestModelはGoRootをmerge済みにも中止にもできない(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "default")})
-	model.Focus = FocusExit
-	for key, want := range map[rune]string{'m': "go root cannot be marked merged", 'a': "go root cannot be marked excluded"} {
 		got, cmd := pressKey(t, model, key)
-		if cmd != nil || got.AwaitingProgress != "" || got.Error != want {
-			t.Fatalf("%c: error = %q, awaiting = %q", key, got.Error, got.AwaitingProgress)
+
+		if cmd != nil || got.AwaitingTicketAction != "" || got.Error != "cell fork-1 has no ticket" {
+			t.Fatalf("%c: error = %q, awaiting = %q", key, got.Error, got.AwaitingTicketAction)
 		}
 	}
 }
 
-func TestModelは進み具合キーの失敗をエラー欄に出し表示を変えない(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "default")})
-	model.MarkMerged = func(string) error { return errors.New("cell cannot move from merged to merged") }
+func TestModelはGoRootをdoneにも中止にもできない(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("123", "default")})
+	model.Focus = FocusExit
+	for key, want := range map[rune]string{'m': "go root has no ticket to done", 'a': "go root has no ticket to abandon"} {
+		got, cmd := pressKey(t, model, key)
+		if cmd != nil || got.AwaitingTicketAction != "" || got.Error != want {
+			t.Fatalf("%c: error = %q, awaiting = %q", key, got.Error, got.AwaitingTicketAction)
+		}
+	}
+}
+
+func TestModelはチケット操作の失敗をエラー欄に出し一覧を変えない(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("123", "default")})
+	model.MarkDone = func(string) error { return errors.New("remove worktree") }
 	got, _ := pressKey(t, model, 'm')
 	got, cmd := pressKey(t, got, 'm')
 	updated, _ := got.Update(cmd())
 	got = updated.(Model)
-	if got.Error != "cell cannot move from merged to merged" || got.Tickets[0].Status != "implementing" {
+	if got.Error != "remove worktree" || len(got.Tickets) != 1 {
 		t.Fatalf("error = %q, cells = %#v", got.Error, got.Tickets)
 	}
 }
 
-func TestModelは進み具合キーのHandlerがなければエラーにする(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "default")})
+func TestModelはチケット操作のHandlerがなければエラーにする(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("123", "default")})
 	got, _ := pressKey(t, model, 'a')
 	got, cmd := pressKey(t, got, 'a')
 	updated, _ := got.Update(cmd())
-	if got := updated.(Model); got.Error != "mark excluded handler is not configured" || got.Tickets[0].Status != "implementing" {
+	if got := updated.(Model); got.Error != "abandon handler is not configured" || len(got.Tickets) != 1 {
 		t.Fatalf("model = %#v", got)
 	}
 }
 
-func TestModelは進み具合キーが成功すると読み直した一覧の進み具合と終端を表示する(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "default"), implementingTicketRow("456", "webapp")})
-	model.Selected = 1
-	model.MarkMerged = func(string) error { return nil }
-	reloaded := implementingTicketRow("456", "webapp")
-	reloaded.Status, reloaded.Finished = "merged", true
-	model.Reload = func() ([]query.TicketView, error) {
-		return []query.TicketView{implementingTicketRow("123", "default"), reloaded}, nil
-	}
-	got, _ := pressKey(t, model, 'm')
-	got, cmd := pressKey(t, got, 'm')
-
-	updated, _ := got.Update(cmd())
-
-	got = updated.(Model)
-	if got.Tickets[1].Status != "merged" || !got.Tickets[1].Finished || got.Tickets[0].Status != "implementing" || got.Tickets[0].Finished {
-		t.Fatalf("cells = %#v", got.Tickets)
-	}
-}
-
-func TestModelは進み具合キーの後の読み直しに失敗するとエラー欄に出す(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "default")})
-	model.MarkMerged = func(string) error { return nil }
+func TestModelはチケット操作の後の読み直しに失敗するとエラー欄に出す(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("123", "default")})
+	model.MarkDone = func(string) error { return nil }
 	model.Reload = func() ([]query.TicketView, error) { return nil, errors.New("load cells failed") }
 	got, _ := pressKey(t, model, 'm')
 	got, cmd := pressKey(t, got, 'm')
 
 	updated, _ := got.Update(cmd())
 
-	if got := updated.(Model); got.Error != "load cells failed" || got.Tickets[0].Status != "implementing" {
+	if got := updated.(Model); got.Error != "load cells failed" || len(got.Tickets) != 1 {
 		t.Fatalf("model = %#v", got)
 	}
 }
 
-func TestModelはEnterで進み具合を変えない(t *testing.T) {
-	model := NewModel([]query.TicketView{implementingTicketRow("123", "default")})
-	model.MarkMerged = func(name string) error {
-		t.Fatalf("mark merged was called for %q", name)
+func TestModelはEnterでチケットを操作しない(t *testing.T) {
+	model := NewModel([]query.TicketView{startedTicketRow("123", "default")})
+	model.MarkDone = func(issue string) error {
+		t.Fatalf("done was called for %q", issue)
 		return nil
 	}
 	next, cmd := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
-	if cmd != nil || next.(Model).Tickets[0].Status != "implementing" {
-		t.Fatalf("enter changed the progress: %#v", next)
+	if cmd != nil || len(next.(Model).Tickets) != 1 {
+		t.Fatalf("enter changed the tickets: %#v", next)
 	}
 }

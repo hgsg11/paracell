@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/plan"
 	"github.com/hgsg11/paracell/internal/domain/ticket"
 )
@@ -19,21 +20,22 @@ func addPlan(t *testing.T, plans *plan.Plans, ticketID string, modify ...string)
 	}
 }
 
-func TestSelectStartableTicketsServiceは実装待機で開始できるチケットをSequence順に返す(t *testing.T) {
+func TestSelectStartableTicketsService_AC1_CellGroupがなく開始できるチケットをSequence順に返す(t *testing.T) {
 	plans := plan.NewPlans()
 	addPlan(t, &plans, "running", "a.go")
 	addPlan(t, &plans, "blocked", "a.go")
 	addPlan(t, &plans, "second", "c.go")
 	addPlan(t, &plans, "first", "b.go")
 	tickets := []ticket.DevelopmentTicket{
-		{ID: "first", Issue: "4", Status: ticket.Waiting},
-		{ID: "second", Issue: "3", Status: ticket.Waiting},
-		{ID: "blocked", Issue: "2", Status: ticket.Waiting},
-		{ID: "running", Issue: "1", Status: ticket.Implementing},
-		{ID: "without-plan", Issue: "5", Status: ticket.Waiting},
+		{ID: "first", Issue: "4"},
+		{ID: "second", Issue: "3"},
+		{ID: "blocked", Issue: "2"},
+		{ID: "running", Issue: "1"},
+		{ID: "without-plan", Issue: "5"},
 	}
+	groups := []cell.CellGroup{newTicketGroup(t, "g1", "1", "running")}
 
-	startable := SelectStartableTicketsService(tickets, plans)
+	startable := SelectStartableTicketsService(tickets, groups, plans)
 
 	var ids []string
 	for _, t := range startable {

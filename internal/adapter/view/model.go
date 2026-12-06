@@ -36,11 +36,8 @@ const (
 	cellStatusPending = "pending"
 	cellStatusReady   = "ready"
 
-	ticketStatusWaiting      = "waiting"
-	ticketStatusImplementing = "implementing"
-	ticketStatusInReview     = "in_review"
-	ticketStatusMerged       = "merged"
-	ticketStatusExcluded     = "excluded"
+	ticketActionDone    = "done"
+	ticketActionAbandon = "abandon"
 )
 
 // Result reports the action that ended the view and the name of the Cell it acted on.
@@ -63,8 +60,8 @@ type Model struct {
 	StatusFrame          int
 	Quitting             bool
 	AwaitingDelete       bool
-	AwaitingProgress     string
-	AwaitingProgressCell string
+	AwaitingTicketAction string
+	AwaitingTicketIssue  string
 	AwaitingFork         bool
 	ForksInProgress      int
 	IssueInputActive     bool
@@ -78,8 +75,8 @@ type Model struct {
 	Enter                func(cellName string) tea.Cmd
 	Fork                 func(issue string, template string) tea.Cmd
 	Delete               func(cellName string) error
-	MarkMerged           func(cellName string) error
-	MarkAbandoned        func(cellName string) error
+	MarkDone             func(issue string) error
+	Abandon              func(issue string) error
 	Reload               func() ([]query.TicketView, error)
 	Logger               *logging.Logger
 }
@@ -178,11 +175,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 		}
-		if m.AwaitingProgress != "" {
-			progress, name := m.AwaitingProgress, m.AwaitingProgressCell
-			m.AwaitingProgress, m.AwaitingProgressCell = "", ""
-			if key == progressKey(progress) {
-				return m, m.markProgressCmd(name, progress)
+		if m.AwaitingTicketAction != "" {
+			action, issue := m.AwaitingTicketAction, m.AwaitingTicketIssue
+			m.AwaitingTicketAction, m.AwaitingTicketIssue = "", ""
+			if key == ticketActionKey(action) {
+				return m, m.ticketActionCmd(issue, action)
 			}
 		}
 		switch key {
@@ -239,27 +236,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 		case "m", "a":
-			progress := ticketStatusMerged
+			action := ticketActionDone
 			if key == "a" {
-				progress = ticketStatusExcluded
+				action = ticketActionAbandon
 			}
 			if m.Focus == FocusExit {
-				m.setError("go root cannot be marked " + progress)
+				m.setError("go root has no ticket to " + action)
 				return m, nil
 			}
 			if m.Focus != FocusCells {
 				return m, nil
 			}
-			selected, err := m.selectedCellRow()
+			selected, err := m.selectedTicketRow()
 			if err != nil {
 				m.setError(err.Error())
 				return m, nil
 			}
-			if selected.Finished {
-				m.setError(fmt.Sprintf("cell %s is already %s and cannot be changed", selected.Cell.Name, selected.Status))
-				return m, nil
-			}
-			m.AwaitingProgress, m.AwaitingProgressCell = progress, selected.Cell.Name
+			m.AwaitingTicketAction, m.AwaitingTicketIssue = action, selected.Issue
 			return m, nil
 		case " ":
 			if m.Focus == FocusExit {
@@ -310,7 +303,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.Result = Result{Action: ActionDelete, Cell: msg.name}
 		return m, nil
-	case markProgressResultMsg:
+	case ticketActionResultMsg:
 		if msg.err != nil {
 			m.setError(msg.err.Error())
 			return m, nil
@@ -393,21 +386,32 @@ func (m Model) selectedCellRow() (query.TicketView, error) {
 	return selected, nil
 }
 
-func (m Model) markProgressCmd(name string, progress string) tea.Cmd {
-	change, handlerName := m.MarkMerged, "mark merged"
-	if progress == ticketStatusExcluded {
-		change, handlerName = m.MarkAbandoned, "mark excluded"
+func (m Model) selectedTicketRow() (query.TicketView, error) {
+	if m.Selected < 0 || m.Selected >= len(m.Tickets) {
+		return query.TicketView{}, errors.New("no tickets available")
+	}
+	selected := m.Tickets[m.Selected]
+	if !selected.HasTicket() {
+		return query.TicketView{}, fmt.Errorf("cell %s has no ticket", selected.Cell.Name)
+	}
+	return selected, nil
+}
+
+func (m Model) ticketActionCmd(issue string, action string) tea.Cmd {
+	change := m.MarkDone
+	if action == ticketActionAbandon {
+		change = m.Abandon
 	}
 	return func() tea.Msg {
 		if change == nil {
-			return markProgressResultMsg{err: errors.New(handlerName + " handler is not configured")}
+			return ticketActionResultMsg{err: errors.New(action + " handler is not configured")}
 		}
-		return markProgressResultMsg{err: change(name)}
+		return ticketActionResultMsg{err: change(issue)}
 	}
 }
 
-func progressKey(progress string) string {
-	if progress == ticketStatusExcluded {
+func ticketActionKey(action string) string {
+	if action == ticketActionAbandon {
 		return "a"
 	}
 	return "m"
@@ -415,22 +419,13 @@ func progressKey(progress string) string {
 
 func renderTicketStatus(row query.TicketView) string {
 	label := "-"
-	switch row.Status {
-	case ticketStatusWaiting:
+	if row.HasTicket() && !row.IsStarted() {
 		label = "ready"
 		if len(row.BlockedBy) > 0 {
 			label = "wait " + strings.Join(row.BlockedBy, ",")
 		}
-	case ticketStatusImplementing:
-		label = "impl"
-	case ticketStatusInReview:
-		label = "review"
-	case ticketStatusMerged:
-		label = "merged"
-	case ticketStatusExcluded:
-		label = "exclude"
 	}
-	return padded(label, lipgloss.Width("exclude"))
+	return padded(label, lipgloss.Width("ready"))
 }
 
 func (m Model) cellIndex(name string) int {
@@ -550,7 +545,7 @@ func renderTicketsPane(m Model, width int, height int) []string {
 	} else {
 		labelWidth, templateWidth := ticketWidths(m.Tickets)
 		for _, row := range m.Tickets {
-			lines = append(lines, fmt.Sprintf("%s %s  %s  %s  %s%s", currentCellMarker(row, m.CurrentCell), padded(ellipsize(ticketLabel(row), maxIssueDisplayWidth), labelWidth), padded(ellipsize(ticketTemplate(row), maxTemplateDisplayWidth), templateWidth), renderTicketStatus(row), renderCellStatus(row.Cell, m.StatusFrame), renderCellReview(row.Cell)))
+			lines = append(lines, fmt.Sprintf("%s %s  %s  %s  %s", currentCellMarker(row, m.CurrentCell), padded(ellipsize(ticketLabel(row), maxIssueDisplayWidth), labelWidth), padded(ellipsize(ticketTemplate(row), maxTemplateDisplayWidth), templateWidth), renderTicketStatus(row), renderCellStatus(row.Cell, m.StatusFrame)))
 		}
 	}
 	selected := m.Selected
@@ -674,17 +669,6 @@ func renderCellStatus(cell *query.CellView, frame int) string {
 	}
 }
 
-func renderCellReview(cell *query.CellView) string {
-	if cell == nil || len(cell.PullRequests) == 0 {
-		return ""
-	}
-	marker := ""
-	if cell.NeedsDecision {
-		marker = "!"
-	}
-	return " " + marker + "#" + strings.Join(cell.PullRequests, ",#")
-}
-
 func renderSelectedLine(value string) string {
 	return "\x1b[7m" + value + "\x1b[0m"
 }
@@ -693,13 +677,8 @@ func renderIssueInputLine(m Model) string {
 	if m.IssueInputActive {
 		return "issue: " + m.IssueInput
 	}
-	if m.AwaitingProgress != "" {
-		return fmt.Sprintf("mark %s %s? press %s again (cannot be undone)", m.AwaitingProgressCell, m.AwaitingProgress, progressKey(m.AwaitingProgress))
-	}
-	if m.Focus == FocusCells && m.Selected >= 0 && m.Selected < len(m.Tickets) {
-		if cell := m.Tickets[m.Selected].Cell; cell != nil && cell.NeedsDecision {
-			return fmt.Sprintf("! %s: PRs are partly merged and partly closed; choose merged or abandon", cell.Name)
-		}
+	if m.AwaitingTicketAction != "" {
+		return fmt.Sprintf("%s %s? press %s again (cannot be undone)", m.AwaitingTicketAction, m.AwaitingTicketIssue, ticketActionKey(m.AwaitingTicketAction))
 	}
 	return ""
 }
@@ -1024,7 +1003,7 @@ type deleteResultMsg struct {
 	err  error
 }
 
-type markProgressResultMsg struct {
+type ticketActionResultMsg struct {
 	err error
 }
 
