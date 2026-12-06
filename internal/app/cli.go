@@ -78,7 +78,6 @@ var (
 	}
 )
 
-// newForkCellUseCase builds the fork use case that paracell sync starts queued Cells with.
 func newForkCellUseCase(cfg usecase.ConfigPort, cells usecase.CellPort, factory provider.Factory, root string) usecase.ForkCellUseCase {
 	return usecase.ForkCellUseCase{
 		Config:           cfg,
@@ -120,7 +119,7 @@ const (
 	CommandQueue   CommandKind = "queue"
 	CommandPlanned CommandKind = "planned"
 	CommandDequeue CommandKind = "dequeue"
-	CommandSync    CommandKind = "sync"
+	CommandStart   CommandKind = "start"
 	CommandDone    CommandKind = "done"
 	CommandAbandon CommandKind = "abandon"
 	CommandRoot    CommandKind = "root"
@@ -130,7 +129,7 @@ const (
 	CommandHelp    CommandKind = "help"
 )
 
-const usage = "usage: paracell [init|fork|queue|planned|dequeue|sync|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
+const usage = "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
 
 const (
 	forkUsage  = "usage: paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>]"
@@ -233,11 +232,11 @@ func ParseCommand(args []string) (Command, error) {
 			return Command{}, errors.New("usage: paracell dequeue <issue>")
 		}
 		return Command{Kind: CommandDequeue, Issue: args[1]}, nil
-	case "sync":
-		if len(args) != 1 {
-			return Command{}, errors.New("usage: paracell sync")
+	case "start":
+		if len(args) != 2 || args[1] == "" {
+			return Command{}, errors.New("usage: paracell start <issue>")
 		}
-		return Command{Kind: CommandSync}, nil
+		return Command{Kind: CommandStart, Issue: args[1]}, nil
 	case "clean":
 		if len(args) != 2 && !(len(args) == 3 && args[2] == "--force") {
 			return Command{}, errors.New("usage: paracell clean <cell> [--force]")
@@ -399,14 +398,17 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 	case CommandDequeue:
 		uc := usecase.DequeueCellUseCase{Cells: cellsAdapter}
 		return uc.Execute(ctx, usecase.DequeueCellInput{Issue: cmd.Issue})
-	case CommandSync:
+	case CommandStart:
 		factory := provider.NewFactory(runner, workdir)
-		uc := usecase.SyncCellsUseCase{
+		uc := usecase.StartTicketUseCase{
 			Cells: cellsAdapter,
 			Fork:  newForkCellUseCase(configAdapter, cellsAdapter, factory, workdir),
 		}
-		result, err := uc.Execute(ctx)
-		return errors.Join(writeCLIOutput(logger, output.FormatSyncResult(syncResult(result))), err)
+		result, err := uc.Execute(ctx, usecase.StartTicketInput{Issue: cmd.Issue})
+		if err != nil {
+			return err
+		}
+		return writeCLIOutput(logger, output.FormatStartResult(cmd.Issue, result.Started))
 	case CommandPending:
 		cellName, err := currentCell(invocationWorkdir)
 		if err != nil {
@@ -491,17 +493,6 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 	default:
 		return fmt.Errorf("unsupported command %q", cmd.Kind)
 	}
-}
-
-func syncResult(result usecase.SyncCellsOutput) output.SyncResult {
-	var formatted output.SyncResult
-	for _, started := range result.Started {
-		formatted.Started = append(formatted.Started, started.Issue)
-	}
-	for _, failure := range result.Failed {
-		formatted.Failed = append(formatted.Failed, output.FailedStart{Issue: failure.Ticket.Issue, Reason: failure.Err.Error()})
-	}
-	return formatted
 }
 
 func formatVersion() string {

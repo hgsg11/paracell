@@ -115,13 +115,13 @@ func TestRun_AC5_Lsで2_0_0のstateを移行して一覧し待っているチケ
 	}
 }
 
-func TestRun_AC5_Syncで2_0_0のstateのマージ済みのチケットを消し待っていたチケットを開始しCellは残す(t *testing.T) {
+func TestRun_AC5_Startで2_0_0のstateのマージ済みのチケットを消し待っていたチケットを開始しCellは残す(t *testing.T) {
 	dir, store := newLegacyStateProjectWithRecord(t, "merged", legacyMembersAppCellRecord)
 
-	output, err := captureStdout(func() error { return Run(context.Background(), []string{"sync"}, dir) })
+	output, err := captureStdout(func() error { return Run(context.Background(), []string{"start", "124"}, dir) })
 
 	if err != nil || output != "started 124\n" {
-		t.Fatalf("sync output = %q, err = %v", output, err)
+		t.Fatalf("start output = %q, err = %v", output, err)
 	}
 	set, err := store.LoadCells(context.Background())
 	if err != nil || len(set.Tickets) != 1 || set.Tickets[0].Issue != "124" || len(set.Plans.Items) != 1 {
@@ -132,13 +132,13 @@ func TestRun_AC5_Syncで2_0_0のstateのマージ済みのチケットを消し�
 	}
 }
 
-func TestRun_AC5_Syncで2_0_0のstateの実装中のチケットを残し後続を待たせる(t *testing.T) {
+func TestRun_AC5_Startで2_0_0のstateの実装中のチケットを残し後続を待たせる(t *testing.T) {
 	dir, store := newLegacyStateProject(t, "implementing")
 
-	output, err := captureStdout(func() error { return Run(context.Background(), []string{"sync"}, dir) })
+	output, err := captureStdout(func() error { return Run(context.Background(), []string{"start", "124"}, dir) })
 
-	if err != nil || output != "nothing to sync\n" {
-		t.Fatalf("sync output = %q, err = %v", output, err)
+	if err == nil || !strings.Contains(err.Error(), "waits for issues 123") || output != "" {
+		t.Fatalf("start output = %q, err = %v", output, err)
 	}
 	set, err := store.LoadCells(context.Background())
 	if err != nil || len(set.Tickets) != 2 || len(set.Groups) != 1 || len(set.QueueEntries) != 2 {
@@ -146,16 +146,16 @@ func TestRun_AC5_Syncで2_0_0のstateの実装中のチケットを残し後続�
 	}
 }
 
-func TestRun_AC5_Syncで2_0_0のstateの実装中のチケットのCellを片付けたあともう一度開始する(t *testing.T) {
+func TestRun_AC5_Startで2_0_0のstateの実装中のチケットのCellを片付けたあともう一度開始する(t *testing.T) {
 	dir, store := newLegacyStateProject(t, "implementing")
 	if err := Run(context.Background(), []string{"clean", "123"}, dir); err != nil {
 		t.Fatalf("clean error = %v", err)
 	}
 
-	output, err := captureStdout(func() error { return Run(context.Background(), []string{"sync"}, dir) })
+	output, err := captureStdout(func() error { return Run(context.Background(), []string{"start", "123"}, dir) })
 
 	if err != nil || output != "started 123\n" {
-		t.Fatalf("sync output = %q, err = %v", output, err)
+		t.Fatalf("start output = %q, err = %v", output, err)
 	}
 	set, err := store.LoadCells(context.Background())
 	if err != nil || len(set.Groups) != 1 || set.Groups[0].Issue() != "123" || set.Groups[0].Template() != "default" {

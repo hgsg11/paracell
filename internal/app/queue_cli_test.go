@@ -39,7 +39,7 @@ func TestQueueコマンドはタイトルを必須にしfork系のオプショ�
 	}
 }
 
-func TestPlannedとDequeueとSyncコマンドを解析できる(t *testing.T) {
+func TestPlannedとDequeueとStartコマンドを解析できる(t *testing.T) {
 	planned, err := ParseCommand([]string{"planned"})
 	if err != nil || planned.Kind != CommandPlanned || planned.PathPrefix != "" {
 		t.Fatalf("planned = %#v, %v", planned, err)
@@ -52,11 +52,11 @@ func TestPlannedとDequeueとSyncコマンドを解析できる(t *testing.T) {
 	if err != nil || dequeue.Kind != CommandDequeue || dequeue.Issue != "173" {
 		t.Fatalf("dequeue = %#v, %v", dequeue, err)
 	}
-	sync, err := ParseCommand([]string{"sync"})
-	if err != nil || sync.Kind != CommandSync {
-		t.Fatalf("sync = %#v, %v", sync, err)
+	start, err := ParseCommand([]string{"start", "174"})
+	if err != nil || start.Kind != CommandStart || start.Issue != "174" {
+		t.Fatalf("start = %#v, %v", start, err)
 	}
-	for _, args := range [][]string{{"planned", "a", "b"}, {"dequeue"}, {"dequeue", ""}, {"dequeue", "1", "2"}, {"sync", "now"}} {
+	for _, args := range [][]string{{"planned", "a", "b"}, {"dequeue"}, {"dequeue", ""}, {"dequeue", "1", "2"}, {"start"}, {"start", ""}, {"start", "1", "2"}, {"sync"}} {
 		if _, err := ParseCommand(args); err == nil {
 			t.Fatalf("ParseCommand(%v) accepted", args)
 		}
@@ -121,7 +121,7 @@ func TestRunはQueueで待ちを作りPlannedとLsでタイトルと待つ相手
 	planned, plannedErr := captureStdout(func() error { return Run(context.Background(), []string{"planned", "b"}, project.dir) })
 	list, listErr := captureStdout(func() error { return Run(context.Background(), []string{"ls"}, project.dir) })
 
-	if readyOutput != "ready 1 (paracell sync starts it)\n" || waitingOutput != "waiting 2 for 1\n" {
+	if readyOutput != "ready 1 (paracell start 1 starts it)\n" || waitingOutput != "waiting 2 for 1\n" {
 		t.Fatalf("queue outputs = %q, %q", readyOutput, waitingOutput)
 	}
 	if _, err := os.Stat(filepath.Join(project.dir, ".paracell", "plans", "2.paths")); err != nil {
@@ -143,7 +143,7 @@ func TestRunはDequeueで開始前のチケットを消し開始済みのチケ�
 
 	runningErr := Run(context.Background(), []string{"dequeue", "1"}, project.dir)
 	waitingErr := Run(context.Background(), []string{"dequeue", "2"}, project.dir)
-	syncOutput, syncErr := captureStdout(func() error { return Run(context.Background(), []string{"sync"}, project.dir) })
+	startOutput, startErr := captureStdout(func() error { return Run(context.Background(), []string{"start", "1"}, project.dir) })
 
 	if runningErr == nil || !strings.Contains(runningErr.Error(), "paracell done") {
 		t.Fatalf("dequeue running error = %v", runningErr)
@@ -155,8 +155,8 @@ func TestRunはDequeueで開始前のチケットを消し開始済みのチケ�
 	if err != nil || len(set.QueueEntries) != 0 || len(set.Plans.Items) != 1 || len(set.Groups) != 1 || len(set.Tickets) != 1 || set.Tickets[0].Issue != "1" {
 		t.Fatalf("set = %#v, %v", set, err)
 	}
-	if syncErr != nil || syncOutput != "nothing to sync\n" {
-		t.Fatalf("sync output = %q, err = %v", syncOutput, syncErr)
+	if startErr != nil || startOutput != "already started 1\n" {
+		t.Fatalf("start output = %q, err = %v", startOutput, startErr)
 	}
 }
 
@@ -193,7 +193,7 @@ func TestRunはAbandon_AC4_で依存している後続があれば拒否しissue
 	}
 }
 
-func TestRunはDone_AC2_でCellとチケットとPlanを消し次のSyncで待っていたチケットを開始する(t *testing.T) {
+func TestRunはDone_AC2_でCellとチケットとPlanを消し待っていたチケットをStartで開始する(t *testing.T) {
 	project := newQueueCLIProject(t)
 	useSucceedingCommands(t, "tmux", "git")
 	project.queue(t, "1", "first", "modify a.go\n")
@@ -201,10 +201,10 @@ func TestRunはDone_AC2_でCellとチケットとPlanを消し次のSyncで待�
 	project.queue(t, "2", "second", "modify a.go\n")
 
 	doneErr := Run(context.Background(), []string{"done", "1"}, project.dir)
-	syncOutput, syncErr := captureStdout(func() error { return Run(context.Background(), []string{"sync"}, project.dir) })
+	startOutput, startErr := captureStdout(func() error { return Run(context.Background(), []string{"start", "2"}, project.dir) })
 
-	if doneErr != nil || syncErr != nil || syncOutput != "started 2\n" {
-		t.Fatalf("done = %v, sync = %q, %v", doneErr, syncOutput, syncErr)
+	if doneErr != nil || startErr != nil || startOutput != "started 2\n" {
+		t.Fatalf("done = %v, start = %q, %v", doneErr, startOutput, startErr)
 	}
 	set, err := project.store.LoadCells(context.Background())
 	if err != nil || len(set.Tickets) != 1 || set.Tickets[0].Issue != "2" || len(set.Plans.Items) != 1 || len(set.Groups) != 1 || set.Groups[0].Issue() != "2" {

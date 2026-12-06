@@ -75,7 +75,7 @@ paracell は、開発の 3 つのループのうち内側のループだけを�
 
 ### キュー: 同じファイルを触る Cell を順番に動かす
 
-並べて動かす Cell どうしが同じファイルを変えると、あとで git のコンフリクトになります。`paracell queue` は、`.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読み、開発チケット、そのチケットの Plan（変更予定のパスと順番）、Queue entry（Cell を作るときの template・prefix・command）を一度に登録します。どれかが弾かれたら何も残しません。Cell を作る（fork する）のは `paracell sync` だけで、前にある Plan とぶつからないチケットの Cell を作り、ぶつかるチケットは先行するチケットが `done` / `abandon` / `dequeue` されて Plan が外れるまで待たせます。
+並べて動かす Cell どうしが同じファイルを変えると、あとで git のコンフリクトになります。`paracell queue` は、`.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読み、開発チケット、そのチケットの Plan（変更予定のパスと順番）、Queue entry（Cell を作るときの template・prefix・command）を一度に登録します。どれかが弾かれたら何も残しません。キューのチケットの Cell を作る（fork する）のは `paracell start <issue>` だけです。どのチケットをいつ始めるかは呼ぶ側（人や外側のループ）が決め、paracell は前にある Plan とぶつかるチケットの開始を拒否します。ぶつかるチケットは、先行するチケットが `done` / `abandon` / `dequeue` されて Plan が外れるまで開始できません。
 
 宣言ファイルは 1 行に 1 パスで、種類（`modify` / `create`）とパスを空白で区切って書きます。空行と `#` で始まる行は無視します。
 
@@ -90,14 +90,15 @@ create internal/app/queue.go
 
 ```sh
 paracell queue 201 --title "CLI の出力を直す" --template self
-# => ready 201 (paracell sync starts it)
+# => ready 201 (paracell start 201 starts it)
 # 201 と internal/app/cli.go が重なるので待つ
 paracell queue 202 --title "queue コマンドを足す" --template self
 # => waiting 202 for 201
-paracell sync                   # 201 の Cell を作り、Queue entry を消す
+paracell start 201              # 201 の Cell を作る
+paracell start 202              # => error: issue 202 cannot start yet: it waits for issues 201
 paracell planned internal/      # 登録されているチケットの Plan が宣言しているパスを引く
 paracell done 201               # 201 の Cell を片付け、チケットを消し、Plan を外す
-paracell sync                   # 202 を開始する
+paracell start 202              # 202 を開始する
 ```
 
 | ルール | 内容 |
@@ -108,25 +109,26 @@ paracell sync                   # 202 を開始する
 | modify の検証 | ディスクにある、または前の Plan が create と宣言している。どちらでもなければエラー |
 | create の検証 | ディスクにも、ほかの Plan の create にもない。あればエラー |
 | 検証のタイミング | キューに入れる時だけ。違反はまとめて 1 つのエラーで返す。存在しない template・prefix、空のタイトル、同じ issue のチケットや Cell もここでエラーになる |
-| 開始 | `paracell sync` が、Cell がなく前にぶつかる Plan が残っていないチケットを入れた順に開始する。Queue entry の設定で Cell を作り、Queue entry を消す。先行するチケットを `done` / `abandon`（TUI の `m` `m` / `a` `a` も）するとその Plan が外れ、次の `sync` で後ろが開始される |
+| 開始 | `paracell start <issue>` が、前にぶつかる Plan が残っていなければ Queue entry の設定で Cell を作る。残っていれば開始せず、待っている相手の issue を示してエラーにする。Queue entry はチケットを消すまで残る。先行するチケットを `done` / `abandon`（TUI の `m` `m` / `a` `a` も）するとその Plan が外れ、後ろを `start` で開始できる |
 | 取り消し | 開始前のチケットは `paracell dequeue <issue>`、開始済みのチケットは `paracell abandon <issue>` で消せる。自分の create したファイルを後ろの Plan が modify していると、`dequeue` / `abandon` は拒否して依存している issue を表示する（`done` は外せる。作ったファイルはディスクにあるため） |
 | 対象外 | `fork` で直接作った Cell はチケットを持たず、キューの判定に入らない。`fork` の動きは変わらない |
 
-- 開始の fork が途中で失敗した Cell は `failed` で残り、チケットは開始済みのまま後ろを待たせます。`paracell abandon` と `paracell clean` をしてから入れ直してください。Cell を作る前に失敗したチケットは開始前のまま残り、次の `sync` がやり直します
+- 開始の fork が途中で失敗した Cell は `failed` で残り、チケットは開始済みのまま後ろを待たせます。`paracell abandon` と `paracell clean` をしてから入れ直してください。Cell を作る前に失敗したチケットは開始前のまま残り、もう一度 `start` するとやり直します
 - 宣言を直すときは宣言ファイルを直し、`dequeue` して入れ直します
 - `paracell ls` と TUI は、待ちのチケットのタイトルと待っている相手も表示します
 - 2.0.0 の `.paracell/state.db` は開いたときに移行します。`merged` / `excluded` のチケットは消して Plan と Queue entry を外し、チケットのステータス列と Review のテーブルを消します。その Cell はチケットのない Cell として残るので、`paracell clean` で片付けてください
 
-#### `paracell sync`
+#### `paracell start <issue>`
 
-`paracell sync` は、キューのチケットを開始する（fork する）唯一のコマンドです。手元で使うときは、`queue` や `done` / `abandon` / `dequeue` の後に人が実行してください（外側のループから定期実行する使い方も想定しています）。
+`paracell start <issue>` は、キューのチケットを開始する（fork する）唯一のコマンドです。どのチケットをいつ始めるかは呼ぶ側が決めます。
 
-1. Cell がなく、前にぶつかる Plan のないチケットを、入れた順に開始する（Cell を作り、Queue entry を消す）
-2. 結果を 1 行ずつ出す: `started <issue>`、`failed <issue>: <理由>`（何もなければ `nothing to sync`）
+1. 前にぶつかる Plan が残っていなければ、Queue entry の設定で Cell を作り、`started <issue>` を出す
+2. 残っていれば開始せず、待っている相手の issue を示してエラーにする（`issue <issue> cannot start yet: it waits for issues <issue>, ...`）
 
-- `sync` は PR を見ず、Cell を片付けません。片付けは `done` か `clean` で行います
-- 何度実行しても同じ結果になります
-- 1 つのチケットの開始が失敗しても、ほかのチケットの開始は続け、失敗は出力とエラーで報告します
+- 開始済み（Cell がある）のチケットには何もせず `already started <issue>` を出して成功する。リトライしても安全です
+- キューにないチケットはエラーになります
+- Cell を `clean` したチケットは、もう一度 `start` すると開始し直します
+- PR は見ず、Cell を片付けません。片付けは `done` か `clean` で行います
 
 ## インストール
 
@@ -324,7 +326,7 @@ Paracellが作成するDocker resource名は、networkが`paracell-<project>-<ce
 - issue 番号入力後 `enter`: fork
 - `q`: 閉じる
 
-ラベルはチケットのタイトル（長いものは省略する。チケットのない Cell は Cell 名）です。開始前のチケットは、ぶつかる Plan がなければ `ready`、あれば `wait <待っている相手>` を表示し、開始済みのチケットとチケットのない Cell は `-` を表示します。PR の番号や進み具合は表示しません。チケットのない Cell で `m` や `a` を押すとエラーを表示します。`m` `m` / `a` `a` で Plan が外れると、待っていたチケットは次の `paracell sync` が開始します。
+ラベルはチケットのタイトル（長いものは省略する。チケットのない Cell は Cell 名）です。開始前のチケットは、ぶつかる Plan がなければ `ready`、あれば `wait <待っている相手>` を表示し、開始済みのチケットとチケットのない Cell は `-` を表示します。PR の番号や進み具合は表示しません。チケットのない Cell で `m` や `a` を押すとエラーを表示します。`m` `m` / `a` `a` で Plan が外れると、待っていたチケットを `paracell start` で開始できます。
 
 キューで待っているチケットは、cell 一覧の下に `<タイトル>  wait <待っている相手>` と表示します（選択はできません）。
 
@@ -393,7 +395,7 @@ paracell fork <issue> --template <template> [--prefix <prefix>] [--command <comm
 paracell queue <issue> --title <title> --template <template> [--prefix <prefix>] [--command <command>]
 paracell planned [prefix]
 paracell dequeue <issue>
-paracell sync
+paracell start <issue>
 paracell view
 paracell ls
 paracell clean <cell> [--force]
@@ -408,11 +410,11 @@ paracell --version
 
 - `init`: `paracell.yaml`（なければ）と `.paracell/state.db` を用意し、`.claude/settings.json` に Claude Code の `pending` / `ready` hook を入れる（既存の内容は残し、あれば足さない）
 - `fork`: issue 用の cell を作る。`--command` で template に渡す初期命令を指定できる。option の順序は任意。開発チケットは作らない
-- `queue`: `.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読み、開発チケット・Plan・Queue entry を一度に登録する（開始はしない）。`--title` に issue のタイトルを渡す（必須）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell sync starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。そのほかの option は fork と同じ。宣言はコマンドの引数では渡せず、宣言ファイルからだけ読む
+- `queue`: `.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読み、開発チケット・Plan・Queue entry を一度に登録する（開始はしない）。`--title` に issue のタイトルを渡す（必須）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell start <issue> starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。そのほかの option は fork と同じ。宣言はコマンドの引数では渡せず、宣言ファイルからだけ読む
 - `planned`: 登録されているチケットの Plan が宣言しているパスを `KIND`・`PATH`・`ISSUE`・`TITLE` で一覧する。`prefix` を渡すとパスの前方一致で絞り込む
 - `dequeue`: 開始前のチケットと Plan と Queue entry を消す。開始済みのチケットや、後ろの Plan が依存しているチケットにはエラーになる（依存している issue を表示する）。チケットがなければ何もせず成功する
-- `sync`: Cell がなくブロッカーのないチケットを開始する（[`paracell sync`](#paracell-sync)）。キューのチケットを開始するのはこのコマンドだけ。PR は見ず、片付けもしない
-- `done`: 指定した issue のチケットの Cell を `clean` と同じく片付け、チケットを消し、Plan を外す（待ちが解けたチケットは次の `sync` が開始する）。Cell の外から使う。チケットがなければ何もせず成功する。戻せない
+- `start`: 指定した issue のチケットを、前にぶつかる Plan がなければ開始する（[`paracell start <issue>`](#paracell-start-issue)）。キューのチケットを開始するのはこのコマンドだけ。開始済みなら何もせず成功する
+- `done`: 指定した issue のチケットの Cell を `clean` と同じく片付け、チケットを消し、Plan を外す（待ちが解けたチケットは `start` で開始できる）。Cell の外から使う。チケットがなければ何もせず成功する。戻せない
 - `abandon`: 指定した issue の開始済みのチケットを消し、Plan を外す。Cell は残すので、人が確認して `paracell clean` する。後ろの Plan が依存していると拒否して依存している issue を表示する。チケットがなければ何もせず成功する
 - `view`: TUI で cell を操作する
 - `ls`: cell一覧（ラベルはチケットのタイトルで、長いものは省略する。チケットのない cell は cell 名）と作成状態、work status を出す。failed cellでは失敗工程と直近errorも1行で表示する。キューで待っているチケットがあれば、続けて `WAITING`・`TITLE`・`BLOCKED_BY` の表を出す

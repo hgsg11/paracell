@@ -36,7 +36,7 @@ func TestFormatEnqueueResultはすぐ開始できるか待つ相手を出す(t *
 		blockedBy []string
 		want      string
 	}{
-		{nil, "ready 3 (paracell sync starts it)\n"},
+		{nil, "ready 3 (paracell start 3 starts it)\n"},
 		{[]string{"1", "2"}, "waiting 3 for 1, 2\n"},
 	} {
 		if got := FormatEnqueueResult("3", c.blockedBy); got != c.want {

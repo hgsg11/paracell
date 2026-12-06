@@ -7,7 +7,7 @@ description: "Queue an already approved development ticket into the Paracell que
 
 Use this skill outside a cell to register an approved development ticket with `paracell queue`, without a person in the loop. An unattended agent runs it, for example a resident agent that `claude -p` starts after a repository owner labels a ticket. The ticket was approved before this skill runs; its body is the single source of truth. Use the ticket provider available for the project; do not assume tickets are GitHub issues.
 
-The interactive `paracell` skill prepares tickets with a person and dispatches with `paracell fork`. This skill never talks to a person and only queues; `paracell sync`, run elsewhere, forks the entry.
+The interactive `paracell` skill prepares tickets with a person and dispatches with `paracell fork`. This skill never talks to a person and only queues; `paracell start`, run elsewhere, forks the entry.
 
 ## Apply the Gate First
 
@@ -18,7 +18,7 @@ The interactive `paracell` skill prepares tickets with a person and dispatches w
 
 - Ask a question or wait for a confirmation. When something is unclear, decide from the ticket and the code, or reject.
 - Edit files other than the declaration file `.paracell/plans/<ticket-id>.paths`, commit, or change `paracell.yaml`.
-- Run `paracell fork` or `paracell sync`.
+- Run `paracell fork` or `paracell start`.
 - Edit the ticket body. The only write to the ticket is the result comment in step 11.
 
 ## Steps
@@ -49,10 +49,10 @@ The interactive `paracell` skill prepares tickets with a person and dispatches w
 
    Use the same short instruction as the `paracell` skill, for example `Implement development ticket <ticket-id> as the single source of truth using the paracell-implement skill, verify its acceptance criteria, and create a PR referencing it with the provider's supported syntax.` Keep the requirements in the ticket, not in `--command`.
 
-   `queue` registers the development ticket, its plan, and its queue entry at once; when any of them is rejected, nothing is registered. On success it prints `ready <ticket-id> (paracell sync starts it)` or `waiting <ticket-id> for <ids>`.
+   `queue` registers the development ticket, its plan, and its queue entry at once; when any of them is rejected, nothing is registered. On success it prints `ready <ticket-id> (paracell start <ticket-id> starts it)` or `waiting <ticket-id> for <ids>`.
 10. **Retry once, only for classification.** When `queue` rejects the ticket only with `issue <id>: plan has invalid paths:` lines of the forms `modify "<path>": does not exist on disk and no earlier plan creates it` or `create "<path>": already exists on disk`, change the kind of each listed path in the declaration file to the other kind, then run `queue` once more. Do not retry any other error, including `create "<path>": already declared as create by ticket <ticket>`, an unknown template or prefix, a path format or declaration file format error, an empty title, or an open ticket or existing cell for the ticket.
 11. **Comment on the ticket** through the provider.
-    - Queued: the selected template and why, the prefix, the declared `modify` and `create` paths, and the `queue` output (starts on the next `paracell sync`, or which tickets it waits for).
+    - Queued: the selected template and why, the prefix, the declared `modify` and `create` paths, and the `queue` output (ready for `paracell start`, or which tickets it waits for).
     - Rejected: the error, and what a person should fix in the ticket (for example, name the files to change, or name a target that a template provides) before labeling it again.
 12. **End with the result line.** The very last line of your output is exactly one of the following, and appears nowhere else; the calling script relabels the ticket from it:
 

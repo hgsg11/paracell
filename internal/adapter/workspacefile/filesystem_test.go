@@ -90,7 +90,7 @@ func TestDeclaredPathsは読めない行をすべてファイルのパスと行�
 	if err == nil || modify != nil || create != nil {
 		t.Fatalf("DeclaredPaths = %#v, %#v, %v", modify, create, err)
 	}
-	for _, want := range []string{`.paracell/plans/1.paths:2: kind "rename"`, ".paracell/plans/1.paths:3: create has no path", "modify internal/usecase/sync_cells.go"} {
+	for _, want := range []string{`.paracell/plans/1.paths:2: kind "rename"`, ".paracell/plans/1.paths:3: create has no path", "modify internal/usecase/start_ticket.go"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("error %q does not contain %q", err, want)
 		}

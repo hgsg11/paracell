@@ -63,7 +63,7 @@ func (a FilesystemAdapter) DeclaredPaths(ctx context.Context, issue string) ([]s
 
 const declaredPathsFormat = "one declaration per line, the kind then the path:\n" +
 	"  # comment\n" +
-	"  modify internal/usecase/sync_cells.go\n" +
+	"  modify internal/usecase/start_ticket.go\n" +
 	"  create internal/domain/service/new_service.go"
 
 func parseDeclaredPaths(file string, content string) ([]string, []string, error) {

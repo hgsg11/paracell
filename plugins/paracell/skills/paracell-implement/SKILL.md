@@ -55,6 +55,6 @@ Paracell does not push, open PRs, or follow reviews; you deliver the work yourse
 5. Open the PR with `gh pr create --base <base> --head <branch> --title "<title>" --body-file <file>` run in the worktree (or the provider's tools for another provider). When a PR for the branch already exists, push to update it instead of opening another. Targets that share a source path share one worktree and branch, so they get one PR.
 6. Report the PR URL. When the user or the reviewer sends you back to address review comments, read them with `gh pr view <URL> --comments` and `gh api repos/{owner}/{repo}/pulls/{number}/comments`, fix following the coding rules of Workflow step 3, commit, and push again. Describe what you addressed in the commit messages.
 
-Do not merge the PR, and do not run `paracell done`, `paracell abandon`, `paracell dequeue`, `paracell clean`, or `paracell sync` from inside the cell; finishing the ticket and cleaning the cell happen outside the cell.
+Do not merge the PR, and do not run `paracell done`, `paracell abandon`, `paracell dequeue`, `paracell clean`, or `paracell start` from inside the cell; finishing the ticket and cleaning the cell happen outside the cell.
 
 Honor explicit requests for local changes only, no PR, or another delivery artifact. Do not automatically create another ticket or cell from inside the current cell.
