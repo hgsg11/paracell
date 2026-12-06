@@ -521,13 +521,18 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 			Cells:         cellsAdapter,
 			ReviewFactory: provider.NewFactory(quietRunner, workdir),
 			IDs:           id.RandomGenerator{},
-			Report: func(line string) {
+			Progress: output.ReviewProgress{Write: func(line string) {
 				_ = writeCLIOutput(logger, line+"\n")
-			},
+			}},
+			Sleep: sleepBetweenReviewPolls,
 		}
-		message, err := uc.Execute(ctx, input)
-		if err != nil || message == "" {
+		result, err := uc.Execute(ctx, input)
+		if err != nil {
 			return err
+		}
+		message := output.FormatReviewResult(result)
+		if message == "" {
+			return nil
 		}
 		return writeCLIOutput(logger, message+"\n")
 	case CommandMerge:

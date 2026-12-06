@@ -32,17 +32,17 @@ func NewGitHubAdapter(runner system.Runner, root string) GitHubAdapter {
 	return GitHubAdapter{Runner: runner, Root: root}
 }
 
-func (a GitHubAdapter) InspectSource(ctx context.Context, source cell.SourceResource) (usecase.SourceChanges, error) {
+func (a GitHubAdapter) InspectSource(ctx context.Context, source cell.SourceResource) (review.WorktreeChanges, error) {
 	worktree := a.worktreePath(source)
 	status, err := a.Runner.Output(ctx, "git", "-C", worktree, "status", "--porcelain")
 	if err != nil {
-		return usecase.SourceChanges{}, err
+		return review.WorktreeChanges{}, err
 	}
 	count, err := a.Runner.Output(ctx, "git", "-C", worktree, "rev-list", "--count", compareBase(source.Base)+"..HEAD")
 	if err != nil {
-		return usecase.SourceChanges{}, err
+		return review.WorktreeChanges{}, err
 	}
-	return usecase.SourceChanges{Uncommitted: strings.TrimSpace(status) != "", Committed: strings.TrimSpace(count) != "0"}, nil
+	return review.WorktreeChanges{WorktreePath: source.WorktreePath, Uncommitted: strings.TrimSpace(status) != "", Committed: strings.TrimSpace(count) != "0"}, nil
 }
 
 // Push sends the branch to origin. The branch belongs to the Cell, so a
@@ -79,7 +79,7 @@ func (a GitHubAdapter) PullRequest(ctx context.Context, source cell.SourceResour
 	if err != nil {
 		return usecase.PullRequestReport{}, err
 	}
-	output, err := gh.Output(ctx, "gh", "pr", "view", number, "--json", "state,reviews,comments")
+	output, err := gh.Output(ctx, "gh", "pr", "view", number, "--json", "state,reviews,comments,url")
 	if err != nil {
 		return usecase.PullRequestReport{}, err
 	}
@@ -167,6 +167,7 @@ func pullRequestNumber(output string) (string, error) {
 
 type ghPullRequest struct {
 	State   string `json:"state"`
+	URL     string `json:"url"`
 	Reviews []struct {
 		Author      ghAuthor   `json:"author"`
 		State       string     `json:"state"`
@@ -186,7 +187,7 @@ func parsePullRequest(output string) (usecase.PullRequestReport, error) {
 	if err := json.Unmarshal([]byte(output), &raw); err != nil {
 		return usecase.PullRequestReport{}, fmt.Errorf("parse gh pr view: %w", err)
 	}
-	var report usecase.PullRequestReport
+	report := usecase.PullRequestReport{URL: raw.URL}
 	switch raw.State {
 	case "OPEN":
 		report.Status.State = review.PullRequestOpen
@@ -210,17 +211,17 @@ func parsePullRequest(output string) (usecase.PullRequestReport, error) {
 		case "DISMISSED":
 			delete(standing, submitted.Author.Login)
 		}
-		verdict := usecase.VerdictCommented
+		verdict := review.VerdictCommented
 		switch submitted.State {
 		case "APPROVED":
-			verdict = usecase.VerdictApproved
+			verdict = review.VerdictApproved
 		case "CHANGES_REQUESTED":
-			verdict = usecase.VerdictChangesRequested
+			verdict = review.VerdictChangesRequested
 		}
-		report.Events = append(report.Events, usecase.ReviewEvent{Kind: usecase.ReviewEventReview, Verdict: verdict, At: *submitted.SubmittedAt})
+		report.Events = append(report.Events, review.Event{Kind: review.EventReview, Verdict: verdict, At: *submitted.SubmittedAt})
 	}
 	for _, comment := range raw.Comments {
-		report.Events = append(report.Events, usecase.ReviewEvent{Kind: usecase.ReviewEventComment, At: comment.CreatedAt})
+		report.Events = append(report.Events, review.Event{Kind: review.EventComment, At: comment.CreatedAt})
 	}
 	report.Status.Approval = review.ApprovalNone
 	for _, state := range standing {
