@@ -28,7 +28,7 @@
             ldflags = [
               "-s"
               "-w"
-              "-X github.com/hgsg11/paracell/internal/app.Version=v${version}"
+              "-X github.com/hgsg11/paracell/internal/engine/app.Version=v${version}"
             ];
 
             nativeBuildInputs = [ pkgs.makeWrapper ];

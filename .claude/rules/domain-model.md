@@ -44,8 +44,9 @@ the ports and adapters. They apply to code a change adds or modifies.
   imports no other domain subpackage. It may import only the root `domain`
   package, which holds the common errors.
 - Logic that needs more than one subpackage, such as building the Cells of
-  a `cell.CellGroup` from a `template` spec, goes in `internal/domain/service`
-  as a domain service. `service.InstantiateCellsService` is an example.
+  a `cell.CellGroup` from a `template` spec, goes in
+  `internal/engine/domain/service` as a domain service.
+  `service.InstantiateCellsService` is an example.
 - When a subpackage keeps a value that another subpackage validates, such as
   the driver a Cell was created with, it keeps the plain value. The rule on
   the allowed values stays in the one subpackage that owns it.

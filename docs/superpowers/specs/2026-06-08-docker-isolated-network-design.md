@@ -14,7 +14,7 @@ Docker プロバイダでセルを作成するとき、複製されたコンテ�
 
 ## Current Problem
 
-現在の `internal/adapter/container/docker.go` は `docker inspect` 結果から元コンテナのネットワークを拾い、そのまま `docker run --network ...` に渡している。
+現在の `internal/engine/adapter/container/docker.go` は `docker inspect` 結果から元コンテナのネットワークを拾い、そのまま `docker run --network ...` に渡している。
 
 このため、複製先セルのコンテナが元の compose ネットワークや共有ネットワークへ接続され、セル単位で隔離されない。
 

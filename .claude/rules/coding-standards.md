@@ -47,7 +47,8 @@ notes in mino-doc.
 ## Interfaces state the caller's purpose
 
 - Define an interface in the package that uses it, as the use case ports in
-  `internal/usecase/ports.go` do, with only the methods that caller needs.
+  `internal/engine/usecase/ports.go` do, with only the methods that caller
+  needs.
 - Name its methods for the result the caller wants, not for the steps an
   implementation takes (`insertRow`, `callAPI`, `runGit`).
 - Do not expose implementation types in its signatures, such as SQL rows,
@@ -79,7 +80,7 @@ notes in mino-doc.
   `Manager`, `Data`, `Info`, `Util`, `Common`, `Base`, `Helper`, `Misc`,
   `process`, `execute`, and names joined with `And` or `Or`. A use case is
   the exception: its type names the operation (`ForkCellUseCase`) and its
-  one method is `Execute`, as in `internal/usecase`.
+  one method is `Execute`, as in `internal/engine/usecase`.
 - A boolean or a method returning one reads as a positive statement
   (`IsReady`, `HasTarget`), not a negation (`NotReady`, `IsNotEmpty`).
 - A query is named for the answer it returns; a command is named for the

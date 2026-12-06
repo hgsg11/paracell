@@ -81,17 +81,17 @@ paracell は、開発の 3 つのループのうち内側のループだけを�
 
 ```text
 # .paracell/plans/201.paths（既存のファイルを変える。削除も modify）
-modify internal/app/cli.go
+modify internal/engine/app/cli.go
 
 # .paracell/plans/202.paths（新しいファイルも作る）
-modify internal/app/cli.go
-create internal/app/queue.go
+modify internal/engine/app/cli.go
+create internal/engine/app/queue.go
 ```
 
 ```sh
 paracell queue 201 --title "CLI の出力を直す" --template self
 # => ready 201 (paracell start 201 starts it)
-# 201 と internal/app/cli.go が重なるので待つ
+# 201 と internal/engine/app/cli.go が重なるので待つ
 paracell queue 202 --title "queue コマンドを足す" --template self
 # => waiting 202 for 201
 paracell start 201              # 201 の Cell を作る
