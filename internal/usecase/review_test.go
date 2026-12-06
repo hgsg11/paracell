@@ -16,7 +16,7 @@ import (
 
 // fakeReview is a review provider whose pull requests are scripted per poll.
 type fakeReview struct {
-	changes  map[string]SourceChanges
+	changes  map[string]review.WorktreeChanges
 	reports  map[string][]PullRequestReport
 	polls    map[string]int
 	next     int
@@ -27,7 +27,7 @@ type fakeReview struct {
 }
 
 func newFakeReview() *fakeReview {
-	return &fakeReview{changes: map[string]SourceChanges{}, reports: map[string][]PullRequestReport{}, polls: map[string]int{}, next: 180}
+	return &fakeReview{changes: map[string]review.WorktreeChanges{}, reports: map[string][]PullRequestReport{}, polls: map[string]int{}, next: 180}
 }
 
 func (f *fakeReview) Review(driver template.ReviewDriverType) (ReviewPort, error) {
@@ -37,8 +37,26 @@ func (f *fakeReview) Review(driver template.ReviewDriverType) (ReviewPort, error
 	return f, nil
 }
 
-func (f *fakeReview) InspectSource(_ context.Context, source cell.SourceResource) (SourceChanges, error) {
-	return f.changes[source.WorktreePath], nil
+func (f *fakeReview) InspectSource(_ context.Context, source cell.SourceResource) (review.WorktreeChanges, error) {
+	change := f.changes[source.WorktreePath]
+	change.WorktreePath = source.WorktreePath
+	return change, nil
+}
+
+type fakeReviewProgress struct {
+	lines []string
+}
+
+func (p *fakeReviewProgress) PullRequestOpened(targetName string, number string) {
+	p.lines = append(p.lines, "opened "+number+" "+targetName)
+}
+
+func (p *fakeReviewProgress) PullRequestsPushed(pullRequests []review.PullRequestRef) {
+	p.lines = append(p.lines, "pushed")
+}
+
+func (p *fakeReviewProgress) ReviewWaiting() {
+	p.lines = append(p.lines, "waiting")
 }
 
 func (f *fakeReview) Push(_ context.Context, source cell.SourceResource) error {
@@ -73,7 +91,7 @@ func (f *fakeReview) MergePullRequest(_ context.Context, _ cell.SourceResource, 
 	return f.mergeErr
 }
 
-func openReport(approval review.PullRequestApproval, events ...ReviewEvent) PullRequestReport {
+func openReport(approval review.PullRequestApproval, events ...review.Event) PullRequestReport {
 	return PullRequestReport{Status: review.PullRequestStatus{State: review.PullRequestOpen, Approval: approval}, Events: events}
 }
 
@@ -105,8 +123,8 @@ func newReviewPorts(t *testing.T) (*fakePorts, *fakeReview) {
 func newRequestReview(ports *fakePorts, reviewer *fakeReview) (RequestReviewUseCase, *int) {
 	sleeps := 0
 	return RequestReviewUseCase{
-		Config: ports, Cells: ports, ReviewFactory: reviewer, IDs: &sequenceIDGenerator{},
-		Sleep: func(context.Context, time.Duration) error {
+		Config: ports, Cells: ports, ReviewFactory: reviewer, IDs: &sequenceIDGenerator{}, Progress: &fakeReviewProgress{},
+		Sleep: func(context.Context) error {
 			sleeps++
 			if sleeps > 20 {
 				return errors.New("waited too long")
@@ -123,12 +141,12 @@ const webWorktree = ".paracell/cells/175/web"
 
 func TestRequestReviewは変更のあるTargetごとにPRを開きReviewを保存してレビュー中にする(t *testing.T) {
 	ports, reviewer := newReviewPorts(t)
-	reviewer.changes[apiWorktree] = SourceChanges{Committed: true}
+	reviewer.changes[apiWorktree] = review.WorktreeChanges{Committed: true}
 	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
-	reviewer.reports["180"] = []PullRequestReport{openReport(review.ApprovalNone), openReport(review.ApprovalChangesRequested, ReviewEvent{Kind: ReviewEventReview, Verdict: VerdictChangesRequested, At: at})}
+	reviewer.reports["180"] = []PullRequestReport{openReport(review.ApprovalNone), openReport(review.ApprovalChangesRequested, review.Event{Kind: review.EventReview, Verdict: review.VerdictChangesRequested, At: at})}
 	uc, _ := newRequestReview(ports, reviewer)
 
-	message, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("feat: x"), Body: ptr("body")})
+	result, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("feat: x"), Body: ptr("body")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,22 +166,22 @@ func TestRequestReviewは変更のあるTargetごとにPRを開きReviewを保�
 	if status := statusOf(t, ports, "175"); status != ticket.InReview {
 		t.Fatalf("status = %s", status)
 	}
-	for _, want := range []string{"新しいレビュー・コメントがある（すべて）", "- api: PR #180（worktree: $PARACELL_ROOT/" + apiWorktree + "）に新しいレビュー 1 件（Request changes 1）", "paracell implement", "paracell review"} {
-		if !strings.Contains(message, want) {
-			t.Fatalf("message %q does not contain %q", message, want)
-		}
+	if result.Outcome != review.ReviewOpen || !result.HandledSince.IsZero() || len(result.PullRequests) != 1 {
+		t.Fatalf("result = %#v", result)
+	}
+	if got := result.PullRequests[0]; got.TargetName != "api" || got.Number != "180" || got.WorktreePath != apiWorktree || len(got.NewEvents) != 1 || got.NewEvents[0].Verdict != review.VerdictChangesRequested {
+		t.Fatalf("pull request = %#v", got)
 	}
 }
 
 func TestRequestReviewは同じイベントを二度届けず直している間に来たものはすぐ返す(t *testing.T) {
 	ports, reviewer := newReviewPorts(t)
-	reviewer.changes[apiWorktree] = SourceChanges{Committed: true}
+	reviewer.changes[apiWorktree] = review.WorktreeChanges{Committed: true}
 	first := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
 	second := first.Add(time.Hour)
-	comment := func(at time.Time) ReviewEvent { return ReviewEvent{Kind: ReviewEventComment, At: at} }
+	comment := func(at time.Time) review.Event { return review.Event{Kind: review.EventComment, At: at} }
 	reviewer.reports["180"] = []PullRequestReport{
 		openReport(review.ApprovalNone, comment(first)),
-		// While the agent was fixing, another comment arrived.
 		openReport(review.ApprovalNone, comment(first), comment(second)),
 	}
 	uc, sleeps := newRequestReview(ports, reviewer)
@@ -171,27 +189,26 @@ func TestRequestReviewは同じイベントを二度届けず直している間�
 		t.Fatal(err)
 	}
 	ports.setTicketStatus(t, "175", ticket.Implementing)
-	message, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175"})
+	result, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if *sleeps != 0 {
 		t.Fatalf("the second review waited %d times instead of returning at once", *sleeps)
 	}
-	if !strings.Contains(message, "（2026-11-23T10:00:00Z より後のもの）") || !strings.Contains(message, "新しいコメント 1 件") || !ports.cells.Reviews[0].HandledUntil.Equal(second) {
-		t.Fatalf("message = %q, review = %#v", message, ports.cells.Reviews[0])
+	if !result.HandledSince.Equal(first) || len(result.PullRequests[0].NewEvents) != 1 || !result.PullRequests[0].NewEvents[0].At.Equal(second) || !ports.cells.Reviews[0].HandledUntil.Equal(second) {
+		t.Fatalf("result = %#v, review = %#v", result, ports.cells.Reviews[0])
 	}
 	if status := statusOf(t, ports, "175"); status != ticket.InReview {
 		t.Fatalf("status = %s", status)
 	}
-	// Nothing new: the third review waits until the PR is merged on GitHub.
 	reviewer.reports["180"] = append(reviewer.reports["180"], openReport(review.ApprovalNone, comment(first), comment(second)), stateReport(review.PullRequestMerged))
-	message, err = uc.Execute(context.Background(), RequestReviewInput{Cell: "175"})
+	result, err = uc.Execute(context.Background(), RequestReviewInput{Cell: "175"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *sleeps != 1 || !strings.Contains(message, "merge された") {
-		t.Fatalf("sleeps = %d, message = %q", *sleeps, message)
+	if *sleeps != 1 || result.Outcome != review.ReviewMerged {
+		t.Fatalf("sleeps = %d, result = %#v", *sleeps, result)
 	}
 	if status := statusOf(t, ports, "175"); status != ticket.Merged || len(ports.cells.Reviews) != 0 {
 		t.Fatalf("status = %s, reviews = %#v", status, ports.cells.Reviews)
@@ -212,22 +229,22 @@ func TestRequestReviewの引数と未CommitとTargetの検証(t *testing.T) {
 	if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")}); err == nil || !strings.Contains(err.Error(), "no target has commits") {
 		t.Fatalf("no changes: %v", err)
 	}
-	reviewer.changes[webWorktree] = SourceChanges{Committed: true, Uncommitted: true}
+	reviewer.changes[webWorktree] = review.WorktreeChanges{Committed: true, Uncommitted: true}
 	if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")}); err == nil || !strings.Contains(err.Error(), "uncommitted") {
 		t.Fatalf("uncommitted: %v", err)
 	}
 	if len(reviewer.calls) != 0 || len(ports.cells.Reviews) != 0 || statusOf(t, ports, "175") != ticket.Implementing {
 		t.Fatalf("calls = %q, state = %#v", reviewer.calls, ports.cells)
 	}
-	reviewer.changes[webWorktree] = SourceChanges{Committed: true}
-	reviewer.reports["180"] = []PullRequestReport{openReport(review.ApprovalNone, ReviewEvent{Kind: ReviewEventComment, At: time.Now()})}
+	reviewer.changes[webWorktree] = review.WorktreeChanges{Committed: true}
+	reviewer.reports["180"] = []PullRequestReport{openReport(review.ApprovalNone, review.Event{Kind: review.EventComment, At: time.Now()})}
 	if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")}); err == nil || !strings.Contains(err.Error(), "without --title") {
 		t.Fatalf("second review with title: %v", err)
 	}
-	reviewer.changes[webWorktree] = SourceChanges{Uncommitted: true}
+	reviewer.changes[webWorktree] = review.WorktreeChanges{Uncommitted: true}
 	if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175"}); err == nil || !strings.Contains(err.Error(), "uncommitted") {
 		t.Fatalf("second review with uncommitted changes: %v", err)
 	}
@@ -235,19 +252,19 @@ func TestRequestReviewの引数と未CommitとTargetの検証(t *testing.T) {
 
 func TestRequestReviewは全部Approveされてもmergeせず人のmerge待ちを返す(t *testing.T) {
 	ports, reviewer := newReviewPorts(t)
-	reviewer.changes[apiWorktree] = SourceChanges{Committed: true}
-	reviewer.changes[webWorktree] = SourceChanges{Committed: true}
+	reviewer.changes[apiWorktree] = review.WorktreeChanges{Committed: true}
+	reviewer.changes[webWorktree] = review.WorktreeChanges{Committed: true}
 	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
 	reviewer.reports["180"] = []PullRequestReport{openReport(review.ApprovalApproved)}
-	reviewer.reports["181"] = []PullRequestReport{openReport(review.ApprovalNone), openReport(review.ApprovalApproved, ReviewEvent{Kind: ReviewEventReview, Verdict: VerdictApproved, At: at})}
+	reviewer.reports["181"] = []PullRequestReport{openReport(review.ApprovalNone), openReport(review.ApprovalApproved, review.Event{Kind: review.EventReview, Verdict: review.VerdictApproved, At: at})}
 	uc, sleeps := newRequestReview(ports, reviewer)
 
-	message, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
+	result, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if *sleeps != 1 || !strings.Contains(message, "Approve された") || !strings.Contains(message, "人の merge 待ち") || !strings.Contains(message, "paracell merge 175") {
-		t.Fatalf("sleeps = %d, message = %q", *sleeps, message)
+	if *sleeps != 1 || !result.Approved || result.Cell != "175" {
+		t.Fatalf("sleeps = %d, result = %#v", *sleeps, result)
 	}
 	for _, call := range reviewer.calls {
 		if strings.HasPrefix(call, "merge") {
@@ -265,7 +282,7 @@ func TestRequestReviewはmergedやcloseを検知してもforkしない(t *testin
 			ports, reviewer := newReviewPorts(t)
 			planTicket(t, &ports.cells, "ticket-cell-1", []string{"a.go"}, nil)
 			addWaitingTicket(t, &ports.cells, "ticket-176", "176", []string{"a.go"}, nil)
-			reviewer.changes[apiWorktree] = SourceChanges{Committed: true}
+			reviewer.changes[apiWorktree] = review.WorktreeChanges{Committed: true}
 			reviewer.reports["180"] = []PullRequestReport{stateReport(state)}
 			uc, _ := newRequestReview(ports, reviewer)
 			if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")}); err != nil {
@@ -283,17 +300,17 @@ func TestRequestReviewはmergedやcloseを検知してもforkしない(t *testin
 
 func TestRequestReviewはcloseされたら実装対象外にし混在なら決めずに返す(t *testing.T) {
 	ports, reviewer := newReviewPorts(t)
-	reviewer.changes[apiWorktree] = SourceChanges{Committed: true}
-	reviewer.changes[webWorktree] = SourceChanges{Committed: true}
+	reviewer.changes[apiWorktree] = review.WorktreeChanges{Committed: true}
+	reviewer.changes[webWorktree] = review.WorktreeChanges{Committed: true}
 	reviewer.reports["180"] = []PullRequestReport{stateReport(review.PullRequestMerged)}
 	reviewer.reports["181"] = []PullRequestReport{stateReport(review.PullRequestClosed)}
 	uc, _ := newRequestReview(ports, reviewer)
-	message, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
+	result, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(message, "paracell merged 175") || !strings.Contains(message, "paracell abandon 175") {
-		t.Fatalf("message = %q", message)
+	if result.Outcome != review.ReviewMixed || result.Cell != "175" {
+		t.Fatalf("result = %#v", result)
 	}
 	if statusOf(t, ports, "175") != ticket.InReview || len(ports.cells.Reviews) != 1 {
 		t.Fatalf("mixed outcome changed the state: %#v", ports.cells)
@@ -310,7 +327,7 @@ func TestRequestReviewはcloseされたら実装対象外にし混在なら決�
 	}
 
 	ports, reviewer = newReviewPorts(t)
-	reviewer.changes[apiWorktree] = SourceChanges{Committed: true}
+	reviewer.changes[apiWorktree] = review.WorktreeChanges{Committed: true}
 	reviewer.reports["180"] = []PullRequestReport{stateReport(review.PullRequestClosed)}
 	uc, _ = newRequestReview(ports, reviewer)
 	if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")}); err != nil {
@@ -325,17 +342,17 @@ func TestRequestReviewは全部closeでも依存しているPlanがあれば人�
 	ports, reviewer := newReviewPorts(t)
 	planTicket(t, &ports.cells, "ticket-cell-1", nil, []string{"new.go"})
 	addWaitingTicket(t, &ports.cells, "ticket-176", "176", []string{"new.go"}, nil)
-	reviewer.changes[apiWorktree] = SourceChanges{Committed: true}
+	reviewer.changes[apiWorktree] = review.WorktreeChanges{Committed: true}
 	reviewer.reports["180"] = []PullRequestReport{stateReport(review.PullRequestClosed)}
 	uc, _ := newRequestReview(ports, reviewer)
 
-	message, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
+	result, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(message, "issues 176") || !strings.Contains(message, "人の判断") {
-		t.Fatalf("message = %q", message)
+	if result.Outcome != review.ReviewClosed || result.ExclusionBlocked == nil || !strings.Contains(result.ExclusionBlocked.Error(), "issues 176") {
+		t.Fatalf("result = %#v", result)
 	}
 	if statusOf(t, ports, "175") != ticket.InReview || len(ports.cells.Reviews) != 1 {
 		t.Fatalf("state = %#v", ports.cells)
@@ -349,134 +366,71 @@ func TestRequestReviewはReview設定がなければレビュー中にするだ�
 	ports, reviewer := newReviewPorts(t)
 	ports.config.ReviewDriverType = template.NoReview
 	uc, _ := newRequestReview(ports, reviewer)
-	message, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175"})
-	if err != nil || message != "" {
-		t.Fatalf("message = %q, err = %v", message, err)
+	result, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175"})
+	if err != nil || result.Outcome != "" || result.PullRequests != nil {
+		t.Fatalf("result = %#v, err = %v", result, err)
 	}
 	if statusOf(t, ports, "175") != ticket.InReview || len(reviewer.calls) != 0 || len(ports.cells.Reviews) != 0 {
 		t.Fatalf("state = %#v, calls = %q", ports.cells, reviewer.calls)
 	}
 }
 
-func TestRequestReview_AC1_別レポジトリのPRごとにTarget名とURLとWorktreeと件数を出す(t *testing.T) {
+func TestRequestReview_AC1_別レポジトリのPRごとにTarget名とURLとWorktreeと新しいイベントを返す(t *testing.T) {
 	ports, reviewer := newReviewPorts(t)
-	reviewer.changes[apiWorktree] = SourceChanges{Committed: true}
-	reviewer.changes[webWorktree] = SourceChanges{Committed: true}
+	reviewer.changes[apiWorktree] = review.WorktreeChanges{Committed: true}
+	reviewer.changes[webWorktree] = review.WorktreeChanges{Committed: true}
 	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
-	apiReport := openReport(review.ApprovalChangesRequested, ReviewEvent{Kind: ReviewEventReview, Verdict: VerdictChangesRequested, At: at})
+	apiReport := openReport(review.ApprovalChangesRequested, review.Event{Kind: review.EventReview, Verdict: review.VerdictChangesRequested, At: at})
 	apiReport.URL = "https://github.com/o/api/pull/180"
-	webReport := openReport(review.ApprovalNone, ReviewEvent{Kind: ReviewEventComment, At: at}, ReviewEvent{Kind: ReviewEventComment, At: at.Add(time.Minute)})
+	webReport := openReport(review.ApprovalNone, review.Event{Kind: review.EventComment, At: at}, review.Event{Kind: review.EventComment, At: at.Add(time.Minute)})
 	webReport.URL = "https://github.com/o/web/pull/181"
 	reviewer.reports["180"] = []PullRequestReport{apiReport}
 	reviewer.reports["181"] = []PullRequestReport{webReport}
 	uc, _ := newRequestReview(ports, reviewer)
 
-	message, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
+	result, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"- api: https://github.com/o/api/pull/180（worktree: $PARACELL_ROOT/" + apiWorktree + "）に新しいレビュー 1 件（Request changes 1）",
-		"- web: https://github.com/o/web/pull/181（worktree: $PARACELL_ROOT/" + webWorktree + "）に新しいコメント 2 件",
-		"gh pr view <URL> --comments",
-		"gh api repos/{owner}/{repo}/pulls/{number}/comments",
-		"paracell implement",
-		"PR にはコメントを書かない",
-	} {
-		if !strings.Contains(message, want) {
-			t.Fatalf("message %q does not contain %q", message, want)
+	want := []struct {
+		target, number, url, worktree string
+		events                        int
+	}{
+		{"api", "180", "https://github.com/o/api/pull/180", apiWorktree, 1},
+		{"web", "181", "https://github.com/o/web/pull/181", webWorktree, 2},
+	}
+	if len(result.PullRequests) != len(want) {
+		t.Fatalf("pull requests = %#v", result.PullRequests)
+	}
+	for i, w := range want {
+		got := result.PullRequests[i]
+		if got.TargetName != w.target || got.Number != w.number || got.URL != w.url || got.WorktreePath != w.worktree || len(got.NewEvents) != w.events {
+			t.Fatalf("pull request %d = %#v", i, got)
 		}
 	}
 }
 
-func summaryPullRequests() []pullRequestSource {
-	return []pullRequestSource{
-		{reviewSource: reviewSource{TargetCellID: "t-api", TargetName: "api", Resource: cell.NewSourceResource("api", apiWorktree, "origin/main", "feat/175")}, Number: "180"},
-		{reviewSource: reviewSource{TargetCellID: "t-web", TargetName: "web", Resource: cell.NewSourceResource("web", "/abs/web", "origin/main", "feat/175")}, Number: "181"},
+func TestRequestReview_AC2_HandledUntilより前のイベントは新しいイベントに含めない(t *testing.T) {
+	ports, reviewer := newReviewPorts(t)
+	reviewer.changes[apiWorktree] = review.WorktreeChanges{Committed: true}
+	reviewer.changes[webWorktree] = review.WorktreeChanges{Committed: true}
+	handled := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	reviewer.reports["180"] = []PullRequestReport{openReport(review.ApprovalNone, review.Event{Kind: review.EventComment, At: handled})}
+	reviewer.reports["181"] = []PullRequestReport{openReport(review.ApprovalNone, review.Event{Kind: review.EventComment, At: handled}), openReport(review.ApprovalNone, review.Event{Kind: review.EventComment, At: handled}, review.Event{Kind: review.EventComment, At: handled.Add(time.Second)})}
+	uc, _ := newRequestReview(ports, reviewer)
+	if _, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")}); err != nil {
+		t.Fatal(err)
 	}
-}
+	ports.setTicketStatus(t, "175", ticket.Implementing)
 
-func summaryReview(t *testing.T, handledUntil time.Time) review.Review {
-	t.Helper()
-	r, err := review.NewReview("review-1", "ticket-1", []review.PullRequestRef{{TargetCellID: "t-api", Number: "180"}, {TargetCellID: "t-web", Number: "181"}})
+	result, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175"})
+
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Acknowledge(handledUntil); err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-func TestSummarizeEvents_AC2_新しいイベントのないPRを出さない(t *testing.T) {
-	handled := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
-	r := summaryReview(t, handled)
-	reports := []PullRequestReport{
-		{URL: "https://github.com/o/api/pull/180", Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled}}},
-		{URL: "https://github.com/o/web/pull/181", Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled.Add(time.Second)}}},
-	}
-
-	summary, _ := summarizeEvents(r, summaryPullRequests(), reports)
-
-	if strings.Contains(summary, "api") || strings.Contains(summary, "/pull/180") {
-		t.Fatalf("summary %q mentions the PR without new events", summary)
-	}
-	if !strings.Contains(summary, "- web: https://github.com/o/web/pull/181（worktree: /abs/web）に新しいコメント 1 件") {
-		t.Fatalf("summary %q does not describe the PR with new events", summary)
-	}
-}
-
-func TestSummarizeEvents_AC2_どのPRにも新しいイベントがなければ空を返す(t *testing.T) {
-	handled := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
-	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled}}}, {}}
-
-	summary, latest := summarizeEvents(summaryReview(t, handled), summaryPullRequests(), reports)
-
-	if summary != "" || !latest.Equal(handled) {
-		t.Fatalf("summary = %q, latest = %s", summary, latest)
-	}
-}
-
-func TestSummarizeEvents_AC3_HandledUntilより後のものだと時刻を出す(t *testing.T) {
-	handled := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
-	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled.Add(time.Hour)}}}, {}}
-
-	summary, _ := summarizeEvents(summaryReview(t, handled), summaryPullRequests(), reports)
-
-	if !strings.HasPrefix(summary, "新しいレビュー・コメントがある（2026-12-05T10:00:00Z より後のもの）\n") {
-		t.Fatalf("summary = %q", summary)
-	}
-}
-
-func TestSummarizeEvents_AC3_初回のHandledUntilならすべてと出す(t *testing.T) {
-	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventComment, At: time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)}}}, {}}
-
-	summary, _ := summarizeEvents(summaryReview(t, time.Time{}), summaryPullRequests(), reports)
-
-	if !strings.HasPrefix(summary, "新しいレビュー・コメントがある（すべて）\n") {
-		t.Fatalf("summary = %q", summary)
-	}
-}
-
-func TestSummarizeEvents_AC4_URLが空ならPR番号を出す(t *testing.T) {
-	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventReview, Verdict: VerdictCommented, At: time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)}}}, {}}
-
-	summary, _ := summarizeEvents(summaryReview(t, time.Time{}), summaryPullRequests(), reports)
-
-	if !strings.Contains(summary, "- api: PR #180（worktree: $PARACELL_ROOT/"+apiWorktree+"）に新しいレビュー 1 件（Comment 1）") {
-		t.Fatalf("summary = %q", summary)
-	}
-}
-
-func TestSummarizeEvents_AC3_別のタイムゾーンのHandledUntilもUTCで出す(t *testing.T) {
-	handled := time.Date(2026, 12, 5, 19, 0, 0, 0, time.FixedZone("JST", 9*60*60))
-	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled.Add(time.Hour)}}}, {}}
-
-	summary, _ := summarizeEvents(summaryReview(t, handled), summaryPullRequests(), reports)
-
-	if !strings.HasPrefix(summary, "新しいレビュー・コメントがある（2026-12-05T10:00:00Z より後のもの）\n") {
-		t.Fatalf("summary = %q", summary)
+	if !result.HandledSince.Equal(handled) || len(result.PullRequests[0].NewEvents) != 0 || len(result.PullRequests[1].NewEvents) != 1 {
+		t.Fatalf("result = %#v", result)
 	}
 }
 

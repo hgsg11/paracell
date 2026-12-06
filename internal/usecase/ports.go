@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
-	"time"
 
 	"github.com/hgsg11/paracell/internal/domain"
 	"github.com/hgsg11/paracell/internal/domain/agent"
@@ -250,42 +249,9 @@ type WorkspaceProviderFactory interface {
 	Workspace(driver template.WorkspaceDriverType) (WorkspacePort, error)
 }
 
-// SourceChanges is what a worktree holds that its pull request does not see yet.
-type SourceChanges struct {
-	// Uncommitted is true when the worktree has changes that are not committed.
-	Uncommitted bool
-	// Committed is true when the branch has commits that the base does not.
-	Committed bool
-}
-
-// ReviewEventKind tells a submitted review from a plain comment.
-type ReviewEventKind string
-
-const (
-	ReviewEventReview  ReviewEventKind = "review"
-	ReviewEventComment ReviewEventKind = "comment"
-)
-
-// ReviewVerdict is the verdict a submitted review carries.
-type ReviewVerdict string
-
-const (
-	VerdictApproved         ReviewVerdict = "approved"
-	VerdictChangesRequested ReviewVerdict = "changes_requested"
-	VerdictCommented        ReviewVerdict = "commented"
-)
-
-// ReviewEvent is one review or comment written on a pull request.
-type ReviewEvent struct {
-	Kind ReviewEventKind
-	// Verdict is set only for a review.
-	Verdict ReviewVerdict
-	At      time.Time
-}
-
 type PullRequestReport struct {
 	Status review.PullRequestStatus
-	Events []ReviewEvent
+	Events []review.Event
 	URL    string
 }
 
@@ -298,17 +264,18 @@ const (
 	MergeRebase MergeMethod = "rebase"
 )
 
-// ReviewPort pushes the branch of a worktree and follows its pull request on
-// the review provider. Provider details, such as the base branch name or the
-// ticket closing syntax, stay inside the adapter.
 type ReviewPort interface {
-	InspectSource(ctx context.Context, source cell.SourceResource) (SourceChanges, error)
+	InspectSource(ctx context.Context, source cell.SourceResource) (review.WorktreeChanges, error)
 	Push(ctx context.Context, source cell.SourceResource) error
-	// OpenPullRequest opens a pull request from the branch, or returns the open
-	// one, and returns its number. The body gets the reference that closes issue.
 	OpenPullRequest(ctx context.Context, source cell.SourceResource, issue string, title string, body string) (string, error)
 	PullRequest(ctx context.Context, source cell.SourceResource, number string) (PullRequestReport, error)
 	MergePullRequest(ctx context.Context, source cell.SourceResource, number string, method MergeMethod) error
+}
+
+type ReviewProgressPort interface {
+	PullRequestOpened(targetName string, number string)
+	PullRequestsPushed(pullRequests []review.PullRequestRef)
+	ReviewWaiting()
 }
 
 type ReviewProviderFactory interface {

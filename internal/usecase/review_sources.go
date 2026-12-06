@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
 	"github.com/hgsg11/paracell/internal/domain/review"
@@ -113,12 +112,4 @@ func mergeOpenPullRequests(ctx context.Context, port ReviewPort, pullRequests []
 		}
 	}
 	return nil
-}
-
-func formatPullRequestNumbers(pullRequests []pullRequestSource) string {
-	numbers := make([]string, 0, len(pullRequests))
-	for _, pullRequest := range pullRequests {
-		numbers = append(numbers, "#"+pullRequest.Number)
-	}
-	return strings.Join(numbers, ", ")
 }
