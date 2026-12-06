@@ -28,12 +28,8 @@ type CellInitializer interface {
 	Initialize(context.Context) error
 }
 
-// AgentHookPort installs the status hooks and the allowed commands into an
-// agent's configuration, adding only what is not installed yet.
 type AgentHookPort interface {
 	InstallStatusHooks(ctx context.Context, hooks []agent.AgentStatusHook) error
-	// AllowCommands lets the agent run each command, with any arguments,
-	// without asking the user.
 	AllowCommands(ctx context.Context, commands []string) error
 }
 
@@ -62,35 +58,32 @@ func NewCellSet(groups []cell.CellGroup, commanders []cell.CommanderCell, target
 	}
 }
 
-// group returns the CellGroup with the given ID.
 func (s CellSet) group(id string) (cell.CellGroup, bool) {
 	for _, group := range s.Groups {
-		if group.ID == id {
+		if group.ID() == id {
 			return group, true
 		}
 	}
 	return cell.CellGroup{}, false
 }
 
-// resolve finds a CommanderCell and its CellGroup by a user-facing identifier.
 func (s CellSet) resolve(identifier string) (cell.CommanderCell, cell.CellGroup, error) {
 	commander, ok := cell.ResolveCommanderCellService(s.Groups, s.Commanders, identifier)
 	if !ok {
 		return cell.CommanderCell{}, cell.CellGroup{}, fmt.Errorf("cell %q not found", identifier)
 	}
-	group, ok := s.group(commander.CellGroupID)
+	group, ok := s.group(commander.CellGroupID())
 	if !ok {
 		return cell.CommanderCell{}, cell.CellGroup{}, fmt.Errorf("cell %q not found", identifier)
 	}
 	return commander, group, nil
 }
 
-// cellByGroupID finds a CommanderCell and its CellGroup by the exact CellGroup ID.
 func (s CellSet) cellByGroupID(id string) (cell.CommanderCell, cell.CellGroup, error) {
 	group, ok := s.group(id)
 	if ok {
 		for _, commander := range s.Commanders {
-			if commander.CellGroupID == id {
+			if commander.CellGroupID() == id {
 				return commander, group, nil
 			}
 		}
@@ -107,7 +100,6 @@ func (s CellSet) review(ticketID string) (review.Review, bool) {
 	return review.Review{}, false
 }
 
-// replaceReview replaces the Review that has the same ID.
 func (s CellSet) replaceReview(r review.Review) error {
 	for i := range s.Reviews {
 		if s.Reviews[i].ID == r.ID {
@@ -123,19 +115,19 @@ func (s *CellSet) removeReview(ticketID string) {
 }
 
 func (s CellSet) groupTicket(group cell.CellGroup) (ticket.DevelopmentTicket, error) {
-	if group.TicketID == "" {
-		return ticket.DevelopmentTicket{}, fmt.Errorf("cell %s was forked without a ticket", group.Name().Value)
+	if group.TicketID() == "" {
+		return ticket.DevelopmentTicket{}, fmt.Errorf("cell %s was forked without a ticket", group.Name())
 	}
-	found, ok := ticket.FindTicket(s.Tickets, group.TicketID)
+	found, ok := ticket.FindTicket(s.Tickets, group.TicketID())
 	if !ok {
-		return ticket.DevelopmentTicket{}, fmt.Errorf("ticket %q of cell %s: %w", group.TicketID, group.Name().Value, domain.ErrNotFound)
+		return ticket.DevelopmentTicket{}, fmt.Errorf("ticket %q of cell %s: %w", group.TicketID(), group.Name(), domain.ErrNotFound)
 	}
 	return found, nil
 }
 
 func (s CellSet) ticketGroup(ticketID string) (cell.CellGroup, bool) {
 	for _, group := range s.Groups {
-		if ticketID != "" && group.TicketID == ticketID {
+		if ticketID != "" && group.TicketID() == ticketID {
 			return group, true
 		}
 	}
@@ -173,26 +165,71 @@ func (s CellSet) ticketIssues(plans []plan.Plan) ([]string, error) {
 	return issues, nil
 }
 
-// replaceCommander replaces the CommanderCell that has the same ID.
 func (s CellSet) replaceCommander(commander cell.CommanderCell) error {
 	for i := range s.Commanders {
-		if s.Commanders[i].ID == commander.ID {
+		if s.Commanders[i].ID() == commander.ID() {
 			s.Commanders[i] = commander
 			return nil
 		}
 	}
-	return fmt.Errorf("CommanderCell %q not found", commander.ID)
+	return fmt.Errorf("CommanderCell %q not found", commander.ID())
 }
 
-// replaceGroup replaces the CellGroup that has the same ID.
+func (s CellSet) commander(id string) (cell.CommanderCell, bool) {
+	for _, commander := range s.Commanders {
+		if commander.ID() == id {
+			return commander, true
+		}
+	}
+	return cell.CommanderCell{}, false
+}
+
+func (s CellSet) target(id string) (cell.TargetCell, bool) {
+	for _, target := range s.Targets {
+		if target.ID() == id {
+			return target, true
+		}
+	}
+	return cell.TargetCell{}, false
+}
+
+func (s CellSet) dependency(id string) (cell.DependencyCell, bool) {
+	for _, dependency := range s.Dependencies {
+		if dependency.ID() == id {
+			return dependency, true
+		}
+	}
+	return cell.DependencyCell{}, false
+}
+
+func (s CellSet) replaceTarget(target cell.TargetCell) error {
+	for i := range s.Targets {
+		if s.Targets[i].ID() == target.ID() {
+			s.Targets[i] = target
+			return nil
+		}
+	}
+	return fmt.Errorf("TargetCell %q not found", target.ID())
+}
+
+func (s CellSet) replaceDependency(dependency cell.DependencyCell) error {
+	for i := range s.Dependencies {
+		if s.Dependencies[i].ID() == dependency.ID() {
+			s.Dependencies[i] = dependency
+			return nil
+		}
+	}
+	return fmt.Errorf("DependencyCell %q not found", dependency.ID())
+}
+
 func (s CellSet) replaceGroup(group cell.CellGroup) error {
 	for i := range s.Groups {
-		if s.Groups[i].ID == group.ID {
+		if s.Groups[i].ID() == group.ID() {
 			s.Groups[i] = group
 			return nil
 		}
 	}
-	return fmt.Errorf("CellGroup %q not found", group.ID)
+	return fmt.Errorf("CellGroup %q not found", group.ID())
 }
 
 type SourcePort interface {
@@ -200,12 +237,8 @@ type SourcePort interface {
 	CleanSource(context.Context, cell.SourceResource) error
 }
 
-// CellDirectoryPort manages the Cell directory apart from its worktrees. The
-// Cell directory is relative to the project root.
 type CellDirectoryPort interface {
-	// CopyWorkspaceFiles copies the workspace paths to the same paths in the Cell directory.
 	CopyWorkspaceFiles(ctx context.Context, cellDirectory string, paths []string) error
-	// RemoveCellDirectory removes the Cell directory and everything left in it.
 	RemoveCellDirectory(ctx context.Context, cellDirectory string) error
 }
 
@@ -222,7 +255,6 @@ type ContainerPort interface {
 type WorkspacePort interface {
 	CreateWorkspace(context.Context, cell.WorkspaceResource) error
 	CleanWorkspace(context.Context, cell.WorkspaceResource) error
-	// EnterCommand prepares the cell session and returns the command that moves this terminal to it.
 	EnterCommand(context.Context, cell.WorkspaceResource) (*exec.Cmd, error)
 	EnterWorkspace(context.Context, cell.WorkspaceResource) error
 	EnterRootWorkspace(context.Context, string) error
@@ -234,19 +266,19 @@ type Notifier interface {
 }
 
 type NotificationProviderFactory interface {
-	Notification(driver template.NotificationDriverType) (Notifier, error)
+	Notification(driver string) (Notifier, error)
 }
 
 type SourceProviderFactory interface {
-	Source(driver template.SourceDriverType) (SourcePort, error)
+	Source(driver string) (SourcePort, error)
 }
 
 type ContainerProviderFactory interface {
-	Container(driver template.ContainerDriverType) (ContainerPort, error)
+	Container(driver string) (ContainerPort, error)
 }
 
 type WorkspaceProviderFactory interface {
-	Workspace(driver template.WorkspaceDriverType) (WorkspacePort, error)
+	Workspace(driver string) (WorkspacePort, error)
 }
 
 type PullRequestReport struct {
@@ -255,7 +287,6 @@ type PullRequestReport struct {
 	URL    string
 }
 
-// MergeMethod is how a pull request is merged into its base.
 type MergeMethod string
 
 const (

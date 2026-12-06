@@ -1,12 +1,21 @@
 package cell
 
-import "github.com/hgsg11/paracell/internal/domain/template"
+import "fmt"
 
 type Workspace struct {
-	Driver  template.WorkspaceDriverType
-	Windows []WorkspaceWindow
+	driver  string
+	windows []WorkspaceWindow
 }
 
-func NewWorkspace(driver template.WorkspaceDriverType, windows []WorkspaceWindow) Workspace {
-	return Workspace{Driver: driver, Windows: append([]WorkspaceWindow(nil), windows...)}
+func NewWorkspace(driver string, windows []WorkspaceWindow) (Workspace, error) {
+	if driver == "" {
+		return Workspace{}, fmt.Errorf("workspace driver is required")
+	}
+	return Workspace{driver: driver, windows: append([]WorkspaceWindow(nil), windows...)}, nil
+}
+
+func (w Workspace) Driver() string { return w.driver }
+
+func (w Workspace) Windows() []WorkspaceWindow {
+	return append([]WorkspaceWindow(nil), w.windows...)
 }

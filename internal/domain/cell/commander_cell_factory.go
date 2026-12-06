@@ -1,45 +1,19 @@
 package cell
 
-import (
-	"fmt"
-
-	"github.com/hgsg11/paracell/internal/domain/template"
-)
-
-// RestoredWorkspaceWindow is one persisted workspace window as raw strings.
-type RestoredWorkspaceWindow struct {
-	Name    string
-	Command string
-}
-
-// CommanderCellFactory rebuilds persisted CommanderCells from raw values.
 type CommanderCellFactory struct{}
 
-func (CommanderCellFactory) Restore(id, cellGroupID, workspaceDriver string, windows []RestoredWorkspaceWindow, status string, version uint64) (CommanderCell, error) {
-	driver, err := template.NewWorkspaceDriverType(workspaceDriver)
-	if err != nil {
-		return CommanderCell{}, err
-	}
-	validatedWindows := make([]WorkspaceWindow, 0, len(windows))
-	for _, window := range windows {
-		validated, err := NewWorkspaceWindow(window.Name, window.Command)
-		if err != nil {
-			return CommanderCell{}, err
-		}
-		validatedWindows = append(validatedWindows, validated)
-	}
+func (CommanderCellFactory) Restore(id, cellGroupID string, workspace Workspace, status string, version uint64) (CommanderCell, error) {
 	validatedStatus, err := NewCellStatus(status)
 	if err != nil {
 		return CommanderCell{}, err
 	}
-	validatedVersion, err := NewCellVersion(version)
-	if err != nil {
-		return CommanderCell{}, fmt.Errorf("restore CommanderCell %q: %w", id, err)
+	if err := requireRestoredVersion("CommanderCell", id, version); err != nil {
+		return CommanderCell{}, err
 	}
-	cell, err := NewCommanderCell(id, cellGroupID, NewWorkspace(driver, validatedWindows))
+	commander, err := NewCommanderCell(id, cellGroupID, workspace)
 	if err != nil {
 		return CommanderCell{}, err
 	}
-	cell.Status, cell.Version = validatedStatus, validatedVersion
-	return cell, nil
+	commander.status, commander.version = validatedStatus, version
+	return commander, nil
 }

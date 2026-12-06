@@ -13,7 +13,6 @@ import (
 	"github.com/hgsg11/paracell/internal/usecase"
 )
 
-// creationPorts substitutes external resources while retaining real SQLite persistence.
 type creationPorts struct {
 	usecase.WorkspacePort
 	config      template.Templates
@@ -40,14 +39,10 @@ func newCreationPorts(t *testing.T, failedStage cell.CreationStage) *creationPor
 
 func (p *creationPorts) NewID() string { p.nextID++; return fmt.Sprintf("cell-%d", p.nextID) }
 
-func (p *creationPorts) Load(context.Context) (template.Templates, error)             { return p.config, nil }
-func (p *creationPorts) Source(template.SourceDriverType) (usecase.SourcePort, error) { return p, nil }
-func (p *creationPorts) Container(template.ContainerDriverType) (usecase.ContainerPort, error) {
-	return p, nil
-}
-func (p *creationPorts) Workspace(template.WorkspaceDriverType) (usecase.WorkspacePort, error) {
-	return p, nil
-}
+func (p *creationPorts) Load(context.Context) (template.Templates, error) { return p.config, nil }
+func (p *creationPorts) Source(string) (usecase.SourcePort, error)        { return p, nil }
+func (p *creationPorts) Container(string) (usecase.ContainerPort, error)  { return p, nil }
+func (p *creationPorts) Workspace(string) (usecase.WorkspacePort, error)  { return p, nil }
 func (p *creationPorts) CreateSource(context.Context, cell.SourceResource) error {
 	p.calls = append(p.calls, "source")
 	if p.failedStage == cell.CreationStageSource {
@@ -72,9 +67,9 @@ func (p *creationPorts) CreateContainers(_ context.Context, resources cell.Conta
 	if p.failedStage == cell.CreationStageContainers {
 		return nil, errors.New("containers failed")
 	}
-	networks := make(map[string][]string, len(resources.Items))
-	for _, item := range resources.Items {
-		networks[item.Name] = []string{"cell-network"}
+	networks := make(map[string][]string, len(resources.Items()))
+	for _, item := range resources.Items() {
+		networks[item.Name()] = []string{"cell-network"}
 	}
 	return networks, nil
 }
@@ -116,22 +111,22 @@ func TestCellCreationPersistsAllStages(t *testing.T) {
 				t.Fatalf("incomplete CellGroup: %#v", stored)
 			}
 			saved, group := stored.Commanders[0], stored.Groups[0]
-			if saved.CellGroupID != group.ID || group.Issue != "120" {
+			if saved.CellGroupID() != group.ID() || group.Issue() != "120" {
 				t.Fatalf("CommanderCell %#v does not refer to CellGroup %#v", saved, group)
 			}
 			if failedStage == "" {
-				if group.Creation != (cell.CellCreation{Status: cell.CreationReady}) || !reflect.DeepEqual(commander, saved) {
+				if group.Creation() != cell.NewCellCreation() || !reflect.DeepEqual(commander, saved) {
 					t.Fatalf("returned/persisted commander mismatch: %#v / %#v (%#v)", commander, saved, group)
 				}
 				if !reflect.DeepEqual(ports.calls, []string{"source", "containers", "workspace"}) {
 					t.Fatalf("stages = %v", ports.calls)
 				}
-				if !reflect.DeepEqual(stored.Targets[1].Containers[0].Network, []string{"cell-network"}) || !reflect.DeepEqual(stored.Dependencies[0].Container.Network, []string{"cell-network"}) {
+				if !reflect.DeepEqual(stored.Targets[1].Containers()[0].Network(), []string{"cell-network"}) || !reflect.DeepEqual(stored.Dependencies[0].Container().Network(), []string{"cell-network"}) {
 					t.Fatal("container networks not persisted")
 				}
 			} else {
-				want := cell.CellCreation{Status: cell.CreationFailed, FailedStage: failedStage, LastError: string(failedStage) + " failed"}
-				if group.Creation != want {
+				creation := group.Creation()
+				if creation.Status() != cell.CreationFailed || creation.FailedStage() != failedStage || creation.LastError() != string(failedStage)+" failed" {
 					t.Fatalf("failure not persisted: %#v", group)
 				}
 				if failedStage == cell.CreationStageWorkspace && !reflect.DeepEqual(ports.calls, []string{"source", "containers", "workspace", "clean containers"}) {

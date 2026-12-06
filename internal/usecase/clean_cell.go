@@ -11,10 +11,7 @@ import (
 )
 
 type CleanCellInput struct {
-	Cell string
-	// BySync makes Cell the exact CellGroup ID and cleans the Cell only when
-	// paracell sync cleans it, so an unattended sync never removes another
-	// Cell, such as an abandoned one, that a person has to check first.
+	Cell   string
 	BySync bool
 }
 
@@ -45,24 +42,23 @@ func (u CleanCellUseCase) Execute(ctx context.Context, input CleanCellInput) err
 	if input.BySync && !service.IsCleanedBySyncService(group, cells.Tickets) {
 		return fmt.Errorf("cell %q is not cleaned by sync: its ticket is not merged", input.Cell)
 	}
-	drivers := group.ResourceDrivers(commander.Workspace.Driver)
-	workspace, err := u.WorkspaceFactory.Workspace(drivers.Workspace)
+	workspace, err := u.WorkspaceFactory.Workspace(commander.Workspace().Driver())
 	if err != nil {
-		return err
+		return fmt.Errorf("cell %s: %w", group.Name(), err)
 	}
-	containers, err := u.ContainerFactory.Container(drivers.Container)
+	containers, err := u.ContainerFactory.Container(group.ContainerDriver())
 	if err != nil {
-		return err
+		return fmt.Errorf("cell %s: %w", group.Name(), err)
 	}
-	source, err := u.SourceFactory.Source(drivers.Source)
+	source, err := u.SourceFactory.Source(group.SourceDriver())
 	if err != nil {
+		return fmt.Errorf("cell %s: %w", group.Name(), err)
+	}
+	targets, dependencies := cell.SelectCellGroupMembersService(group.ID(), cells.Targets, cells.Dependencies)
+	if err := ignoreNotFound(workspace.CleanWorkspace(ctx, cell.BuildWorkspaceResourceService(group, commander, targets))); err != nil {
 		return err
 	}
-	targets, dependencies := cell.SelectCellGroupMembersService(group.ID, cells.Targets, cells.Dependencies)
-	if err := ignoreNotFound(workspace.CleanWorkspace(ctx, group.WorkspaceResource(commander.Workspace))); err != nil {
-		return err
-	}
-	containerResources := cell.BuildContainerResourcesService(group, targets, dependencies, nil)
+	containerResources := service.BuildContainerResourcesService(group, targets, dependencies, nil)
 	if err := ignoreNotFound(containers.CleanContainers(ctx, containerResources)); err != nil {
 		return err
 	}
@@ -80,30 +76,30 @@ func (u CleanCellUseCase) Execute(ctx context.Context, input CleanCellInput) err
 	return u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
 		groups := make([]cell.CellGroup, 0, len(latest.Groups))
 		for _, current := range latest.Groups {
-			if current.ID != group.ID {
+			if current.ID() != group.ID() {
 				groups = append(groups, current)
 			}
 		}
 		commanders := make([]cell.CommanderCell, 0, len(latest.Commanders))
 		for _, current := range latest.Commanders {
-			if current.CellGroupID != group.ID {
+			if current.CellGroupID() != group.ID() {
 				commanders = append(commanders, current)
 			}
 		}
 		remainingTargets := make([]cell.TargetCell, 0, len(latest.Targets))
 		for _, target := range latest.Targets {
-			if target.CellGroupID != group.ID {
+			if target.CellGroupID() != group.ID() {
 				remainingTargets = append(remainingTargets, target)
 			}
 		}
 		remainingDependencies := make([]cell.DependencyCell, 0, len(latest.Dependencies))
 		for _, dependency := range latest.Dependencies {
-			if dependency.CellGroupID != group.ID {
+			if dependency.CellGroupID() != group.ID() {
 				remainingDependencies = append(remainingDependencies, dependency)
 			}
 		}
 		latest.Groups, latest.Commanders, latest.Targets, latest.Dependencies = groups, commanders, remainingTargets, remainingDependencies
-		latest.removeReview(group.TicketID)
+		latest.removeReview(group.TicketID())
 		return latest, nil
 	})
 }

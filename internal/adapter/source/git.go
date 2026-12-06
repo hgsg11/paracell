@@ -34,17 +34,14 @@ func (a GitSourceAdapter) CreateSource(ctx context.Context, source cell.SourceRe
 	return a.addWorktree(ctx, source)
 }
 
-// ensureTopLevel rejects a source path that is a subdirectory of a repository.
-// The worktree of the whole repository would be placed at that path, so the
-// Cell directory would no longer mirror the workspace.
 func (a GitSourceAdapter) ensureTopLevel(ctx context.Context, source cell.SourceResource) error {
 	output, err := a.Runner.Output(ctx, "git", append(a.gitArgs(source), "rev-parse", "--show-toplevel")...)
 	if err != nil {
-		return fmt.Errorf("source path %q is not a git repository: %w", source.RepositoryPath, err)
+		return fmt.Errorf("source path %q is not a git repository: %w", source.RepositoryPath(), err)
 	}
 	repository := a.gitArgs(source)[1]
 	if canonicalPath(strings.TrimSpace(output)) != canonicalPath(repository) {
-		return fmt.Errorf("source path %q must be the top level of a git repository, but the repository starts at %q", source.RepositoryPath, strings.TrimSpace(output))
+		return fmt.Errorf("source path %q must be the top level of a git repository, but the repository starts at %q", source.RepositoryPath(), strings.TrimSpace(output))
 	}
 	return nil
 }
@@ -80,7 +77,6 @@ func (a GitSourceAdapter) hasOrigin(ctx context.Context, source cell.SourceResou
 	return false, nil
 }
 
-// hasRef reports whether ref exists. show-ref exits 1 only when the ref is missing.
 func (a GitSourceAdapter) hasRef(ctx context.Context, source cell.SourceResource, ref string) (bool, error) {
 	err := a.Runner.Run(ctx, "git", append(a.gitArgs(source), "show-ref", "--verify", "--quiet", ref)...)
 	if err == nil {
@@ -95,36 +91,36 @@ func (a GitSourceAdapter) hasRef(ctx context.Context, source cell.SourceResource
 
 func (a GitSourceAdapter) addWorktree(ctx context.Context, source cell.SourceResource) error {
 	args := append(a.gitArgs(source), "worktree", "add")
-	local, err := a.hasRef(ctx, source, "refs/heads/"+source.Branch)
+	local, err := a.hasRef(ctx, source, "refs/heads/"+source.Branch())
 	if err != nil {
 		return err
 	}
 	if local {
-		return a.Runner.Run(ctx, "git", append(args, a.worktreePath(source), source.Branch)...)
+		return a.Runner.Run(ctx, "git", append(args, a.worktreePath(source), source.Branch())...)
 	}
-	remote, err := a.hasRef(ctx, source, "refs/remotes/"+originRemote+"/"+source.Branch)
+	remote, err := a.hasRef(ctx, source, "refs/remotes/"+originRemote+"/"+source.Branch())
 	if err != nil {
 		return err
 	}
 	if remote {
-		return a.Runner.Run(ctx, "git", append(args, "--track", "-b", source.Branch, a.worktreePath(source), originRemote+"/"+source.Branch)...)
+		return a.Runner.Run(ctx, "git", append(args, "--track", "-b", source.Branch(), a.worktreePath(source), originRemote+"/"+source.Branch())...)
 	}
-	args = append(args, "-b", source.Branch, a.worktreePath(source))
-	if source.Base != "" && source.Base != "current" {
-		args = append(args, source.Base)
+	args = append(args, "-b", source.Branch(), a.worktreePath(source))
+	if source.Base() != "" && source.Base() != "current" {
+		args = append(args, source.Base())
 	}
 	return a.Runner.Run(ctx, "git", args...)
 }
 
 func (a GitSourceAdapter) worktreePath(source cell.SourceResource) string {
-	if filepath.IsAbs(source.WorktreePath) || a.Root == "" {
-		return source.WorktreePath
+	if filepath.IsAbs(source.WorktreePath()) || a.Root == "" {
+		return source.WorktreePath()
 	}
-	return filepath.Join(a.Root, source.WorktreePath)
+	return filepath.Join(a.Root, source.WorktreePath())
 }
 
 func (a GitSourceAdapter) gitArgs(source cell.SourceResource) []string {
-	repository := source.RepositoryPath
+	repository := source.RepositoryPath()
 	if repository == "" {
 		repository = "."
 	}

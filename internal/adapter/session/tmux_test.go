@@ -218,7 +218,7 @@ func TestCreateWorkspaceは途中失敗時に部分Workspaceを削除して再�
 	}}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
 	resource := cellWorkspaceResource("", []cell.WorkspaceWindow{
-		{Name: "editor"}, {Name: "server"},
+		testWindow(t, "editor", ""), testWindow(t, "server", ""),
 	})
 
 	err := adapter.CreateWorkspace(context.Background(), resource)
@@ -529,8 +529,8 @@ func TestCreateWorkspaceは指定Windowを作る(t *testing.T) {
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
 	resource := namedWorkspaceResource("123", []cell.WorkspaceWindow{
-		{Name: "123:editor"},
-		{Name: "123:server"},
+		testWindow(t, "123:editor", ""),
+		testWindow(t, "123:server", ""),
 	})
 
 	if err := adapter.CreateWorkspace(context.Background(), resource); err != nil {
@@ -569,9 +569,9 @@ func TestCreateWorkspaceはWindow作成後にCommandをEnterで実行する(t *t
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
 	resource := namedWorkspaceResource("123", []cell.WorkspaceWindow{
-		{Name: "123:editor", Command: "nvim ."},
-		{Name: "server"},
-		{Name: "123:test", Command: "go test ./..."},
+		testWindow(t, "123:editor", "nvim ."),
+		testWindow(t, "server", ""),
+		testWindow(t, "123:test", "go test ./..."),
 	})
 
 	if err := adapter.CreateWorkspace(context.Background(), resource); err != nil {
@@ -621,7 +621,7 @@ func TestCreateWorkspaceは複数IssueのPopupBindingをWorkspaceごとに分離
 
 	for _, resource := range cells {
 		if err := adapter.CreateWorkspace(context.Background(), resource); err != nil {
-			t.Fatalf("CreateWorkspace(%s)でエラーが返った: %v", resource.Name, err)
+			t.Fatalf("CreateWorkspace(%s)でエラーが返った: %v", resource.Name(), err)
 		}
 	}
 
@@ -668,7 +668,7 @@ func legacyCellRunner() *fakeRunner {
 func TestCreateWorkspaceは専用serverだけに作りdefaultServerを触らない(t *testing.T) {
 	runner := &fakeRunner{}
 	adapter := TmuxAdapter{Runner: runner, Root: "/project"}
-	if err := adapter.CreateWorkspace(context.Background(), namedWorkspaceResource("123", []cell.WorkspaceWindow{{Name: "a", Command: "ls"}, {Name: "b"}})); err != nil {
+	if err := adapter.CreateWorkspace(context.Background(), namedWorkspaceResource("123", []cell.WorkspaceWindow{testWindow(t, "a", "ls"), testWindow(t, "b", "")})); err != nil {
 		t.Fatal(err)
 	}
 	for _, call := range append(append([]string(nil), runner.calls...), runner.environmentCalls...) {
@@ -813,4 +813,13 @@ func TestShellQuoteはsingleQuoteを含む名前を安全に引用する(t *test
 	if got := shellQuote("a'b c"); got != `'a'\''b c'` {
 		t.Fatalf("shellQuote = %s", got)
 	}
+}
+
+func testWindow(t *testing.T, name string, command string) cell.WorkspaceWindow {
+	t.Helper()
+	window, err := cell.NewWorkspaceWindow(name, command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return window
 }

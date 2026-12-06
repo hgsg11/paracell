@@ -108,14 +108,14 @@ func (p queueTestPorts) sync(t *testing.T) SyncCellsOutput {
 func (p queueTestPorts) startedIssues() []string {
 	var issues []string
 	for _, group := range p.cells.Groups {
-		issues = append(issues, group.Issue)
+		issues = append(issues, group.Issue())
 	}
 	return issues
 }
 
 func (p queueTestPorts) groupForIssue(issue string) (cell.CellGroup, bool) {
 	for _, group := range p.cells.Groups {
-		if group.Issue == issue {
+		if group.Issue() == issue {
 			return group, true
 		}
 	}
@@ -290,7 +290,7 @@ func TestSync_AC6_開始できるチケットのQueueEntryからCellを作りent
 		t.Fatalf("started = %v", got)
 	}
 	group, ok := ports.groupForIssue("1")
-	if !ok || group.TicketID != first.ID || group.Template != "feat" || group.Creation.Status != cell.CreationReady {
+	if !ok || group.TicketID() != first.ID || group.Template() != "feat" || group.Creation().Status() != cell.CreationReady {
 		t.Fatalf("group = %#v", group)
 	}
 	if ports.ticketOf(t, "1").Status != ticket.Implementing || ports.ticketOf(t, "3").Status != ticket.Implementing || ports.ticketOf(t, "2").Status != ticket.Waiting {
@@ -518,7 +518,7 @@ func TestSyncはForkが失敗したチケットを報告しCellGroupがあれば
 		t.Fatalf("output = %#v", output)
 	}
 	group, ok := ports.groupForIssue("1")
-	if !ok || group.Creation.Status != cell.CreationFailed || ports.ticketOf(t, "1").Status != ticket.Implementing {
+	if !ok || group.Creation().Status() != cell.CreationFailed || ports.ticketOf(t, "1").Status != ticket.Implementing {
 		t.Fatalf("group = %#v, ticket = %#v", group, ports.ticketOf(t, "1"))
 	}
 	ports.createSourceErr = nil
@@ -559,7 +559,7 @@ func TestForkCellはチケットを持たずキューに入らない(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if group := ports.groupOf(t, forked); group.TicketID != "" {
+	if group := ports.groupOf(t, forked); group.TicketID() != "" {
 		t.Fatalf("fork set TicketID: %#v", group)
 	}
 	if got := ports.queuedIssues(); !reflect.DeepEqual(got, []string{"1"}) || len(ports.cells.Tickets) != 1 {

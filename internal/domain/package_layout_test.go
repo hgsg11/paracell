@@ -13,13 +13,10 @@ import (
 
 const domainImportPath = "github.com/hgsg11/paracell/internal/domain"
 
-// allowedDomainImports is the dependency direction between the domain
-// subpackages. The root package, which holds only the common errors, may be
-// imported by every subpackage.
 var allowedDomainImports = map[string][]string{
 	"template": nil,
-	"cell":     {"template"},
-	"agent":    {"cell"},
+	"cell":     nil,
+	"agent":    nil,
 	"review":   nil,
 	"queue":    nil,
 	"plan":     nil,
@@ -103,8 +100,7 @@ func TestTemplateパッケージはtext_templateを別名texttemplateでimport�
 	}
 }
 
-// Each subpackage imports only the domain packages its direction allows.
-func TestDomainサブパッケージのimportは依存の向きに従う(t *testing.T) {
+func TestDomain_AC1_サブパッケージのimportは依存の向きに従う(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -134,8 +130,28 @@ func TestDomainサブパッケージのimportは依存の向きに従う(t *test
 	}
 }
 
-// domainImportsOf returns the domain subpackages that the Go files of dir
-// import, with "" for the root package.
+func TestDomain_AC5_cellとagentにはコメントがない(t *testing.T) {
+	for _, dir := range []string{"cell", "agent"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range files {
+			parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ParseComments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, group := range parsed.Comments {
+				for _, comment := range group.List {
+					if !strings.HasPrefix(comment.Text, "//go:") {
+						t.Errorf("%s has a comment: %s", file, comment.Text)
+					}
+				}
+			}
+		}
+	}
+}
+
 func domainImportsOf(t *testing.T, dir string) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -149,8 +165,6 @@ func domainImportsOf(t *testing.T, dir string) []string {
 	return imports
 }
 
-// domainImportsOfFile returns the domain subpackages that file imports, with ""
-// for the root package.
 func domainImportsOfFile(t *testing.T, file string) []string {
 	t.Helper()
 	parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)

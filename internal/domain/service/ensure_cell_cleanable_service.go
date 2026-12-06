@@ -8,9 +8,9 @@ import (
 )
 
 func EnsureCellCleanableService(group cell.CellGroup, tickets []ticket.DevelopmentTicket) error {
-	t, ok := ticket.FindTicket(tickets, group.TicketID)
+	t, ok := ticket.FindTicket(tickets, group.TicketID())
 	if !ok || t.Status.IsTerminal() {
 		return nil
 	}
-	return fmt.Errorf("cell %s cannot be cleaned: its ticket is %s, not merged or excluded", group.Name().Value, t.Status)
+	return fmt.Errorf("cell %s cannot be cleaned: its ticket is %s, not merged or excluded", group.Name(), t.Status)
 }

@@ -8,13 +8,12 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 func TestGatewayLabelsは単一PortをServiceRoleCellProjectのHostだけへRouteする(t *testing.T) {
-	resources := gatewayTestCell()
+	resources := gatewayTestCell(t)
 
-	labels := gatewayLabels(resources, "paracell-myapp-123-web", "frontend", map[string][]dockerPortBinding{
+	labels := gatewayLabels(resources, "paracell-myapp-123", "paracell-myapp-123-web", "frontend", map[string][]dockerPortBinding{
 		"3000/tcp": {{HostPort: "13000"}},
 	})
 
@@ -33,9 +32,9 @@ func TestGatewayLabelsは単一PortをServiceRoleCellProjectのHostだけへRout
 }
 
 func TestGatewayLabelsは複数PortへPortPrefix付きHostを作る(t *testing.T) {
-	resources := gatewayTestCell()
+	resources := gatewayTestCell(t)
 
-	labels := gatewayLabels(resources, "paracell-myapp-123-web", "frontend", map[string][]dockerPortBinding{
+	labels := gatewayLabels(resources, "paracell-myapp-123", "paracell-myapp-123-web", "frontend", map[string][]dockerPortBinding{
 		"8080/tcp": nil,
 		"3000/tcp": nil,
 		"53/udp":   nil,
@@ -201,17 +200,14 @@ func TestCreateContainersはCellContainerへGatewayRouteを登録する(t *testi
 		},
 	}
 	adapter := DockerCLIAdapter{Runner: runner, Root: "/project"}
-	resources := gatewayTestCell()
-	templates := []template.ContainerTemplate{{
-		Name: "web",
-		Mode: template.Target,
-		Environments: []template.Environment{
-			{Name: "APP_ENV", Value: "cell"},
-			{Name: "EMPTY_VALUE", Value: ""},
-		},
-	}}
+	resources := cell.NewContainerResources("123", "myapp", "paracell-myapp-123", "", []cell.ContainerResource{
+		newTargetResource(t, "paracell-myapp-123-web", "", "", ".paracell/cells/123/source", "web", []cell.Environment{
+			cell.NewEnvironment("APP_ENV", "cell"),
+			cell.NewEnvironment("EMPTY_VALUE", ""),
+		}, nil),
+	})
 
-	if _, err := adapter.CreateContainers(context.Background(), withContainerTemplates(resources, templates)); err != nil {
+	if _, err := adapter.CreateContainers(context.Background(), resources); err != nil {
 		t.Fatalf("CreateContainers returned error: %v", err)
 	}
 	if len(runner.runCalls) != 4 {
@@ -243,10 +239,9 @@ func TestCreateContainersはAliasやPortがなくてもGatewayをCellNetworkへ�
 		},
 	}
 	adapter := DockerCLIAdapter{Runner: runner}
-	resources := gatewayTestCell()
-	templates := []template.ContainerTemplate{{Name: "web", Mode: template.Target}}
+	resources := gatewayTestCell(t)
 
-	if _, err := adapter.CreateContainers(context.Background(), withContainerTemplates(resources, templates)); err != nil {
+	if _, err := adapter.CreateContainers(context.Background(), resources); err != nil {
 		t.Fatalf("CreateContainers returned error: %v", err)
 	}
 	if got := runner.runCalls[2]; got != "docker network connect paracell-myapp-123 paracell-gateway" {
@@ -297,14 +292,12 @@ func TestCreateContainersは途中失敗時に作成済みContainerとNetworkを
 		},
 	}
 	adapter := DockerCLIAdapter{Runner: runner}
-	containerResources := gatewayTestCell()
-	containerResources.Items = append(containerResources.Items, cell.NewContainerResource("paracell-myapp-123-db", nil, "db", template.Target, nil, nil))
-	templates := []template.ContainerTemplate{
-		{Name: "db", Mode: template.Target},
-		{Name: "web", Mode: template.Target},
-	}
+	containerResources := cell.NewContainerResources("123", "myapp", "paracell-myapp-123", "", []cell.ContainerResource{
+		newTargetResource(t, "paracell-myapp-123-web", "", "", ".paracell/cells/123/source", "web", nil, nil),
+		newTargetResource(t, "paracell-myapp-123-db", "", "", "", "db", nil, nil),
+	})
 
-	_, err := adapter.CreateContainers(context.Background(), withContainerTemplates(containerResources, templates))
+	_, err := adapter.CreateContainers(context.Background(), containerResources)
 	if err == nil || !strings.Contains(err.Error(), "container start failed") {
 		t.Fatalf("error = %v", err)
 	}
@@ -318,31 +311,11 @@ func TestCreateContainersは途中失敗時に作成済みContainerとNetworkを
 	}
 }
 
-func gatewayTestCell() cell.ContainerResources {
+func gatewayTestCell(t *testing.T) cell.ContainerResources {
+	t.Helper()
 	return cell.NewContainerResources("123", "myapp", "paracell-myapp-123", "", []cell.ContainerResource{
-		func() cell.ContainerResource {
-			r := cell.NewContainerResource("paracell-myapp-123-web", nil, "web", template.Target, nil, nil)
-			r.SourcePath = ".paracell/cells/123/source"
-			return r
-		}(),
+		newTargetResource(t, "paracell-myapp-123-web", "", "", ".paracell/cells/123/source", "web", nil, nil),
 	})
-}
-
-func withContainerTemplates(resources cell.ContainerResources, templates []template.ContainerTemplate) cell.ContainerResources {
-	byName := make(map[string]template.ContainerTemplate, len(templates))
-	for _, containerTemplate := range templates {
-		byName[containerTemplate.Name] = containerTemplate
-	}
-	for index := range resources.Items {
-		containerTemplate, ok := byName[resources.Items[index].SourceContainer]
-		if !ok {
-			continue
-		}
-		resources.Items[index].Mode = containerTemplate.Mode
-		resources.Items[index].Environments = containerTemplate.Environments
-		resources.Items[index].Mounts = containerTemplate.Mounts
-	}
-	return resources
 }
 
 func gatewayRunCommand(publish string) string {

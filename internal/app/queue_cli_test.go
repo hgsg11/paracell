@@ -104,8 +104,7 @@ func (p queueCLIProject) queue(t *testing.T, issue string, title string, declara
 func (p queueCLIProject) startFirstTicket(t *testing.T) {
 	t.Helper()
 	if err := p.store.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
-		running := appTestCell("cell-1", "1", "default")
-		running.Group.TicketID = set.Tickets[0].ID
+		running := appTicketCell("cell-1", "1", "default", set.Tickets[0].ID)
 		if err := set.Tickets[0].Implementing(); err != nil {
 			return set, err
 		}

@@ -8,13 +8,10 @@ import (
 )
 
 type MergeCellInput struct {
-	Cell string
-	// Method is how the open pull requests are merged; empty means MergeCommit.
+	Cell   string
 	Method MergeMethod
 }
 
-// MergeCellUseCase merges the pull requests of a Cell in review on the
-// provider. A person decides to merge; Paracell carries it out.
 type MergeCellUseCase struct {
 	Config        ConfigPort
 	Cells         CellPort
@@ -36,7 +33,7 @@ func (u MergeCellUseCase) Execute(ctx context.Context, input MergeCellInput) (ti
 	}
 	review, ok := set.review(current.ID)
 	if !ok {
-		return ticket.DevelopmentTicket{}, fmt.Errorf("cell %s: %w", group.Name().Value, ErrNoReview)
+		return ticket.DevelopmentTicket{}, fmt.Errorf("cell %s: %w", group.Name(), ErrNoReview)
 	}
 	port, err := reviewPort(ctx, u.Config, u.ReviewFactory)
 	if err != nil {
@@ -57,5 +54,5 @@ func (u MergeCellUseCase) Execute(ctx context.Context, input MergeCellInput) (ti
 	if err := mergeOpenPullRequests(ctx, port, pullRequests, reports, method); err != nil {
 		return ticket.DevelopmentTicket{}, err
 	}
-	return changeCellTicket(ctx, u.Cells, group.ID, mergeTicket)
+	return changeCellTicket(ctx, u.Cells, group.ID(), mergeTicket)
 }

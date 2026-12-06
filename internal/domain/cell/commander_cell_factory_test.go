@@ -3,60 +3,55 @@ package cell
 import (
 	"reflect"
 	"testing"
-
-	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
-func TestCommanderCellFactoryRestoreは保存値からCellを戻す(t *testing.T) {
-	windows := []RestoredWorkspaceWindow{{Name: "agent", Command: "codex implement"}, {Name: "shell", Command: ""}}
-	cell, err := CommanderCellFactory{}.Restore("commander", "group", "tmux", windows, "pending", 7)
+func TestCommanderCellFactoryRestoreは保存値と版からCellを戻す(t *testing.T) {
+	workspace := newTestWorkspace(t, newTestWindow(t, "agent", "codex implement"), newTestWindow(t, "shell", ""))
+
+	commander, err := CommanderCellFactory{}.Restore("commander", "group", workspace, "pending", 7)
+
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := CommanderCell{
-		ID: "commander", CellGroupID: "group",
-		Workspace: NewWorkspace(template.Tmux, []WorkspaceWindow{{Name: "agent", Command: "codex implement"}, {Name: "shell"}}),
-		Status:    Pending, Version: 7,
-	}
-	if !reflect.DeepEqual(cell, want) {
-		t.Fatalf("cell = %#v, want %#v", cell, want)
+	want := CommanderCell{id: "commander", cellGroupID: "group", workspace: workspace, status: Pending, version: 7}
+	if !reflect.DeepEqual(commander, want) {
+		t.Fatalf("commander = %#v, want %#v", commander, want)
 	}
 }
 
-func TestCommanderCellFactoryRestoreはReadyも戻す(t *testing.T) {
-	cell, err := CommanderCellFactory{}.Restore("commander", "group", "tmux", nil, "ready", 1)
+func TestCommanderCellFactoryRestoreは未知のworkspace_driver名を受け入れる(t *testing.T) {
+	workspace, err := NewWorkspace("screen", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cell.Status != Ready || cell.Version != 1 || len(cell.Workspace.Windows) != 0 {
-		t.Fatalf("cell = %#v", cell)
+
+	commander, err := CommanderCellFactory{}.Restore("commander", "group", workspace, "ready", 1)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if commander.Workspace().Driver() != "screen" {
+		t.Fatalf("driver = %q", commander.Workspace().Driver())
 	}
 }
 
 func TestCommanderCellFactoryRestoreは不正な値を拒否する(t *testing.T) {
+	workspace := newTestWorkspace(t)
 	cases := map[string]func() error{
-		"workspace driver": func() error {
-			_, err := CommanderCellFactory{}.Restore("commander", "group", "screen", nil, "ready", 1)
-			return err
-		},
-		"window": func() error {
-			_, err := CommanderCellFactory{}.Restore("commander", "group", "tmux", []RestoredWorkspaceWindow{{Name: "", Command: "codex"}}, "ready", 1)
-			return err
-		},
 		"status": func() error {
-			_, err := CommanderCellFactory{}.Restore("commander", "group", "tmux", nil, "running", 1)
+			_, err := CommanderCellFactory{}.Restore("commander", "group", workspace, "running", 1)
 			return err
 		},
 		"version 0": func() error {
-			_, err := CommanderCellFactory{}.Restore("commander", "group", "tmux", nil, "ready", 0)
+			_, err := CommanderCellFactory{}.Restore("commander", "group", workspace, "ready", 0)
 			return err
 		},
 		"id": func() error {
-			_, err := CommanderCellFactory{}.Restore("", "group", "tmux", nil, "ready", 1)
+			_, err := CommanderCellFactory{}.Restore("", "group", workspace, "ready", 1)
 			return err
 		},
 		"CellGroup reference": func() error {
-			_, err := CommanderCellFactory{}.Restore("commander", "", "tmux", nil, "ready", 1)
+			_, err := CommanderCellFactory{}.Restore("commander", "", workspace, "ready", 1)
 			return err
 		},
 	}

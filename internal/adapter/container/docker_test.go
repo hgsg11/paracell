@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 func TestCreateContainersはTargetを作りDependencyを接続する(t *testing.T) {
@@ -17,12 +16,8 @@ func TestCreateContainersはTargetを作りDependencyを接続する(t *testing.
 		`{"Config":{"Image":"db:latest"},"Mounts":[],"NetworkSettings":{"Networks":{"default":{"Aliases":["db"]}}}}`,
 	}}
 	resources := cell.NewContainerResources("42", "sample", "cell-42", "", []cell.ContainerResource{
-		func() cell.ContainerResource {
-			r := cell.NewContainerResource("cell-42-app", nil, "app", template.Target, []template.Environment{{Name: "A", Value: "B"}}, nil)
-			r.SourcePath = ".paracell/cells/42/source"
-			return r
-		}(),
-		cell.NewContainerResource("db", nil, "db", template.Dependency, nil, nil),
+		newTargetResource(t, "cell-42-app", "", "", ".paracell/cells/42/source", "app", []cell.Environment{cell.NewEnvironment("A", "B")}, nil),
+		newDependencyResource(t, "db"),
 	})
 	networks, err := (DockerCLIAdapter{Runner: runner, Root: "/project"}).CreateContainers(context.Background(), resources)
 	if err != nil {
@@ -38,6 +33,24 @@ func TestCreateContainersはTargetを作りDependencyを接続する(t *testing.
 	if !contains(networks["db"], "cell-42") {
 		t.Fatalf("dependency networks = %v, want issue-specific network cell-42", networks["db"])
 	}
+}
+
+func newTargetResource(t *testing.T, name, target, role, sourcePath, sourceContainer string, environments []cell.Environment, mounts []cell.Mount) cell.ContainerResource {
+	t.Helper()
+	container, err := cell.NewContainer(nil, sourceContainer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cell.NewTargetContainerResource(name, target, role, sourcePath, container, environments, mounts)
+}
+
+func newDependencyResource(t *testing.T, sourceContainer string) cell.ContainerResource {
+	t.Helper()
+	container, err := cell.NewContainer(nil, sourceContainer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cell.NewDependencyContainerResource(container)
 }
 
 func contains(items []string, value string) bool {
@@ -63,8 +76,8 @@ func TestCopiedVolumeNameは同一ServiceとPathで共有する(t *testing.T) {
 func TestCopyMountsは同じSourcePathのVolumeを共有する(t *testing.T) {
 	adapter := DockerCLIAdapter{Runner: &fakeRunner{}}
 	mount := dockerMount{Type: "volume", Name: "compose-data", Destination: "/var/lib/data", RW: true}
-	first := cell.NewContainerResource("cell-a-api", nil, "database", template.Target, nil, nil)
-	second := cell.NewContainerResource("cell-a-worker", nil, "database", template.Target, nil, nil)
+	first := newTargetResource(t, "cell-a-api", "", "", "", "database", nil, nil)
+	second := newTargetResource(t, "cell-a-worker", "", "", "", "database", nil, nil)
 	prepared := map[string]struct{}{}
 	firstMounts, err := adapter.copyMounts(context.Background(), "cell-network", "", first, []dockerMount{mount}, nil, prepared)
 	if err != nil {
@@ -145,8 +158,8 @@ func TestCreateContainersはDocker資源名を小文字に変換する(t *testin
 		`{"Config":{"Image":"db:latest"},"Mounts":[],"NetworkSettings":{"Networks":{"default":{"Aliases":["db"]}}}}`,
 	}}
 	resources := cell.NewContainerResources("ABC-42", "Sample", "paracell-Sample-ABC-42", "", []cell.ContainerResource{
-		cell.NewContainerResource("paracell-Sample-ABC-42-Api-App", nil, "App", template.Target, nil, nil),
-		cell.NewContainerResource("DB", nil, "DB", template.Dependency, nil, nil),
+		newTargetResource(t, "paracell-Sample-ABC-42-Api-App", "", "", "", "App", nil, nil),
+		newDependencyResource(t, "DB"),
 	})
 	networks, err := (DockerCLIAdapter{Runner: runner, Root: "/project"}).CreateContainers(context.Background(), resources)
 	if err != nil {
@@ -177,7 +190,7 @@ func TestCreateContainersはDocker資源名を小文字に変換する(t *testin
 func TestCleanContainersはDocker資源名を小文字に変換する(t *testing.T) {
 	runner := &fakeRunner{gatewayInspectError: errors.New("No such container: paracell-gateway"), gatewayInspectOutput: new(string)}
 	resources := cell.NewContainerResources("ABC-42", "Sample", "paracell-Sample-ABC-42", "", []cell.ContainerResource{
-		cell.NewContainerResource("paracell-Sample-ABC-42-Api-App", nil, "App", template.Target, nil, nil),
+		newTargetResource(t, "paracell-Sample-ABC-42-Api-App", "", "", "", "App", nil, nil),
 	})
 	if err := (DockerCLIAdapter{Runner: runner}).CleanContainers(context.Background(), resources); err != nil {
 		t.Fatal(err)
@@ -186,7 +199,7 @@ func TestCleanContainersはDocker資源名を小文字に変換する(t *testing
 	if !strings.Contains(calls, "docker rm -f paracell-sample-abc-42-api-app") || !strings.Contains(calls, "docker network rm paracell-sample-abc-42") {
 		t.Fatalf("calls = %s", calls)
 	}
-	if resources.Network != "paracell-Sample-ABC-42" || resources.Items[0].Name != "paracell-Sample-ABC-42-Api-App" {
+	if resources.Network() != "paracell-Sample-ABC-42" || resources.Items()[0].Name() != "paracell-Sample-ABC-42-Api-App" {
 		t.Fatal("input resources must not be modified")
 	}
 }
@@ -200,10 +213,8 @@ func TestCopiedVolumeNameは小文字を返す(t *testing.T) {
 func TestCreateContainersは同じServiceを使うターゲットを区別する(t *testing.T) {
 	inspect := `{"Config":{"Image":"app:latest"},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostPort":"8080"}]}},"Mounts":[{"Type":"volume","Name":"compose-data","Destination":"/data","RW":true}],"NetworkSettings":{"Networks":{"default":{"Aliases":["app"]}}}}`
 	runner := &fakeRunner{outputs: []string{inspect, inspect}}
-	api := cell.NewContainerResource("paracell-Sample-42-API-app", nil, "app", template.Target, []template.Environment{{Name: "ROLE", Value: "api"}}, nil)
-	api.Target, api.Role = "API", "app.API"
-	worker := cell.NewContainerResource("paracell-Sample-42-worker-app", nil, "app", template.Target, []template.Environment{{Name: "ROLE", Value: "worker"}}, nil)
-	worker.Target, worker.Role = "worker", "app.worker"
+	api := newTargetResource(t, "paracell-Sample-42-API-app", "API", "app.API", "", "app", []cell.Environment{cell.NewEnvironment("ROLE", "api")}, nil)
+	worker := newTargetResource(t, "paracell-Sample-42-worker-app", "worker", "app.worker", "", "app", []cell.Environment{cell.NewEnvironment("ROLE", "worker")}, nil)
 	resources := cell.NewContainerResources("42", "Sample", "paracell-Sample-42", "", []cell.ContainerResource{worker, api})
 	networks, err := (DockerCLIAdapter{Runner: runner, Root: "/project"}).CreateContainers(context.Background(), resources)
 	if err != nil {
@@ -240,12 +251,7 @@ func TestCreateContainersはFilesを元のMountより優先する(t *testing.T) 
 	runner := &fakeRunner{outputs: []string{
 		`{"Config":{"Image":"app:latest"},"Mounts":[{"Type":"volume","Name":"compose-data","Destination":"/data/","RW":true},{"Type":"volume","Name":"compose-cache","Destination":"/cache","RW":true}],"NetworkSettings":{"Networks":{"default":{"Aliases":["app"]}}}}`,
 	}}
-	mount, err := template.NewMount("/data", "fixtures")
-	if err != nil {
-		t.Fatal(err)
-	}
-	app := cell.NewContainerResource("cell-42-app", nil, "app", template.Target, nil, []template.Mount{mount})
-	app.SourcePath = ".paracell/cells/42"
+	app := newTargetResource(t, "cell-42-app", "", "", ".paracell/cells/42", "app", nil, []cell.Mount{cell.NewMount("/data", "fixtures")})
 	if _, err := (DockerCLIAdapter{Runner: runner, Root: "/project"}).CreateContainers(context.Background(), cell.NewContainerResources("42", "sample", "cell-42", ".paracell/cells/42", []cell.ContainerResource{app})); err != nil {
 		t.Fatal(err)
 	}
@@ -273,12 +279,7 @@ func TestCreateContainersはプロジェクト内のBindMountとFilesをCellの�
 			runner := &fakeRunner{outputs: []string{
 				`{"Config":{"Image":"app:latest"},"Mounts":[{"Type":"bind","Source":"` + tt.bindSource + `","Destination":"/data","RW":true},{"Type":"bind","Source":"/outside/cache","Destination":"/cache","RW":true}],"NetworkSettings":{"Networks":{"default":{"Aliases":["app"]}}}}`,
 			}}
-			mount, err := template.NewMount("/fixtures", "fixtures")
-			if err != nil {
-				t.Fatal(err)
-			}
-			app := cell.NewContainerResource("cell-42-app", nil, "app", template.Target, nil, []template.Mount{mount})
-			app.SourcePath = tt.worktree
+			app := newTargetResource(t, "cell-42-app", "", "", tt.worktree, "app", nil, []cell.Mount{cell.NewMount("/fixtures", "fixtures")})
 			if _, err := (DockerCLIAdapter{Runner: runner, Root: "/project"}).CreateContainers(context.Background(), cell.NewContainerResources("42", "sample", "cell-42", ".paracell/cells/42", []cell.ContainerResource{app})); err != nil {
 				t.Fatal(err)
 			}

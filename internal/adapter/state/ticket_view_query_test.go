@@ -16,8 +16,7 @@ import (
 
 func saveTicketWithCell(t *testing.T, adapter SQLiteCellAdapter, stored ticket.DevelopmentTicket) {
 	t.Helper()
-	group, commander := persistedTestCell(t, "group-"+stored.Issue, "commander-"+stored.Issue, stored.Issue)
-	group.TicketID = stored.ID
+	group, commander := persistedTicketCell(t, "group-"+stored.Issue, "commander-"+stored.Issue, stored.Issue, stored.ID)
 	if err := adapter.UpdateCells(context.Background(), func(set usecase.CellSet) (usecase.CellSet, error) {
 		set.Tickets = append(set.Tickets, stored)
 		set.Groups = append(set.Groups, group)

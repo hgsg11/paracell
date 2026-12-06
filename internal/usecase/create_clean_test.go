@@ -27,17 +27,17 @@ func TestForkCellは新しいTemplateからCellを作る(t *testing.T) {
 		t.Fatal(err)
 	}
 	group := ports.groupOf(t, commanderCell)
-	if group.Template != "feat" || len(ports.cells.Targets) != 1 || group.Creation.Status != cell.CreationReady {
+	if group.Template() != "feat" || len(ports.cells.Targets) != 1 || group.Creation().Status() != cell.CreationReady {
 		t.Fatalf("cell = %#v, group = %#v", commanderCell, group)
 	}
-	if !reflect.DeepEqual(commanderCell, ports.cells.Commanders[0]) || commanderCell.Version == 0 {
+	if !reflect.DeepEqual(commanderCell, ports.cells.Commanders[0]) || commanderCell.Version() == 0 {
 		t.Fatalf("returned cell %#v is not the stored %#v", commanderCell, ports.cells.Commanders[0])
 	}
-	if got := ports.createdSources[0].Branch; got != "feat/42" {
+	if got := ports.createdSources[0].Branch(); got != "feat/42" {
 		t.Fatalf("branch = %q, want feat/42", got)
 	}
-	if got, want := group.ResourceDrivers(commanderCell.Workspace.Driver), cell.NewCellDrivers(template.Git, template.None, template.Tmux, template.NoNotification); got != want {
-		t.Fatalf("drivers = %#v, want %#v", got, want)
+	if group.SourceDriver() != "git" || group.ContainerDriver() != "none" || group.NotificationDriver() != "none" || commanderCell.Workspace().Driver() != "tmux" {
+		t.Fatalf("drivers = %#v / %#v", group, commanderCell.Workspace())
 	}
 	wantCalls := []string{
 		"factory:source:git",
@@ -50,7 +50,7 @@ func TestForkCellは新しいTemplateからCellを作る(t *testing.T) {
 	if !reflect.DeepEqual(ports.calls, wantCalls) {
 		t.Fatalf("calls = %#v, want %#v", ports.calls, wantCalls)
 	}
-	if got := ports.workspaceResource.WorkingDirectory; got != ".paracell/cells/42" {
+	if got := ports.workspaceResource.WorkingDirectory(); got != ".paracell/cells/42" {
 		t.Fatalf("WorkingDirectory = %q, want .paracell/cells/42", got)
 	}
 }
@@ -64,13 +64,13 @@ func TestForkCellはsourceを持つTargetがないTemplateではプロジェク�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if group := ports.groupOf(t, commanderCell); group.Creation.Status != cell.CreationReady || len(ports.cells.Targets) != 0 {
+	if group := ports.groupOf(t, commanderCell); group.Creation().Status() != cell.CreationReady || len(ports.cells.Targets) != 0 {
 		t.Fatalf("group = %#v, targets = %#v", group, ports.cells.Targets)
 	}
 	if len(ports.createdSources) != 0 {
 		t.Fatalf("created sources = %#v", ports.createdSources)
 	}
-	if got := ports.workspaceResource.WorkingDirectory; got != "." {
+	if got := ports.workspaceResource.WorkingDirectory(); got != "." {
 		t.Fatalf("WorkingDirectory = %q, want project root", got)
 	}
 }
@@ -82,7 +82,7 @@ func TestForkCellはPrefixをTemplateから独立してSourceへ適用する(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ports.createdSources[0].Branch; got != "work-42" {
+	if got := ports.createdSources[0].Branch(); got != "work-42" {
 		t.Fatalf("branch = %q, want work-42", got)
 	}
 }
@@ -129,7 +129,7 @@ func TestForkCellはSource作成失敗時も作成対象をCellに保持する(t
 		t.Fatalf("cells = %#v", ports.cells)
 	}
 	group := ports.cells.Groups[0]
-	if group.Creation.Status != cell.CreationFailed || group.Creation.FailedStage != cell.CreationStageSource || group.Creation.LastError != "create source" {
+	if group.Creation().Status() != cell.CreationFailed || group.Creation().FailedStage() != cell.CreationStageSource || group.Creation().LastError() != "create source" {
 		t.Fatalf("group = %#v", group)
 	}
 	for _, resource := range cell.BuildSourceResourcesService(group, ports.cells.Targets) {
@@ -162,6 +162,7 @@ type fakePorts struct {
 	saves              int
 	conflictOnSave     int
 	createSourceErr    error
+	createWorkspaceErr error
 	cleanSourceErr     error
 	copyErr            error
 	copiedPaths        []string
@@ -197,9 +198,9 @@ func newCleanCellUseCase(ports *fakePorts) CleanCellUseCase {
 
 func (f *fakePorts) groupOf(t *testing.T, commander cell.CommanderCell) cell.CellGroup {
 	t.Helper()
-	group, ok := f.cells.group(commander.CellGroupID)
+	group, ok := f.cells.group(commander.CellGroupID())
 	if !ok {
-		t.Fatalf("CellGroup %q not found in %#v", commander.CellGroupID, f.cells.Groups)
+		t.Fatalf("CellGroup %q not found in %#v", commander.CellGroupID(), f.cells.Groups)
 	}
 	return group
 }
@@ -222,24 +223,17 @@ func (f *fakePorts) UpdateCells(_ context.Context, update func(CellSet) (CellSet
 	if f.saves == f.conflictOnSave {
 		return fmt.Errorf("%w: injected", domain.ErrVersionConflict)
 	}
-	for i, commander := range next.Commanders {
-		group, _ := next.group(commander.CellGroupID)
-		previous, existed := commanderByID(f.cells.Commanders, commander.ID)
-		if !existed {
-			if commander.Version != 0 {
-				return fmt.Errorf("new CommanderCell %q must not have a version", commander.ID)
-			}
-			next.Commanders[i].Version = 1
-			continue
-		}
-		previousGroup, _ := f.cells.group(previous.CellGroupID)
-		if reflect.DeepEqual(previous, commander) && reflect.DeepEqual(previousGroup, group) {
-			continue
-		}
-		if commander.Version != previous.Version {
-			return fmt.Errorf("%w: CommanderCell %q", domain.ErrVersionConflict, commander.ID)
-		}
-		next.Commanders[i].Version++
+	if err := advanceVersions(f.cells.Groups, next.Groups, "CellGroup", cell.CellGroup.ID, cell.CellGroup.Version, groupWithVersion); err != nil {
+		return err
+	}
+	if err := advanceVersions(f.cells.Commanders, next.Commanders, "CommanderCell", cell.CommanderCell.ID, cell.CommanderCell.Version, commanderWithVersion); err != nil {
+		return err
+	}
+	if err := advanceVersions(f.cells.Targets, next.Targets, "TargetCell", cell.TargetCell.ID, cell.TargetCell.Version, targetWithVersion); err != nil {
+		return err
+	}
+	if err := advanceVersions(f.cells.Dependencies, next.Dependencies, "DependencyCell", cell.DependencyCell.ID, cell.DependencyCell.Version, dependencyWithVersion); err != nil {
+		return err
 	}
 	for i, current := range next.Tickets {
 		previous, existed := ticket.FindTicket(f.cells.Tickets, current.ID)
@@ -281,13 +275,70 @@ func (f *fakePorts) UpdateCells(_ context.Context, update func(CellSet) (CellSet
 	return nil
 }
 
-func commanderByID(commanders []cell.CommanderCell, id string) (cell.CommanderCell, bool) {
-	for _, commander := range commanders {
-		if commander.ID == id {
-			return commander, true
-		}
+func advanceVersions[T any](previous []T, next []T, kind string, id func(T) string, version func(T) uint64, withVersion func(T, uint64) T) error {
+	stored := make(map[string]T, len(previous))
+	for _, item := range previous {
+		stored[id(item)] = item
 	}
-	return cell.CommanderCell{}, false
+	for i, item := range next {
+		before, existed := stored[id(item)]
+		if !existed {
+			if version(item) != 0 {
+				return fmt.Errorf("new %s %q must not have a version", kind, id(item))
+			}
+			next[i] = withVersion(item, 1)
+			continue
+		}
+		if reflect.DeepEqual(item, before) {
+			continue
+		}
+		if version(before) != 0 && reflect.DeepEqual(withVersion(item, version(before)), before) {
+			next[i] = before
+			continue
+		}
+		if version(item) != version(before) {
+			return fmt.Errorf("%w: %s %q", domain.ErrVersionConflict, kind, id(item))
+		}
+		next[i] = withVersion(item, version(before)+1)
+	}
+	return nil
+}
+
+func groupWithVersion(group cell.CellGroup, version uint64) cell.CellGroup {
+	creation := group.Creation()
+	restored, err := cell.CellGroupFactory{}.Restore(group.ID(), group.TicketID(), group.Issue(), group.Project(), group.Template(), group.SourceDriver(), group.ContainerDriver(), group.NotificationDriver(), string(creation.Status()), string(creation.FailedStage()), creation.LastError(), version)
+	if err != nil {
+		panic(err)
+	}
+	return restored
+}
+
+func commanderWithVersion(commander cell.CommanderCell, version uint64) cell.CommanderCell {
+	restored, err := cell.CommanderCellFactory{}.Restore(commander.ID(), commander.CellGroupID(), commander.Workspace(), string(commander.Status()), version)
+	if err != nil {
+		panic(err)
+	}
+	return restored
+}
+
+func targetWithVersion(target cell.TargetCell, version uint64) cell.TargetCell {
+	var source *cell.Source
+	if value, ok := target.Source(); ok {
+		source = &value
+	}
+	restored, err := cell.TargetCellFactory{}.Restore(target.ID(), target.CellGroupID(), target.Name(), source, target.Containers(), version)
+	if err != nil {
+		panic(err)
+	}
+	return restored
+}
+
+func dependencyWithVersion(dependency cell.DependencyCell, version uint64) cell.DependencyCell {
+	restored, err := cell.DependencyCellFactory{}.Restore(dependency.ID(), dependency.CellGroupID(), dependency.Name(), dependency.Container(), version)
+	if err != nil {
+		panic(err)
+	}
+	return restored
 }
 
 func copyCellSet(set CellSet) CellSet {
@@ -304,24 +355,30 @@ func copyCellSet(set CellSet) CellSet {
 		rev.PullRequests = append([]review.PullRequestRef(nil), rev.PullRequests...)
 		copied.Reviews = append(copied.Reviews, rev)
 	}
-	for i := range copied.Commanders {
-		copied.Commanders[i].Workspace = cell.NewWorkspace(copied.Commanders[i].Workspace.Driver, copied.Commanders[i].Workspace.Windows)
-	}
 	return copied
 }
 
-func (f *fakePorts) Source(driver template.SourceDriverType) (SourcePort, error) {
-	f.calls = append(f.calls, "factory:source:"+string(driver))
+func (f *fakePorts) Source(driver string) (SourcePort, error) {
+	if driver != "git" {
+		return nil, fmt.Errorf("unsupported source driver %q", driver)
+	}
+	f.calls = append(f.calls, "factory:source:"+driver)
 	return f, nil
 }
 
-func (f *fakePorts) Container(driver template.ContainerDriverType) (ContainerPort, error) {
-	f.calls = append(f.calls, "factory:container:"+string(driver))
+func (f *fakePorts) Container(driver string) (ContainerPort, error) {
+	if driver != "none" && driver != "docker" {
+		return nil, fmt.Errorf("unsupported container driver %q", driver)
+	}
+	f.calls = append(f.calls, "factory:container:"+driver)
 	return f, nil
 }
 
-func (f *fakePorts) Workspace(driver template.WorkspaceDriverType) (WorkspacePort, error) {
-	f.calls = append(f.calls, "factory:workspace:"+string(driver))
+func (f *fakePorts) Workspace(driver string) (WorkspacePort, error) {
+	if driver != "tmux" {
+		return nil, fmt.Errorf("unsupported session driver %q", driver)
+	}
+	f.calls = append(f.calls, "factory:workspace:"+driver)
 	return f, nil
 }
 
@@ -349,7 +406,11 @@ func (f *fakePorts) RemoveCellDirectory(_ context.Context, cellDirectory string)
 func (f *fakePorts) CreateContainers(_ context.Context, resources cell.ContainerResources) (map[string][]string, error) {
 	f.calls = append(f.calls, "containers:create")
 	f.containerResources = resources
-	return map[string][]string{"app": {"original_default"}}, nil
+	networks := make(map[string][]string, len(resources.Items()))
+	for _, item := range resources.Items() {
+		networks[item.Name()] = []string{"original_default"}
+	}
+	return networks, nil
 }
 func (f *fakePorts) CleanContainers(context.Context, cell.ContainerResources) error {
 	f.calls = append(f.calls, "containers:clean")
@@ -358,19 +419,20 @@ func (f *fakePorts) CleanContainers(context.Context, cell.ContainerResources) er
 func (f *fakePorts) CreateWorkspace(_ context.Context, resource cell.WorkspaceResource) error {
 	f.calls = append(f.calls, "workspace:create")
 	f.workspaceResource = resource
-	return nil
+	return f.createWorkspaceErr
 }
-func (f *fakePorts) CleanWorkspace(context.Context, cell.WorkspaceResource) error {
+func (f *fakePorts) CleanWorkspace(_ context.Context, resource cell.WorkspaceResource) error {
 	f.calls = append(f.calls, "workspace:clean")
+	f.workspaceResource = resource
 	return nil
 }
 func (f *fakePorts) EnterCommand(_ context.Context, resource cell.WorkspaceResource) (*exec.Cmd, error) {
-	f.calls = append(f.calls, "workspace:enter-command:"+resource.CellName)
+	f.calls = append(f.calls, "workspace:enter-command:"+resource.CellName())
 	f.workspaceResource = resource
-	return exec.Command("tmux", "switch-client", "-t", resource.Name), nil
+	return exec.Command("tmux", "switch-client", "-t", resource.Name()), nil
 }
 func (f *fakePorts) EnterWorkspace(_ context.Context, resource cell.WorkspaceResource) error {
-	f.calls = append(f.calls, "workspace:enter:"+resource.CellName)
+	f.calls = append(f.calls, "workspace:enter:"+resource.CellName())
 	return nil
 }
 func (f *fakePorts) EnterRootWorkspace(_ context.Context, projectName string) error {
@@ -391,15 +453,32 @@ func (g *sequenceIDGenerator) NewID() string {
 
 func newUsecaseTestCell(t *testing.T, id string, issue string, templateName string) (cell.CellGroup, cell.CommanderCell) {
 	t.Helper()
-	group, err := cell.NewCellGroup("group-"+id, issue, "myapp", templateName, template.Git, template.None, template.NoNotification, "ticket-"+id)
+	group, err := cell.CellGroupFactory{}.Restore("group-"+id, "ticket-"+id, issue, "myapp", templateName, "git", "none", "none", "ready", "", "", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	commander, err := cell.CommanderCellFactory{}.Restore(id, group.ID, "tmux", nil, "ready", 1)
+	workspace, err := cell.NewWorkspace("tmux", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commander, err := cell.CommanderCellFactory{}.Restore(id, group.ID(), workspace, "ready", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return group, commander
+}
+
+func addUsecaseSourceTarget(t *testing.T, set *CellSet, groupID string) {
+	t.Helper()
+	source, err := cell.NewSource(".", "main", "feat/123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := cell.TargetCellFactory{}.Restore("target-"+groupID, groupID, "repository", &source, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.Targets = append(set.Targets, target)
 }
 
 func newUsecaseCellSet(t *testing.T, cells ...[3]string) CellSet {
@@ -407,7 +486,7 @@ func newUsecaseCellSet(t *testing.T, cells ...[3]string) CellSet {
 	set := NewCellSet(nil, nil, nil, nil)
 	for _, triple := range cells {
 		group, commander := newUsecaseTestCell(t, triple[0], triple[1], triple[2])
-		implementing, err := ticket.DevelopmentTicketFactory{}.Restore(group.TicketID, triple[1], "title of "+triple[1], string(ticket.Implementing), 1)
+		implementing, err := ticket.DevelopmentTicketFactory{}.Restore(group.TicketID(), triple[1], "title of "+triple[1], string(ticket.Implementing), 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -469,23 +548,21 @@ func TestCellGroupsPreserveTemplateLinksAndCleanOnlySelectedGroup(t *testing.T) 
 		t.Fatal(err)
 	}
 	firstGroup := ports.groupOf(t, first)
-	targets, dependencies := cell.SelectCellGroupMembersService(first.CellGroupID, ports.cells.Targets, ports.cells.Dependencies)
-	if first.CellGroupID == first.ID || first.CellGroupID == second.CellGroupID || len(targets) != 2 || len(dependencies) != 1 {
+	targets, dependencies := cell.SelectCellGroupMembersService(first.CellGroupID(), ports.cells.Targets, ports.cells.Dependencies)
+	if first.CellGroupID() == first.ID() || first.CellGroupID() == second.CellGroupID() || len(targets) != 2 || len(dependencies) != 1 {
 		t.Fatalf("invalid grouping: %#v, %#v", first, ports.cells)
 	}
-	if firstGroup.WorkspaceResource(first.Workspace).DisplayLabel != "118" || first.Workspace.Windows[0].Command != "codex implement 118" || firstGroup.Creation.Status != cell.CreationReady {
+	if cell.BuildWorkspaceResourceService(firstGroup, first, targets).DisplayLabel() != "118" || first.Workspace().Windows()[0].Command() != "codex implement 118" || firstGroup.Creation().Status() != cell.CreationReady {
 		t.Fatalf("commands/status/label not preserved: %#v / %#v", first, firstGroup)
 	}
 	clean := CleanCellUseCase{Cells: ports, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
-	if err := clean.Execute(ctx, CleanCellInput{Cell: first.CellGroupID}); err != nil {
+	if err := clean.Execute(ctx, CleanCellInput{Cell: first.CellGroupID()}); err != nil {
 		t.Fatal(err)
 	}
-	if len(ports.cells.Groups) != 1 || len(ports.cells.Commanders) != 1 || ports.cells.Commanders[0].ID != second.ID || len(ports.cells.Targets) != 2 || len(ports.cells.Dependencies) != 1 {
+	if len(ports.cells.Groups) != 1 || len(ports.cells.Commanders) != 1 || ports.cells.Commanders[0].ID() != second.ID() || len(ports.cells.Targets) != 2 || len(ports.cells.Dependencies) != 1 {
 		t.Fatalf("wrong group deleted: %#v", ports.cells)
 	}
-	// api and web share the source path ".", so they share one worktree: the
-	// Cell directory itself.
-	if len(ports.cleanedSources) != 1 || ports.cleanedSources[0].WorktreePath != ".paracell/cells/118" {
+	if len(ports.cleanedSources) != 1 || ports.cleanedSources[0].WorktreePath() != ".paracell/cells/118" {
 		t.Fatalf("cleaned sources: %#v", ports.cleanedSources)
 	}
 	if got := ports.cellDirectories; !reflect.DeepEqual(got, []string{".paracell/cells/118"}) {
@@ -550,7 +627,6 @@ func TestCleanCellは見つからないCellを伝える(t *testing.T) {
 	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
 	ports.setTicketStatus(t, "123", ticket.Merged)
 	clean := CleanCellUseCase{Cells: ports, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
-	// The CommanderCell ID is not a Cell identifier.
 	for _, identifier := range []string{"missing", "cell-1"} {
 		if err := clean.Execute(context.Background(), CleanCellInput{Cell: identifier}); err == nil || !strings.Contains(err.Error(), "not found") {
 			t.Fatalf("Clean(%q) error = %v", identifier, err)
@@ -561,8 +637,6 @@ func TestCleanCellは見つからないCellを伝える(t *testing.T) {
 	}
 }
 
-// newMultiSourcePorts configures a template whose targets live at ".",
-// "services/api" and "web", listed deepest first.
 func newMultiSourcePorts(t *testing.T, workspaceCopy []string) *fakePorts {
 	t.Helper()
 	ports := newFakePorts()
@@ -597,7 +671,7 @@ func TestForkCellは浅いSourcePathから順にWorktreeを作り最後にワー
 	}
 	var worktrees []string
 	for _, resource := range ports.createdSources {
-		worktrees = append(worktrees, resource.WorktreePath)
+		worktrees = append(worktrees, resource.WorktreePath())
 	}
 	if want := []string{".paracell/cells/42", ".paracell/cells/42/web", ".paracell/cells/42/services/api"}; !reflect.DeepEqual(worktrees, want) {
 		t.Fatalf("worktrees = %v, want %v", worktrees, want)
@@ -619,7 +693,7 @@ func TestForkCellはコピーに失敗するとSourceステージで失敗する
 		t.Fatalf("error = %v", err)
 	}
 	group := ports.cells.Groups[0]
-	if group.Creation.Status != cell.CreationFailed || group.Creation.FailedStage != cell.CreationStageSource {
+	if group.Creation().Status() != cell.CreationFailed || group.Creation().FailedStage() != cell.CreationStageSource {
 		t.Fatalf("group = %#v", group)
 	}
 }
@@ -647,12 +721,12 @@ func TestCleanCellは深いWorktreeから消してからCellのディレクト�
 	}
 	ports.calls = nil
 	clean := CleanCellUseCase{Cells: ports, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
-	if err := clean.Execute(context.Background(), CleanCellInput{Cell: ports.groupOf(t, forked).Name().Value}); err != nil {
+	if err := clean.Execute(context.Background(), CleanCellInput{Cell: ports.groupOf(t, forked).Name()}); err != nil {
 		t.Fatal(err)
 	}
 	var worktrees []string
 	for _, resource := range ports.cleanedSources {
-		worktrees = append(worktrees, resource.WorktreePath)
+		worktrees = append(worktrees, resource.WorktreePath())
 	}
 	if want := []string{".paracell/cells/42/services/api", ".paracell/cells/42/web", ".paracell/cells/42"}; !reflect.DeepEqual(worktrees, want) {
 		t.Fatalf("cleaned worktrees = %v, want %v", worktrees, want)
@@ -671,7 +745,7 @@ func TestCleanCellはWorktreeを消せなければCellのディレクトリを�
 	ports.calls = nil
 	ports.cleanSourceErr = errors.New("worktree contains modified files")
 	clean := CleanCellUseCase{Cells: ports, SourceFactory: ports, CellDirectory: ports, ContainerFactory: ports, WorkspaceFactory: ports}
-	if err := clean.Execute(context.Background(), CleanCellInput{Cell: ports.groupOf(t, forked).Name().Value}); !errors.Is(err, ports.cleanSourceErr) {
+	if err := clean.Execute(context.Background(), CleanCellInput{Cell: ports.groupOf(t, forked).Name()}); !errors.Is(err, ports.cleanSourceErr) {
 		t.Fatalf("error = %v", err)
 	}
 	for _, call := range ports.calls {
@@ -681,5 +755,132 @@ func TestCleanCellはWorktreeを消せなければCellのディレクトリを�
 	}
 	if len(ports.cells.Groups) != 1 {
 		t.Fatalf("cell state was removed: %#v", ports.cells.Groups)
+	}
+}
+
+func newContainerTemplatePorts(t *testing.T, containers ...string) *fakePorts {
+	t.Helper()
+	ports := newFakePorts()
+	var items []template.ContainerTemplate
+	for _, name := range containers {
+		item, err := template.NewContainerTemplate(name, template.Target, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, item)
+	}
+	source, err := template.NewSourceTemplate(".", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := template.NewTargetCellSpec("api", &source, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commander, err := template.NewCommanderCellSpec("workspace", template.NewWorkspaceTemplate(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := template.NewUnresolvedTemplate("feat", &commander, []template.TargetCellSpec{target}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports.config, err = template.NewTemplates("myapp", []template.Template{tmpl}, template.Tmux, template.Docker, template.Git, template.NoNotification, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports.createWorkspaceErr = errors.New("workspace failed")
+	return ports
+}
+
+func TestForkCellはWorkspace作成に失敗するとコンテナリソースがあるときだけコンテナを片付ける(t *testing.T) {
+	withContainers := newContainerTemplatePorts(t, "app")
+	withoutContainers := newContainerTemplatePorts(t)
+
+	_, withErr := newForkCellUseCase(withContainers).Execute(context.Background(), ForkCellInput{Issue: "42", Template: "feat"})
+	_, withoutErr := newForkCellUseCase(withoutContainers).Execute(context.Background(), ForkCellInput{Issue: "42", Template: "feat"})
+
+	if !errors.Is(withErr, withContainers.createWorkspaceErr) || !errors.Is(withoutErr, withoutContainers.createWorkspaceErr) {
+		t.Fatalf("errors = %v / %v", withErr, withoutErr)
+	}
+	if got := withContainers.calls[len(withContainers.calls)-1]; got != "containers:clean" {
+		t.Fatalf("calls with containers = %#v", withContainers.calls)
+	}
+	for _, call := range withoutContainers.calls {
+		if call == "containers:clean" {
+			t.Fatalf("calls without containers = %#v", withoutContainers.calls)
+		}
+	}
+}
+
+func TestForkCellはコンテナのネットワークをTargetCellに記録して保存する(t *testing.T) {
+	ports := newContainerTemplatePorts(t, "app")
+	ports.createWorkspaceErr = nil
+
+	if _, err := newForkCellUseCase(ports).Execute(context.Background(), ForkCellInput{Issue: "42", Template: "feat"}); err != nil {
+		t.Fatal(err)
+	}
+
+	container := ports.cells.Targets[0].Containers()[0]
+	if !reflect.DeepEqual(container.Network(), []string{"original_default"}) || ports.cells.Targets[0].Version() != 2 {
+		t.Fatalf("target = %#v", ports.cells.Targets[0])
+	}
+}
+
+func TestCleanCell_AC4_未知のdriver名を持つCellをCell名とdriverが分かるエラーにし何も消さない(t *testing.T) {
+	for name, drivers := range map[string][3]string{
+		"source":    {"svn", "none", "tmux"},
+		"container": {"git", "podman", "tmux"},
+		"session":   {"git", "none", "screen"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ports := newFakePorts()
+			ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
+			ports.setTicketStatus(t, "123", ticket.Merged)
+			group, err := cell.CellGroupFactory{}.Restore("group-cell-1", "ticket-cell-1", "123", "myapp", "feat", drivers[0], drivers[1], "none", "ready", "", "", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ports.cells.Groups[0] = group
+			workspace, err := cell.NewWorkspace(drivers[2], nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ports.cells.Commanders[0], err = cell.CommanderCellFactory{}.Restore("cell-1", group.ID(), workspace, "ready", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = newCleanCellUseCase(ports).Execute(context.Background(), CleanCellInput{Cell: "123"})
+
+			want := fmt.Sprintf(`cell 123: unsupported %s driver`, name)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("error = %v, want %q", err, want)
+			}
+			if len(ports.cells.Groups) != 1 || ports.saves != 0 {
+				t.Fatalf("groups = %d, saves = %d", len(ports.cells.Groups), ports.saves)
+			}
+			for _, call := range ports.calls {
+				if !strings.HasPrefix(call, "factory:") {
+					t.Fatalf("calls = %#v", ports.calls)
+				}
+			}
+		})
+	}
+}
+
+func TestCleanCellはsourceを持つTargetがあるCellのWorkspaceをCellのディレクトリのリソースで消す(t *testing.T) {
+	ports := newFakePorts()
+	ports.cells = newUsecaseCellSet(t, [3]string{"cell-1", "123", "feat"})
+	addUsecaseSourceTarget(t, &ports.cells, "group-cell-1")
+	ports.setTicketStatus(t, "123", ticket.Merged)
+
+	err := newCleanCellUseCase(ports).Execute(context.Background(), CleanCellInput{Cell: "123"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ports.workspaceResource.WorkingDirectory(); got != ".paracell/cells/123" {
+		t.Fatalf("WorkingDirectory = %q, want .paracell/cells/123", got)
 	}
 }

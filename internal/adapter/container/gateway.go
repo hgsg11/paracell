@@ -33,14 +33,14 @@ type gatewayInspection struct {
 	NetworkSettings dockerNetworkSettings `json:"NetworkSettings"`
 }
 
-func gatewayLabels(resources cell.ContainerResources, containerName string, role string, bindings map[string][]dockerPortBinding) map[string]string {
+func gatewayLabels(resources cell.ContainerResources, network string, containerName string, role string, bindings map[string][]dockerPortBinding) map[string]string {
 	ports := publishedTCPPorts(bindings)
 	if len(ports) == 0 {
 		return nil
 	}
 
-	project := gatewayHostLabel(resources.Project)
-	cellName := gatewayHostLabel(resources.CellName)
+	project := gatewayHostLabel(resources.Project())
+	cellName := gatewayHostLabel(resources.CellName())
 	serviceRole := gatewayHostLabel(cell.SafeResourceName(role, "service"))
 	if project == "" || cellName == "" || serviceRole == "" {
 		return nil
@@ -48,7 +48,7 @@ func gatewayLabels(resources cell.ContainerResources, containerName string, role
 
 	labels := map[string]string{
 		"traefik.enable":         "true",
-		"traefik.docker.network": resources.Network,
+		"traefik.docker.network": network,
 	}
 	for _, port := range ports {
 		name := gatewayRouteName(containerName, port)

@@ -15,9 +15,6 @@ import (
 	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
-// These tests run the source stage and clean with the real git and filesystem
-// adapters, so they check the Cell directory on disk.
-
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, args ...string) error {
@@ -34,7 +31,7 @@ func (execRunner) Output(ctx context.Context, name string, args ...string) (stri
 
 type gitSourceFactory struct{ root string }
 
-func (f gitSourceFactory) Source(template.SourceDriverType) (SourcePort, error) {
+func (f gitSourceFactory) Source(string) (SourcePort, error) {
 	return source.NewGitSourceAdapter(execRunner{}, f.root), nil
 }
 
@@ -65,8 +62,6 @@ func initRepository(t *testing.T, dir string, files map[string]string) {
 	git(t, dir, "commit", "-q", "--allow-empty", "-m", "init")
 }
 
-// newCellDirectoryPorts configures one template with the given target source
-// paths and the real adapters rooted at root.
 func newCellDirectoryPorts(t *testing.T, root string, sources map[string]string, workspaceCopy []string) (*fakePorts, ForkCellUseCase, CleanCellUseCase) {
 	t.Helper()
 	ports := newFakePorts()
@@ -115,7 +110,6 @@ func assertMissing(t *testing.T, path string) {
 func TestSourceステージはCellのディレクトリをワークスペースの写しにしCleanで全部消す(t *testing.T) {
 	root := t.TempDir()
 	initRepository(t, root, map[string]string{".claude/settings.json": "tracked", ".gitignore": ".paracell/\n"})
-	// The workspace version differs from the tracked one and is not committed.
 	if err := os.WriteFile(filepath.Join(root, ".claude/settings.json"), []byte("workspace"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +125,6 @@ func TestSourceステージはCellのディレクトリをワークスペース�
 	if err != nil || string(content) != "workspace" {
 		t.Fatalf("copied settings = %q, %v", content, err)
 	}
-	// repository and docs share ".", so only one worktree is added and no
-	// symlink is made.
 	worktrees, err := exec.Command("git", "-C", root, "worktree", "list", "--porcelain").Output()
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +173,8 @@ func TestSourceステージはリポジトリのサブディレクトリや存�
 				t.Fatal("fork succeeded")
 			}
 			group := ports.cells.Groups[0]
-			if group.Creation.Status != cell.CreationFailed || group.Creation.FailedStage != cell.CreationStageSource {
-				t.Fatalf("creation = %#v", group.Creation)
+			if group.Creation().Status() != cell.CreationFailed || group.Creation().FailedStage() != cell.CreationStageSource {
+				t.Fatalf("creation = %#v", group.Creation())
 			}
 		})
 	}

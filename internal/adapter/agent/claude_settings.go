@@ -1,4 +1,3 @@
-// Package agent installs Paracell's status hooks into coding agents' settings.
 package agent
 
 import (
@@ -14,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/hgsg11/paracell/internal/domain/agent"
-	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 const (
@@ -23,9 +21,6 @@ const (
 	utf8BOM                     = "\xef\xbb\xbf"
 )
 
-// ClaudeSettingsAdapter adds the status hooks to a Claude Code settings file
-// (the project's .claude/settings.json). It keeps every existing key and its
-// order, never adds a hook twice, and leaves the file untouched on any error.
 type ClaudeSettingsAdapter struct {
 	Path string
 }
@@ -60,8 +55,6 @@ func (a ClaudeSettingsAdapter) InstallStatusHooks(ctx context.Context, hooks []a
 	return a.writeAtomically(encodeSettings(root), mode)
 }
 
-// AllowCommands adds a Bash permission rule for each command to
-// permissions.allow, keeping the existing rules and never adding one twice.
 func (a ClaudeSettingsAdapter) AllowCommands(ctx context.Context, commands []string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -103,7 +96,6 @@ func (a ClaudeSettingsAdapter) AllowCommands(ctx context.Context, commands []str
 	return a.writeAtomically(encodeSettings(root), mode)
 }
 
-// read returns the current content and permission bits; a missing file reads as empty.
 func (a ClaudeSettingsAdapter) read() ([]byte, os.FileMode, error) {
 	info, err := os.Stat(a.Path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -119,8 +111,6 @@ func (a ClaudeSettingsAdapter) read() ([]byte, os.FileMode, error) {
 	return data, info.Mode().Perm(), nil
 }
 
-// writeAtomically writes a temporary file next to the settings and renames it
-// over them, so a failure never leaves a partly written settings file.
 func (a ClaudeSettingsAdapter) writeAtomically(data []byte, mode os.FileMode) (err error) {
 	dir := filepath.Dir(a.Path)
 	if err := os.MkdirAll(dir, settingsDirMode); err != nil {
@@ -161,17 +151,12 @@ func removeIfExists(path string) error {
 	return nil
 }
 
-// addStatusHook appends the hook to its event unless a command hook with the
-// same command is already there. It reports whether the settings changed.
 func addStatusHook(root *jsonObject, hook agent.AgentStatusHook) (bool, error) {
-	event, err := claudeEvent(hook.Trigger)
+	event, err := claudeEvent(hook.Trigger())
 	if err != nil {
 		return false, err
 	}
-	cmd, err := command(hook.Status)
-	if err != nil {
-		return false, err
-	}
+	cmd := insideCellCommand(hook.Command())
 	hooksValue := root.getOrAdd("hooks", &jsonObject{})
 	hooks, ok := hooksValue.(*jsonObject)
 	if !ok {
@@ -189,8 +174,6 @@ func addStatusHook(root *jsonObject, hook agent.AgentStatusHook) (bool, error) {
 	return true, nil
 }
 
-// hasCommandHook checks every entry of an event, so a malformed entry is an
-// error even when the command is already present in an earlier entry.
 func hasCommandHook(entries *jsonArray, event string, cmd string) (bool, error) {
 	found := false
 	for i, item := range entries.items {
@@ -211,8 +194,6 @@ func hasCommandHook(entries *jsonArray, event string, cmd string) (bool, error) 
 	return found, nil
 }
 
-// containsCommand skips handlers of other shapes instead of failing, so hooks
-// the user wrote in another form are left as they are.
 func containsCommand(handlers *jsonArray, cmd string) bool {
 	for _, item := range handlers.items {
 		handler, ok := item.(*jsonObject)
@@ -233,7 +214,6 @@ func newCommandEntry(cmd string) *jsonObject {
 	return &jsonObject{members: []jsonMember{{key: "hooks", value: &jsonArray{items: []jsonValue{handler}}}}}
 }
 
-// claudeEvent maps an agent-independent trigger to a Claude Code hook event.
 func claudeEvent(trigger agent.AgentTrigger) (string, error) {
 	switch trigger {
 	case agent.TurnStarted:
@@ -245,18 +225,10 @@ func claudeEvent(trigger agent.AgentTrigger) (string, error) {
 	}
 }
 
-// command returns the shell command for a status. Outside a Cell
-// (PARACELL_CELL is empty) it does nothing and exits 0.
-func command(status cell.CellStatus) (string, error) {
-	switch status {
-	case cell.Pending, cell.Ready:
-		return `[ -z "$PARACELL_CELL" ] || paracell ` + string(status), nil
-	default:
-		return "", fmt.Errorf("unsupported status %q", status)
-	}
+func insideCellCommand(command string) string {
+	return `[ -z "$PARACELL_CELL" ] || ` + command
 }
 
-// jsonValue is one of *jsonObject, *jsonArray, string, json.Number, bool or nil.
 type jsonValue any
 
 type jsonMember struct {
@@ -264,7 +236,6 @@ type jsonMember struct {
 	value jsonValue
 }
 
-// jsonObject keeps its members in file order.
 type jsonObject struct {
 	members []jsonMember
 }
@@ -282,7 +253,6 @@ func (o *jsonObject) get(key string) (jsonValue, bool) {
 	return nil, false
 }
 
-// getOrAdd returns the value of key, appending it with value when it is missing.
 func (o *jsonObject) getOrAdd(key string, value jsonValue) jsonValue {
 	if existing, ok := o.get(key); ok {
 		return existing
@@ -291,8 +261,6 @@ func (o *jsonObject) getOrAdd(key string, value jsonValue) jsonValue {
 	return value
 }
 
-// parseSettings reads the settings as an ordered tree. An empty or
-// whitespace-only file is an empty object; the top level must be an object.
 func parseSettings(data []byte) (*jsonObject, error) {
 	data = bytes.TrimPrefix(data, []byte(utf8BOM))
 	if strings.Trim(string(data), " \t\r\n") == "" {
@@ -387,7 +355,6 @@ func expectDelim(dec *json.Decoder, want json.Delim) error {
 	return nil
 }
 
-// encodeSettings writes the tree with a 2-space indent and a trailing newline.
 func encodeSettings(root *jsonObject) []byte {
 	var buf bytes.Buffer
 	writeValue(&buf, root, "")
@@ -452,12 +419,10 @@ func writeArray(buf *bytes.Buffer, arr *jsonArray, indent string) {
 	buf.WriteString(indent + "]")
 }
 
-// encodeString quotes s as JSON without HTML escaping, so "<" and "&" stay as written.
 func encodeString(s string) string {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	// Encoding a Go string cannot fail.
 	_ = enc.Encode(s)
 	return strings.TrimSuffix(buf.String(), "\n")
 }

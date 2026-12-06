@@ -1,29 +1,40 @@
 package cell
 
 type WorkspaceResource struct {
-	Name             string
-	CellName         string
-	Project          string
-	DisplayLabel     string
-	WorkingDirectory string
-	Windows          []WorkspaceWindow
+	name             string
+	cellName         string
+	project          string
+	displayLabel     string
+	workingDirectory string
+	windows          []WorkspaceWindow
 }
 
 func NewWorkspaceResource(name string, cellName string, project string, displayLabel string, workingDirectory string, windows []WorkspaceWindow) WorkspaceResource {
-	return WorkspaceResource{Name: name, CellName: cellName, Project: project, DisplayLabel: displayLabel, WorkingDirectory: workingDirectory, Windows: append([]WorkspaceWindow(nil), windows...)}
+	return WorkspaceResource{name: name, cellName: cellName, project: project, displayLabel: displayLabel, workingDirectory: workingDirectory, windows: append([]WorkspaceWindow(nil), windows...)}
 }
 
-// WorkspaceSocketName returns the dedicated tmux socket name for the cell
-// sessions of a project, which keeps them out of the default server's lists.
+func (r WorkspaceResource) Name() string { return r.name }
+
+func (r WorkspaceResource) CellName() string { return r.cellName }
+
+func (r WorkspaceResource) Project() string { return r.project }
+
+func (r WorkspaceResource) DisplayLabel() string { return r.displayLabel }
+
+func (r WorkspaceResource) WorkingDirectory() string { return r.workingDirectory }
+
+func (r WorkspaceResource) Windows() []WorkspaceWindow {
+	return append([]WorkspaceWindow(nil), r.windows...)
+}
+
+func (r WorkspaceResource) SocketName() string {
+	return WorkspaceSocketName(r.project)
+}
+
 func WorkspaceSocketName(project string) string {
 	return "paracell-" + SafeResourceName(project, "project")
 }
 
-func (r WorkspaceResource) SocketName() string {
-	return WorkspaceSocketName(r.Project)
-}
-
-// RootWorkspaceName is the name of the project's root session on the default tmux server.
 func RootWorkspaceName(project string) string {
 	return project + "-root"
 }

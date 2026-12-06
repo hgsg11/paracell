@@ -5,15 +5,13 @@ import (
 	"fmt"
 	"os/exec"
 
-	"github.com/hgsg11/paracell/internal/domain/template"
+	"github.com/hgsg11/paracell/internal/domain/cell"
 )
 
 type EnterCellInput struct {
 	Cell string
 }
 
-// EnterCellUseCase prepares the session of a Cell, named by the user, and returns
-// the command that moves this terminal into it.
 type EnterCellUseCase struct {
 	Cells            CellPort
 	WorkspaceFactory WorkspaceProviderFactory
@@ -28,13 +26,10 @@ func (u EnterCellUseCase) Execute(ctx context.Context, input EnterCellInput) (*e
 	if err != nil {
 		return nil, err
 	}
-	driver := group.ResourceDrivers(commander.Workspace.Driver).Workspace
-	if driver != template.Tmux {
-		return nil, fmt.Errorf("unsupported session driver %q", driver)
-	}
-	workspace, err := u.WorkspaceFactory.Workspace(driver)
+	workspace, err := u.WorkspaceFactory.Workspace(commander.Workspace().Driver())
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cell %s: %w", group.Name(), err)
 	}
-	return workspace.EnterCommand(ctx, group.WorkspaceResource(commander.Workspace))
+	targets, _ := cell.SelectCellGroupMembersService(group.ID(), cells.Targets, nil)
+	return workspace.EnterCommand(ctx, cell.BuildWorkspaceResourceService(group, commander, targets))
 }

@@ -3,13 +3,11 @@ package cell
 import (
 	"strings"
 	"testing"
-
-	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 func newServiceTestGroup(t *testing.T, id string, issue string) CellGroup {
 	t.Helper()
-	group, err := NewCellGroup(id, issue, "sample", "feat", template.Git, template.None, template.NoNotification, "")
+	group, err := NewCellGroup(id, issue, "sample", "feat", "git", "none", "none", "")
 	if err != nil {
 		t.Fatal(err)
 	}

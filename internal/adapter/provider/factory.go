@@ -22,8 +22,8 @@ func NewFactory(runner system.Runner, root string) Factory {
 	return Factory{Runner: runner, Root: root}
 }
 
-func (f Factory) Source(driver template.SourceDriverType) (usecase.SourcePort, error) {
-	switch driver {
+func (f Factory) Source(driver string) (usecase.SourcePort, error) {
+	switch template.SourceDriverType(driver) {
 	case template.Git:
 		return source.NewGitSourceAdapter(f.Runner, f.Root), nil
 	default:
@@ -31,8 +31,8 @@ func (f Factory) Source(driver template.SourceDriverType) (usecase.SourcePort, e
 	}
 }
 
-func (f Factory) Container(driver template.ContainerDriverType) (usecase.ContainerPort, error) {
-	switch driver {
+func (f Factory) Container(driver string) (usecase.ContainerPort, error) {
+	switch template.ContainerDriverType(driver) {
 	case template.None:
 		return container.NewNoopAdapter(), nil
 	case template.Docker:
@@ -42,8 +42,8 @@ func (f Factory) Container(driver template.ContainerDriverType) (usecase.Contain
 	}
 }
 
-func (f Factory) Workspace(driver template.WorkspaceDriverType) (usecase.WorkspacePort, error) {
-	switch driver {
+func (f Factory) Workspace(driver string) (usecase.WorkspacePort, error) {
+	switch template.WorkspaceDriverType(driver) {
 	case template.Tmux:
 		return session.NewTmuxAdapter(f.Runner, f.Root), nil
 	default:
@@ -51,8 +51,8 @@ func (f Factory) Workspace(driver template.WorkspaceDriverType) (usecase.Workspa
 	}
 }
 
-func (f Factory) Notification(driver template.NotificationDriverType) (usecase.Notifier, error) {
-	switch driver {
+func (f Factory) Notification(driver string) (usecase.Notifier, error) {
+	switch template.NotificationDriverType(driver) {
 	case template.NoNotification:
 		return notification.NewNoopNotifier(), nil
 	case template.TmuxNotification:

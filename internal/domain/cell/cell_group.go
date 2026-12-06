@@ -3,86 +3,87 @@ package cell
 import (
 	"fmt"
 	"path/filepath"
-
-	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
 type CellGroup struct {
-	ID                 string
-	TicketID           string
-	Issue              string
-	Project            string
-	Template           string
-	NotificationDriver template.NotificationDriverType
-	SourceDriver       template.SourceDriverType
-	ContainerDriver    template.ContainerDriverType
-	Creation           CellCreation
+	id                 string
+	ticketID           string
+	issue              string
+	project            string
+	templateName       string
+	sourceDriver       string
+	containerDriver    string
+	notificationDriver string
+	creation           CellCreation
+	version            uint64
 }
 
-func NewCellGroup(id, issue, project, templateName string, source template.SourceDriverType, container template.ContainerDriverType, notification template.NotificationDriverType, ticketID string) (CellGroup, error) {
+func NewCellGroup(id, issue, project, templateName, sourceDriver, containerDriver, notificationDriver, ticketID string) (CellGroup, error) {
 	if id == "" || issue == "" || templateName == "" {
 		return CellGroup{}, fmt.Errorf("cell group id, issue, and template are required")
 	}
-	if _, err := template.NewSourceDriverType(string(source)); err != nil {
-		return CellGroup{}, err
-	}
-	if container != template.None && container != template.Docker {
-		return CellGroup{}, fmt.Errorf("invalid container driver type %q", container)
-	}
-	validatedNotification, err := template.NewNotificationDriverType(string(notification))
-	if err != nil {
-		return CellGroup{}, err
+	if sourceDriver == "" || containerDriver == "" || notificationDriver == "" {
+		return CellGroup{}, fmt.Errorf("cell group %q requires source, container, and notification drivers", id)
 	}
 	return CellGroup{
-		ID: id, TicketID: ticketID, Issue: issue, Project: project, Template: templateName,
-		SourceDriver: source, ContainerDriver: container, NotificationDriver: validatedNotification,
-		Creation: NewCellCreation(),
+		id: id, ticketID: ticketID, issue: issue, project: project, templateName: templateName,
+		sourceDriver: sourceDriver, containerDriver: containerDriver, notificationDriver: notificationDriver,
+		creation: NewCellCreation(),
 	}, nil
 }
 
+func (c CellGroup) ID() string { return c.id }
+
+func (c CellGroup) TicketID() string { return c.ticketID }
+
+func (c CellGroup) Issue() string { return c.issue }
+
+func (c CellGroup) Project() string { return c.project }
+
+func (c CellGroup) Template() string { return c.templateName }
+
+func (c CellGroup) SourceDriver() string { return c.sourceDriver }
+
+func (c CellGroup) ContainerDriver() string { return c.containerDriver }
+
+func (c CellGroup) NotificationDriver() string { return c.notificationDriver }
+
+func (c CellGroup) Creation() CellCreation { return c.creation }
+
+func (c CellGroup) Version() uint64 { return c.version }
+
 func (c *CellGroup) BeginCreation() {
-	creation := NewCellCreation()
-	creation.Status = CreationCreating
-	c.Creation = creation
+	c.creation = CellCreation{status: CreationCreating}
 }
 
 func (c *CellGroup) FailCreation(stage CreationStage, err error) {
-	c.Creation.Status = CreationFailed
-	c.Creation.FailedStage = stage
-	c.Creation.LastError = ""
+	message := ""
 	if err != nil {
-		c.Creation.LastError = err.Error()
+		message = err.Error()
 	}
+	c.creation = CellCreation{status: CreationFailed, failedStage: stage, lastError: message}
 }
 
 func (c *CellGroup) FinishCreation() {
-	c.Creation.Status = CreationReady
-	c.Creation.FailedStage = ""
-	c.Creation.LastError = ""
+	c.creation = NewCellCreation()
 }
 
-func (c CellGroup) Name() CellName {
-	return NewCellName(c.Issue)
+func (c CellGroup) Name() string {
+	return NewCellName(c.issue)
 }
 
-// Matches reports whether identifier names this CellGroup by its ID, issue, or Cell name.
 func (c CellGroup) Matches(identifier string) bool {
-	return c.ID == identifier || c.Issue == identifier || c.Name().Value == identifier
+	return c.id == identifier || c.issue == identifier || c.Name() == identifier
 }
 
 func (c CellGroup) ResourcePrefix() string {
-	return fmt.Sprintf("paracell-%s-%s", SafeResourceName(c.Project, "project"), c.Name().Value)
-}
-
-func (c CellGroup) ResourceDrivers(workspaceDriver template.WorkspaceDriverType) CellDrivers {
-	return NewCellDrivers(c.SourceDriver, c.ContainerDriver, workspaceDriver, c.NotificationDriver)
+	return fmt.Sprintf("paracell-%s-%s", SafeResourceName(c.project, "project"), c.Name())
 }
 
 func (c CellGroup) WorkspaceName() string {
-	return SafeResourceName(c.Project, "project") + "-" + c.Name().Value
+	return SafeResourceName(c.project, "project") + "-" + c.Name()
 }
 
-func (c CellGroup) WorkspaceResource(workspace Workspace) WorkspaceResource {
-	workingDirectory := filepath.Join(".paracell", "cells", c.Name().Value)
-	return NewWorkspaceResource(c.WorkspaceName(), c.Name().Value, c.Project, c.Name().Value, workingDirectory, workspace.Windows)
+func (c CellGroup) CellDirectory() string {
+	return filepath.Join(".paracell", "cells", c.Name())
 }

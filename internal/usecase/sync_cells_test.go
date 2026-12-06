@@ -98,7 +98,7 @@ func newSync(ports *fakePorts, reviewer *fakeReview) SyncCellsUseCase {
 
 func hasCell(ports *fakePorts, issue string) bool {
 	for _, group := range ports.cells.Groups {
-		if group.Issue == issue {
+		if group.Issue() == issue {
 			return true
 		}
 	}
@@ -157,7 +157,6 @@ func TestSyncはopenとApprove済みと混在では何もせず混在を人の�
 		}
 	}
 
-	// 175 has two PRs, one merged and one closed.
 	ports, reviewer = newSyncPorts(t)
 	ref, _ := review.NewPullRequestRef("t-web", "181")
 	ports.cells.Reviews[0].PullRequests = append(ports.cells.Reviews[0].PullRequests, ref)
@@ -251,7 +250,7 @@ type failingCleanSource struct {
 	worktree string
 }
 
-func (f failingCleanSource) Source(driver template.SourceDriverType) (SourcePort, error) {
+func (f failingCleanSource) Source(driver string) (SourcePort, error) {
 	if _, err := f.fakePorts.Source(driver); err != nil {
 		return nil, err
 	}
@@ -259,7 +258,7 @@ func (f failingCleanSource) Source(driver template.SourceDriverType) (SourcePort
 }
 
 func (f failingCleanSource) CleanSource(ctx context.Context, resource cell.SourceResource) error {
-	if strings.Contains(resource.WorktreePath, f.worktree) {
+	if strings.Contains(resource.WorktreePath(), f.worktree) {
 		f.calls = append(f.calls, "source:clean-failed")
 		return errors.New("remove worktree")
 	}

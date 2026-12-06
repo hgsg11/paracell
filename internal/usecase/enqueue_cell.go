@@ -53,7 +53,7 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 		return EnqueueCellOutput{}, err
 	}
 	name := cell.NewCellName(input.Issue)
-	resolved, err := cfg.Resolve(input.Template, template.NewTemplateVars(input.Issue, name.Value, cfg.ProjectName, input.Command))
+	resolved, err := cfg.Resolve(input.Template, template.NewTemplateVars(input.Issue, name, cfg.ProjectName, input.Command))
 	if err != nil {
 		return EnqueueCellOutput{}, err
 	}

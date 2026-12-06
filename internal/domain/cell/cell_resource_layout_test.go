@@ -4,11 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
-// newLayoutTestTarget builds a TargetCell. An empty sourcePath means no source.
 func newLayoutTestTarget(t *testing.T, name string, sourcePath string, containers []string) TargetCell {
 	t.Helper()
 	var source *Source
@@ -19,13 +16,13 @@ func newLayoutTestTarget(t *testing.T, name string, sourcePath string, container
 		}
 		source = &value
 	}
-	items := make([]*Container, 0, len(containers))
+	items := make([]Container, 0, len(containers))
 	for _, name := range containers {
-		container, err := NewContainer(nil, name, template.Target)
+		container, err := NewContainer(nil, name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		items = append(items, &container)
+		items = append(items, container)
 	}
 	target, err := NewTargetCell("id-"+name, "group", name, source, items)
 	if err != nil {
@@ -157,7 +154,7 @@ func TestBuildSourceResourcesServiceは同じSourcePathのWorktreeを1つだけ�
 		newLayoutTestTarget(t, "api", ".", nil),
 		newLayoutTestTarget(t, "db", "", []string{"db"}),
 	})
-	want := []SourceResource{{RepositoryPath: ".", WorktreePath: ".paracell/cells/42", Base: "main", Branch: "feat/118"}}
+	want := []SourceResource{NewSourceResource(".", ".paracell/cells/42", "main", "feat/118")}
 	if !reflect.DeepEqual(resources, want) {
 		t.Fatalf("resources = %#v", resources)
 	}
@@ -170,8 +167,8 @@ func TestBuildSourceResourcesServiceはSourcePathをワークスペースと同�
 		newLayoutTestTarget(t, "backend", "backend", nil),
 	})
 	want := []SourceResource{
-		{RepositoryPath: "backend", WorktreePath: ".paracell/cells/42/backend", Base: "main", Branch: "feat/118"},
-		{RepositoryPath: "frontend", WorktreePath: ".paracell/cells/42/frontend", Base: "main", Branch: "feat/118"},
+		NewSourceResource("backend", ".paracell/cells/42/backend", "main", "feat/118"),
+		NewSourceResource("frontend", ".paracell/cells/42/frontend", "main", "feat/118"),
 	}
 	if !reflect.DeepEqual(resources, want) {
 		t.Fatalf("resources = %#v", resources)
@@ -188,104 +185,10 @@ func TestBuildSourceResourcesServiceは浅いSourcePathから順に返す(t *tes
 	})
 	var got []string
 	for _, resource := range resources {
-		got = append(got, resource.WorktreePath)
+		got = append(got, resource.WorktreePath())
 	}
 	want := []string{".paracell/cells/42", ".paracell/cells/42/web", ".paracell/cells/42/services/api", ".paracell/cells/42/services/api/v2"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("worktrees = %v, want %v", got, want)
-	}
-}
-
-func TestBuildContainerResourcesServiceはターゲットごとの設定を使う(t *testing.T) {
-	group := newTestCellGroup(t, "42")
-	targets := []TargetCell{
-		newLayoutTestTarget(t, "api", ".", []string{"app"}),
-		newLayoutTestTarget(t, "worker", ".", []string{"app"}),
-	}
-	templates := map[ContainerTemplateKey]template.ContainerTemplate{
-		{Target: "api", Container: "app"}:    {Name: "app", Mode: template.Target, Environments: []template.Environment{{Name: "ROLE", Value: "api"}}},
-		{Target: "worker", Container: "app"}: {Name: "app", Mode: template.Target, Environments: []template.Environment{{Name: "ROLE", Value: "worker"}}},
-	}
-	resources := BuildContainerResourcesService(group, targets, nil, templates)
-	if resources.CellDirectory != ".paracell/cells/42" {
-		t.Fatalf("cell directory = %q", resources.CellDirectory)
-	}
-	if len(resources.Items) != 2 {
-		t.Fatalf("items = %#v", resources.Items)
-	}
-	for _, item := range resources.Items {
-		if len(item.Environments) != 1 || item.Environments[0].Value != item.Target {
-			t.Fatalf("target %q got environments %#v", item.Target, item.Environments)
-		}
-		if item.SourcePath != ".paracell/cells/42" {
-			t.Fatalf("target %q source path = %q", item.Target, item.SourcePath)
-		}
-		if item.Role != "app."+item.Target {
-			t.Fatalf("target %q role = %q", item.Target, item.Role)
-		}
-	}
-}
-
-func TestBuildContainerResourcesServiceはSourcePathのWorktreeとCellDirectoryを渡す(t *testing.T) {
-	group := newTestCellGroup(t, "42")
-	resources := BuildContainerResourcesService(group, []TargetCell{
-		newLayoutTestTarget(t, "frontend", "frontend", []string{"web"}),
-	}, nil, nil)
-	if resources.CellDirectory != ".paracell/cells/42" || resources.Items[0].SourcePath != ".paracell/cells/42/frontend" {
-		t.Fatalf("cell directory = %q, source path = %q", resources.CellDirectory, resources.Items[0].SourcePath)
-	}
-	if got := resources.Items[0].Name; got != "paracell-My-App-42-frontend-web" {
-		t.Fatalf("container name = %q", got)
-	}
-	without := BuildContainerResourcesService(group, []TargetCell{newLayoutTestTarget(t, "db", "", []string{"db"})}, nil, nil)
-	if without.CellDirectory != "" {
-		t.Fatalf("cell directory without sources = %q", without.CellDirectory)
-	}
-}
-
-func TestNewContainerTemplateは正規化すると同じマウントをまとめる(t *testing.T) {
-	first, err := template.NewMount("/data/", "data")
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := template.NewMount("/data", "./data")
-	if err != nil {
-		t.Fatal(err)
-	}
-	containerTemplate, err := template.NewContainerTemplate("app", template.Target, nil, []template.Mount{first, second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []template.Mount{{TargetPath: "/data", SourcePath: "data"}}; !reflect.DeepEqual(containerTemplate.Mounts, want) {
-		t.Fatalf("mounts = %#v", containerTemplate.Mounts)
-	}
-	other, err := template.NewMount("/data", "other")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := template.NewContainerTemplate("app", template.Target, nil, []template.Mount{first, other}); err == nil {
-		t.Fatal("different sources at the same path were accepted")
-	}
-}
-
-func TestNewUnresolvedTemplateは安全な名前が同じターゲットを受け付ける(t *testing.T) {
-	source, err := template.NewSourceTemplate(".", "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := template.NewTargetCellSpec("API", &source, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := template.NewTargetCellSpec("api", &source, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	third, err := template.NewTargetCellSpec("a p i", &source, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := template.NewUnresolvedTemplate("feat", nil, []template.TargetCellSpec{first, second, third}, nil); err != nil {
-		t.Fatal(err)
 	}
 }

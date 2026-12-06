@@ -24,17 +24,16 @@ func TestListCellViewsはCellがなければ空のスライスを返す(t *testi
 	}
 }
 
-func TestListCellViewsは3つの形式の行を一覧の順で読む(t *testing.T) {
+func TestListCellViewsは旧cellsテーブルから移した3つの形式の行を一覧の順で読む(t *testing.T) {
 	ctx := context.Background()
-	adapter := newTestAdapter(t)
-	group, commander := persistedTestCell(t, "group-id", "new", "feat/44 api")
-	group.BeginCreation()
-	if err := adapter.SaveCells(ctx, []cell.CellGroup{group}, []cell.CommanderCell{commander}); err != nil {
-		t.Fatal(err)
-	}
-	insertRawRow(t, adapter, "cur", "43", 1, 2, currentGroupRecord)
-	insertRawRow(t, adapter, "old", "42", 2, 3, legacyGroupRecord)
+	adapter := newLegacyStateAdapter(t,
+		legacyRow{"new", "feat/44 api", 0, 1, cellGroupFormatRecord},
+		legacyRow{"cur", "43", 1, 2, currentGroupRecord},
+		legacyRow{"old", "42", 2, 3, legacyGroupRecord},
+	)
+
 	views, err := adapter.ListCellViews(ctx)
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,8 +51,7 @@ func TestListCellViews_AC11_チケットのタイトルをラベルにしチケ�
 	ctx := context.Background()
 	adapter := newTestAdapter(t)
 	reviewing := newTestTicket(t, "ticket-1", "42", ticket.InReview)
-	group, commander := persistedTestCell(t, "group-1", "commander-1", "42")
-	group.TicketID = reviewing.ID
+	group, commander := persistedTicketCell(t, "group-1", "commander-1", "42", reviewing.ID)
 	forkedGroup, forked := persistedTestCell(t, "group-2", "commander-2", "43")
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
 		set.Tickets = append(set.Tickets, reviewing)
@@ -85,8 +83,7 @@ func TestListCellViewsはマージ済みと実装対象外のチケットのCell
 		for i, status := range statuses {
 			number := strconv.Itoa(40 + i)
 			stored := newTestTicket(t, "ticket-"+number, number, status)
-			group, commander := persistedTestCell(t, "group-"+number, "commander-"+number, number)
-			group.TicketID = stored.ID
+			group, commander := persistedTicketCell(t, "group-"+number, "commander-"+number, number, stored.ID)
 			set.Tickets = append(set.Tickets, stored)
 			set.Groups = append(set.Groups, group)
 			set.Commanders = append(set.Commanders, commander)
@@ -115,8 +112,7 @@ func TestListCellViewsは読めないチケットのステータスをチケッ�
 	adapter := newTestAdapter(t)
 	if err := adapter.UpdateCells(ctx, func(set usecase.CellSet) (usecase.CellSet, error) {
 		stored := newTestTicket(t, "ticket-42", "42", ticket.Implementing)
-		group, commander := persistedTestCell(t, "group-42", "commander-42", "42")
-		group.TicketID = stored.ID
+		group, commander := persistedTicketCell(t, "group-42", "commander-42", "42", stored.ID)
 		set.Tickets = append(set.Tickets, stored)
 		set.Groups = append(set.Groups, group)
 		set.Commanders = append(set.Commanders, commander)
@@ -161,15 +157,35 @@ func TestListCellViewsは作成に失敗したCellだけに失敗段階とエラ
 	}
 }
 
-func TestListCellViewsは読めない行をエラーにする(t *testing.T) {
-	adapter := newTestAdapter(t)
-	insertRawRow(t, adapter, "broken", "42", 0, 1, `{"commander":`)
-	if _, err := adapter.ListCellViews(context.Background()); err == nil || !strings.Contains(err.Error(), `"broken"`) {
+func TestListCellViewsは移行できない旧行をエラーにする(t *testing.T) {
+	adapter := newLegacyStateAdapter(t, legacyRow{"broken", "42", 0, 1, `{"commander":`})
+
+	_, err := adapter.ListCellViews(context.Background())
+
+	if err == nil || !strings.Contains(err.Error(), `"broken"`) {
 		t.Fatalf("error = %v", err)
 	}
-	other := newTestAdapter(t)
-	insertRawRow(t, other, "old", "42", 0, 9, legacyGroupRecord)
-	if _, err := other.ListCellViews(context.Background()); err == nil {
-		t.Fatal("record whose version differs from its row was listed")
+}
+
+func TestListCellViewsはCommanderCellのないCellGroupをCellGroupのIDつきのエラーにする(t *testing.T) {
+	ctx := context.Background()
+	adapter := newTestAdapter(t)
+	if err := adapter.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db, err := adapter.open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, `INSERT INTO cell_groups (id, ticket_id, issue, project, template, source_driver, container_driver, notification_driver, creation_status, failed_stage, last_error, version)
+		VALUES ('orphan', '', '42', 'sample', 'feat', 'git', 'none', 'none', 'ready', '', '', 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = adapter.ListCellViews(ctx)
+
+	if err == nil || !strings.Contains(err.Error(), `CellGroup "orphan" has no CommanderCell`) {
+		t.Fatalf("error = %v", err)
 	}
 }

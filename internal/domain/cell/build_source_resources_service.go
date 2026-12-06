@@ -6,31 +6,26 @@ import (
 	"strings"
 )
 
-// BuildSourceResourcesService returns one SourceResource per source path, from
-// the shallowest path to the deepest one, so a worktree nested in another
-// worktree is created after it. Clean walks the result in reverse. TargetCells
-// sharing a source path share its worktree, because the CellGroup has a single
-// branch.
 func BuildSourceResourcesService(group CellGroup, targets []TargetCell) []SourceResource {
 	layout := BuildCellResourceLayoutService(group, targets)
 	resources := make([]SourceResource, 0, len(targets))
 	seen := make(map[string]struct{}, len(targets))
 	for _, target := range targets {
-		if target.Source == nil {
+		if target.source == nil {
 			continue
 		}
-		if _, exists := seen[target.Source.Path]; exists {
+		if _, exists := seen[target.source.path]; exists {
 			continue
 		}
-		seen[target.Source.Path] = struct{}{}
-		resources = append(resources, NewSourceResource(target.Source.Path, layout.SourceWorktreePath(target.Name), target.Source.Base, target.Source.Branch))
+		seen[target.source.path] = struct{}{}
+		resources = append(resources, NewSourceResource(target.source.path, layout.SourceWorktreePath(target.name), target.source.base, target.source.branch))
 	}
 	sort.SliceStable(resources, func(i, j int) bool {
-		left, right := pathDepth(resources[i].RepositoryPath), pathDepth(resources[j].RepositoryPath)
+		left, right := pathDepth(resources[i].repositoryPath), pathDepth(resources[j].repositoryPath)
 		if left != right {
 			return left < right
 		}
-		return resources[i].RepositoryPath < resources[j].RepositoryPath
+		return resources[i].repositoryPath < resources[j].repositoryPath
 	})
 	return resources
 }

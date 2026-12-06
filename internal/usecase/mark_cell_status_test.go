@@ -2,15 +2,14 @@ package usecase
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/domain/cell"
-	"github.com/hgsg11/paracell/internal/domain/template"
 )
 
-// statusTestPorts records saves and notifications around the version-aware fake.
 type statusTestPorts struct {
 	*fakePorts
 }
@@ -30,13 +29,17 @@ func (p statusTestPorts) UpdateCells(ctx context.Context, update func(CellSet) (
 	return nil
 }
 
-func (p statusTestPorts) Notification(driver template.NotificationDriverType) (Notifier, error) {
-	p.calls = append(p.calls, "factory:notification:"+string(driver))
+func (p statusTestPorts) Notification(driver string) (Notifier, error) {
+	if driver != "none" && driver != "tmux" && driver != "terminal-notifier" {
+		return nil, fmt.Errorf("unsupported notification driver %q", driver)
+	}
+	p.calls = append(p.calls, "factory:notification:"+driver)
 	return p, nil
 }
 
 func (p statusTestPorts) NotifyReady(_ context.Context, resource cell.WorkspaceResource, message string) error {
-	p.calls = append(p.calls, "notify:"+resource.Name+":"+message)
+	p.calls = append(p.calls, "notify:"+resource.Name()+":"+message)
+	p.workspaceResource = resource
 	return nil
 }
 
@@ -47,7 +50,7 @@ func TestMarkCellReadyはReadyにして通知する(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MarkCellReadyでエラーが返った: %v", err)
 	}
-	if commander.Status != cell.Ready || ports.cells.Commanders[0].Status != cell.Ready || ports.cells.Commanders[0].Version != 2 {
+	if commander.Status() != cell.Ready || ports.cells.Commanders[0].Status() != cell.Ready || ports.cells.Commanders[0].Version() != 2 {
 		t.Fatalf("cell = %#v, stored = %#v", commander, ports.cells.Commanders[0])
 	}
 	want := []string{"save", "factory:notification:none", "notify:myapp-123:Ready: 123"}
@@ -61,7 +64,7 @@ func TestMarkCellReadyはReadyのCellでも成功し通知する(t *testing.T) {
 	if _, err := (MarkCellReadyUseCase{Cells: ports, NotificationFactory: ports}).Execute(context.Background(), MarkCellReadyInput{Cell: "group-cell-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if ports.cells.Commanders[0].Status != cell.Ready || ports.cells.Commanders[0].Version != 1 {
+	if ports.cells.Commanders[0].Status() != cell.Ready || ports.cells.Commanders[0].Version() != 1 {
 		t.Fatalf("stored = %#v", ports.cells.Commanders[0])
 	}
 	want := []string{"save", "factory:notification:none", "notify:myapp-123:Ready: 123"}
@@ -76,7 +79,7 @@ func TestMarkCellPendingはPendingにして通知しない(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MarkCellPendingでエラーが返った: %v", err)
 	}
-	if commander.Status != cell.Pending || ports.cells.Commanders[0].Status != cell.Pending {
+	if commander.Status() != cell.Pending || ports.cells.Commanders[0].Status() != cell.Pending {
 		t.Fatalf("cell = %#v", commander)
 	}
 	if _, err := (MarkCellPendingUseCase{Cells: ports}).Execute(context.Background(), MarkCellPendingInput{Cell: "123"}); err != nil {
@@ -96,7 +99,41 @@ func TestMarkCellPendingとReadyは見つからないCellを保存も通知も�
 			t.Fatalf("error = %v", err)
 		}
 	}
-	if len(ports.calls) != 0 || ports.cells.Commanders[0].Version != 1 {
+	if len(ports.calls) != 0 || ports.cells.Commanders[0].Version() != 1 {
 		t.Fatalf("calls = %#v, stored = %#v", ports.calls, ports.cells.Commanders[0])
+	}
+}
+
+func TestMarkCellReadyはsourceを持つTargetがあるCellのディレクトリのリソースで通知する(t *testing.T) {
+	ports := newStatusTestPorts(t)
+	addUsecaseSourceTarget(t, &ports.cells, "group-cell-1")
+
+	_, err := (MarkCellReadyUseCase{Cells: ports, NotificationFactory: ports}).Execute(context.Background(), MarkCellReadyInput{Cell: "123"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ports.workspaceResource.WorkingDirectory(); got != ".paracell/cells/123" {
+		t.Fatalf("WorkingDirectory = %q, want .paracell/cells/123", got)
+	}
+}
+
+func TestMarkCellReady_AC4_未知のnotification_driver名を持つCellをCell名とdriverが分かるエラーにし通知しない(t *testing.T) {
+	ports := newStatusTestPorts(t)
+	group, err := cell.CellGroupFactory{}.Restore("group-cell-1", "ticket-cell-1", "123", "myapp", "feat", "git", "none", "mail", "ready", "", "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports.cells.Groups[0] = group
+
+	_, err = (MarkCellReadyUseCase{Cells: ports, NotificationFactory: ports}).Execute(context.Background(), MarkCellReadyInput{Cell: "123"})
+
+	if err == nil || !strings.Contains(err.Error(), `cell 123: unsupported notification driver "mail"`) {
+		t.Fatalf("error = %v", err)
+	}
+	for _, call := range ports.calls {
+		if strings.HasPrefix(call, "notify:") {
+			t.Fatalf("calls = %#v", ports.calls)
+		}
 	}
 }

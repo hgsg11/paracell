@@ -17,7 +17,7 @@ func EnsureTicketUniqueService(tickets []ticket.DevelopmentTicket, issue string)
 			return fmt.Errorf("issue %s already has an open ticket (%s)", issue, t.Status)
 		}
 		if cell.NewCellName(t.Issue) == name {
-			return fmt.Errorf("issue %s has the same cell name %q as the open ticket of issue %s", issue, name.Value, t.Issue)
+			return fmt.Errorf("issue %s has the same cell name %q as the open ticket of issue %s", issue, name, t.Issue)
 		}
 	}
 	return nil
