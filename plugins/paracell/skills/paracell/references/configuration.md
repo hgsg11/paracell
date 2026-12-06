@@ -201,10 +201,10 @@ ws/                          .paracell/cells/<cell>/
 
 When this reference may be stale, inspect:
 
-- `internal/app/cli.go` for commands and environment behavior.
-- `internal/domain/template/template.go` and `internal/domain/template/template_vars.go` for template fields and variables.
-- `internal/adapter/container/docker.go` for container copies and mounts.
-- `internal/adapter/config/yaml_config.go` for YAML mapping and validation.
-- `internal/usecase/init_project.go` for generated defaults.
-- `internal/adapter/agent/claude_settings.go` for the Claude Code hooks `paracell init` adds.
+- `internal/engine/app/cli.go` for commands and environment behavior.
+- `internal/engine/domain/template/template.go` and `internal/engine/domain/template/template_vars.go` for template fields and variables.
+- `internal/engine/adapter/container/docker.go` for container copies and mounts.
+- `internal/engine/adapter/config/yaml_config.go` for YAML mapping and validation.
+- `internal/engine/usecase/init_project.go` for generated defaults.
+- `internal/engine/adapter/agent/claude_settings.go` for the Claude Code hooks `paracell init` adds.
 - `README.md` for the user-visible workflow.

@@ -1,8 +1,8 @@
 # Use case rules
 
-Rules for what a use case in `internal/usecase` may contain. They apply to
-the use cases a change adds or modifies. `RequestReviewUseCase` is an
-example.
+Rules for what a use case in `internal/engine/usecase` may contain. They
+apply to the use cases a change adds or modifies. `RequestReviewUseCase` is
+an example.
 
 ## A use case only runs steps in order
 
@@ -22,7 +22,7 @@ example.
 
 - A use case file declares only the use case type, which holds its ports,
   its `Input` and `Output` types and the types of their fields, and its
-  steps. Ports go in `internal/usecase/ports.go`.
+  steps. Ports go in `internal/engine/usecase/ports.go`.
 - Do not declare constants, package variables, or helper types or
   functions in a use case file. Put each of them where its purpose belongs:
   - Business rules, decisions, counting, filtering, and selection go in the
@@ -31,8 +31,8 @@ example.
     describes. `review.Review.UnhandledEvents` and `review.RequireCommitted`
     are examples.
   - Text for people, such as messages, labels, progress lines, and how a
-    time or path is shown, goes in `internal/adapter/output`. The use case
-    returns structured output, and the app formats it, as
+    time or path is shown, goes in `internal/engine/adapter/output`. The
+    use case returns structured output, and the app formats it, as
     `output.FormatReviewResult` formats `RequestReviewOutput`. When the use
     case reports progress while it runs, it calls a port that the output
     adapter implements, such as `ReviewProgressPort`.
