@@ -83,7 +83,7 @@ paracell clean 123
 ```text
 Claude: 実装 → commit → paracell review --title T --body-file F（バックグラウンドで実行してターンを終える）
 paracell: push → PR を作成 → Review を保存 → in_review → 次のイベントまで待つ
-   ├─ 新しいレビュー・コメント → 内容の要約を出して終了 → Claude が起こされる
+   ├─ 新しいレビュー・コメント → PR ごとの target・URL・worktree・件数と、いつ以降が新しいかを出して終了 → Claude が起こされる
    │     Claude: paracell implement → 直す → commit → paracell review（2 回目以降は引数なし）
    ├─ 全部の PR に Approve が付き Request changes が残っていない → merge せず「人の merge 待ち」を返して終了
    ├─ 全部の PR が merge された → チケットを merged にする → Plan と Review を外す → 終了
@@ -94,6 +94,7 @@ paracell: push → PR を作成 → Review を保存 → in_review → 次のイ
 - 1 回目の `paracell review` は `--title` と `--body-file` が必要です。変更（base にない commit）のある target ごとに PR を作り、本文の末尾に `Closes #<issue>` を付けます。2 回目以降は引数なしで、push して待ちます（引数を渡すとエラー）
 - 未 commit の変更があるとエラーになります。変更のある target が 1 つもなくてもエラーです
 - 待っている間 Claude は動かず、トークンを使いません。paracell は 45 秒ごとに GitHub に問い合わせます。待つ時間に上限はありません
+- 起こすときのメッセージには、新しいイベントがあった PR ごとに target 名、PR の URL（provider が返さなければ `PR #<番号>`）、worktree のパス（相対なら `$PARACELL_ROOT/<path>`）、件数と verdict の内訳を出し、先頭に「どの時刻より後のものか」（初回は「すべて」）を出します。本文は paracell では取得しません。Claude はその worktree で `gh pr view <URL> --comments`（会話とレビュー本文）と `gh api repos/{owner}/{repo}/pulls/{number}/comments`（行コメント）を読み、示された時刻より後のものに対応します
 - 届けたレビュー・コメントは二度届けません。Claude が直している間に来たものは、次の `paracell review` ですぐ返ります
 - Claude は PR にコメントを書きません（自分のコメントで自分を起こしてしまうため）。対応内容は commit メッセージに書きます
 - merge は人が判断して行います。待っている `paracell review` は、全部の PR が Approve されても merge しません。`paracell merge <cell>`（`--squash` / `--rebase` も可。既定は merge commit）は、まだ merge されていない PR だけを merge し、全部が merge 済みになったらチケットを `merged` にして Plan と Review を外します。何度実行しても結果は同じです。merge が失敗したら（必須のチェックが落ちているなど）エラーを返し、何も変えません

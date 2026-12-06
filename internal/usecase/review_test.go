@@ -148,7 +148,7 @@ func TestRequestReviewは変更のあるTargetごとにPRを開きReviewを保�
 	if status := statusOf(t, ports, "175"); status != ticket.InReview {
 		t.Fatalf("status = %s", status)
 	}
-	for _, want := range []string{"PR #180", "新しいレビュー 1 件（Request changes 1）", "paracell implement", "paracell review"} {
+	for _, want := range []string{"新しいレビュー・コメントがある（すべて）", "- api: PR #180（worktree: $PARACELL_ROOT/" + apiWorktree + "）に新しいレビュー 1 件（Request changes 1）", "paracell implement", "paracell review"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("message %q does not contain %q", message, want)
 		}
@@ -178,7 +178,7 @@ func TestRequestReviewは同じイベントを二度届けず直している間�
 	if *sleeps != 0 {
 		t.Fatalf("the second review waited %d times instead of returning at once", *sleeps)
 	}
-	if !strings.Contains(message, "新しいコメント 1 件") || !ports.cells.Reviews[0].HandledUntil.Equal(second) {
+	if !strings.Contains(message, "（2026-11-23T10:00:00Z より後のもの）") || !strings.Contains(message, "新しいコメント 1 件") || !ports.cells.Reviews[0].HandledUntil.Equal(second) {
 		t.Fatalf("message = %q, review = %#v", message, ports.cells.Reviews[0])
 	}
 	if status := statusOf(t, ports, "175"); status != ticket.InReview {
@@ -355,6 +355,128 @@ func TestRequestReviewはReview設定がなければレビュー中にするだ�
 	}
 	if statusOf(t, ports, "175") != ticket.InReview || len(reviewer.calls) != 0 || len(ports.cells.Reviews) != 0 {
 		t.Fatalf("state = %#v, calls = %q", ports.cells, reviewer.calls)
+	}
+}
+
+func TestRequestReview_AC1_別レポジトリのPRごとにTarget名とURLとWorktreeと件数を出す(t *testing.T) {
+	ports, reviewer := newReviewPorts(t)
+	reviewer.changes[apiWorktree] = SourceChanges{Committed: true}
+	reviewer.changes[webWorktree] = SourceChanges{Committed: true}
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	apiReport := openReport(review.ApprovalChangesRequested, ReviewEvent{Kind: ReviewEventReview, Verdict: VerdictChangesRequested, At: at})
+	apiReport.URL = "https://github.com/o/api/pull/180"
+	webReport := openReport(review.ApprovalNone, ReviewEvent{Kind: ReviewEventComment, At: at}, ReviewEvent{Kind: ReviewEventComment, At: at.Add(time.Minute)})
+	webReport.URL = "https://github.com/o/web/pull/181"
+	reviewer.reports["180"] = []PullRequestReport{apiReport}
+	reviewer.reports["181"] = []PullRequestReport{webReport}
+	uc, _ := newRequestReview(ports, reviewer)
+
+	message, err := uc.Execute(context.Background(), RequestReviewInput{Cell: "175", Title: ptr("t"), Body: ptr("b")})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"- api: https://github.com/o/api/pull/180（worktree: $PARACELL_ROOT/" + apiWorktree + "）に新しいレビュー 1 件（Request changes 1）",
+		"- web: https://github.com/o/web/pull/181（worktree: $PARACELL_ROOT/" + webWorktree + "）に新しいコメント 2 件",
+		"gh pr view <URL> --comments",
+		"gh api repos/{owner}/{repo}/pulls/{number}/comments",
+		"paracell implement",
+		"PR にはコメントを書かない",
+	} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("message %q does not contain %q", message, want)
+		}
+	}
+}
+
+func summaryPullRequests() []pullRequestSource {
+	return []pullRequestSource{
+		{reviewSource: reviewSource{TargetCellID: "t-api", TargetName: "api", Resource: cell.NewSourceResource("api", apiWorktree, "origin/main", "feat/175")}, Number: "180"},
+		{reviewSource: reviewSource{TargetCellID: "t-web", TargetName: "web", Resource: cell.NewSourceResource("web", "/abs/web", "origin/main", "feat/175")}, Number: "181"},
+	}
+}
+
+func summaryReview(t *testing.T, handledUntil time.Time) review.Review {
+	t.Helper()
+	r, err := review.NewReview("review-1", "ticket-1", []review.PullRequestRef{{TargetCellID: "t-api", Number: "180"}, {TargetCellID: "t-web", Number: "181"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Acknowledge(handledUntil); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestSummarizeEvents_AC2_新しいイベントのないPRを出さない(t *testing.T) {
+	handled := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	r := summaryReview(t, handled)
+	reports := []PullRequestReport{
+		{URL: "https://github.com/o/api/pull/180", Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled}}},
+		{URL: "https://github.com/o/web/pull/181", Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled.Add(time.Second)}}},
+	}
+
+	summary, _ := summarizeEvents(r, summaryPullRequests(), reports)
+
+	if strings.Contains(summary, "api") || strings.Contains(summary, "/pull/180") {
+		t.Fatalf("summary %q mentions the PR without new events", summary)
+	}
+	if !strings.Contains(summary, "- web: https://github.com/o/web/pull/181（worktree: /abs/web）に新しいコメント 1 件") {
+		t.Fatalf("summary %q does not describe the PR with new events", summary)
+	}
+}
+
+func TestSummarizeEvents_AC2_どのPRにも新しいイベントがなければ空を返す(t *testing.T) {
+	handled := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled}}}, {}}
+
+	summary, latest := summarizeEvents(summaryReview(t, handled), summaryPullRequests(), reports)
+
+	if summary != "" || !latest.Equal(handled) {
+		t.Fatalf("summary = %q, latest = %s", summary, latest)
+	}
+}
+
+func TestSummarizeEvents_AC3_HandledUntilより後のものだと時刻を出す(t *testing.T) {
+	handled := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled.Add(time.Hour)}}}, {}}
+
+	summary, _ := summarizeEvents(summaryReview(t, handled), summaryPullRequests(), reports)
+
+	if !strings.HasPrefix(summary, "新しいレビュー・コメントがある（2026-12-05T10:00:00Z より後のもの）\n") {
+		t.Fatalf("summary = %q", summary)
+	}
+}
+
+func TestSummarizeEvents_AC3_初回のHandledUntilならすべてと出す(t *testing.T) {
+	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventComment, At: time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)}}}, {}}
+
+	summary, _ := summarizeEvents(summaryReview(t, time.Time{}), summaryPullRequests(), reports)
+
+	if !strings.HasPrefix(summary, "新しいレビュー・コメントがある（すべて）\n") {
+		t.Fatalf("summary = %q", summary)
+	}
+}
+
+func TestSummarizeEvents_AC4_URLが空ならPR番号を出す(t *testing.T) {
+	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventReview, Verdict: VerdictCommented, At: time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)}}}, {}}
+
+	summary, _ := summarizeEvents(summaryReview(t, time.Time{}), summaryPullRequests(), reports)
+
+	if !strings.Contains(summary, "- api: PR #180（worktree: $PARACELL_ROOT/"+apiWorktree+"）に新しいレビュー 1 件（Comment 1）") {
+		t.Fatalf("summary = %q", summary)
+	}
+}
+
+func TestSummarizeEvents_AC3_別のタイムゾーンのHandledUntilもUTCで出す(t *testing.T) {
+	handled := time.Date(2026, 12, 5, 19, 0, 0, 0, time.FixedZone("JST", 9*60*60))
+	reports := []PullRequestReport{{Events: []ReviewEvent{{Kind: ReviewEventComment, At: handled.Add(time.Hour)}}}, {}}
+
+	summary, _ := summarizeEvents(summaryReview(t, handled), summaryPullRequests(), reports)
+
+	if !strings.HasPrefix(summary, "新しいレビュー・コメントがある（2026-12-05T10:00:00Z より後のもの）\n") {
+		t.Fatalf("summary = %q", summary)
 	}
 }
 

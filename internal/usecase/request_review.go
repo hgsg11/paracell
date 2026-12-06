@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -230,7 +231,7 @@ func (u RequestReviewUseCase) poll(ctx context.Context, port ReviewPort, ticketI
 	if approved {
 		return fmt.Sprintf("PR %s はすべて Approve された。人の merge 待ち（人が paracell merge %s か GitHub で merge する）。これ以上することはない", formatPullRequestNumbers(pullRequests), name), true, nil
 	}
-	return summary + "。gh で読んで対応し、直したら paracell implement → 修正 → commit → paracell review。PR にはコメントを書かない（対応内容は commit メッセージに書く）", true, nil
+	return summary + "\n各 worktree で gh pr view <URL> --comments（会話とレビュー本文）と gh api repos/{owner}/{repo}/pulls/{number}/comments（行コメント）を読み、上に示した範囲のものに対応する。直したら paracell implement → 修正 → commit → paracell review。PR にはコメントを書かない（対応内容は commit メッセージに書く）", true, nil
 }
 
 func (u RequestReviewUseCase) finish(ctx context.Context, groupID string, step ticketStep, message string) (string, bool, error) {
@@ -259,11 +260,8 @@ func (u RequestReviewUseCase) acknowledge(ctx context.Context, reviewID string, 
 	})
 }
 
-// summarizeEvents describes the reviews and comments written after the
-// Review's HandledUntil, per pull request, and returns the time of the latest
-// one. The summary is empty when nothing new arrived.
 func summarizeEvents(r review.Review, pullRequests []pullRequestSource, reports []PullRequestReport) (string, time.Time) {
-	var parts []string
+	var lines []string
 	latest := r.HandledUntil
 	for i, report := range reports {
 		reviews, comments := 0, 0
@@ -292,9 +290,34 @@ func summarizeEvents(r review.Review, pullRequests []pullRequestSource, reports 
 		if comments > 0 {
 			found = append(found, fmt.Sprintf("新しいコメント %d 件", comments))
 		}
-		parts = append(parts, fmt.Sprintf("PR #%s に%s", pullRequests[i].Number, strings.Join(found, "と")))
+		pullRequest := pullRequests[i]
+		lines = append(lines, fmt.Sprintf("- %s: %s（worktree: %s）に%s", pullRequest.TargetName, pullRequestLocation(pullRequest.Number, report.URL), rootedWorktreePath(pullRequest.Resource.WorktreePath), strings.Join(found, "と")))
 	}
-	return strings.Join(parts, "、"), latest
+	if len(lines) == 0 {
+		return "", latest
+	}
+	return fmt.Sprintf("新しいレビュー・コメントがある（%s）\n%s", formatHandledSince(r.HandledUntil), strings.Join(lines, "\n")), latest
+}
+
+func formatHandledSince(handledUntil time.Time) string {
+	if handledUntil.IsZero() {
+		return "すべて"
+	}
+	return handledUntil.UTC().Format(time.RFC3339) + " より後のもの"
+}
+
+func pullRequestLocation(number string, url string) string {
+	if url == "" {
+		return "PR #" + number
+	}
+	return url
+}
+
+func rootedWorktreePath(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return "$PARACELL_ROOT/" + path
 }
 
 func formatVerdicts(verdicts map[ReviewVerdict]int) string {

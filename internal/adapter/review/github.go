@@ -79,7 +79,7 @@ func (a GitHubAdapter) PullRequest(ctx context.Context, source cell.SourceResour
 	if err != nil {
 		return usecase.PullRequestReport{}, err
 	}
-	output, err := gh.Output(ctx, "gh", "pr", "view", number, "--json", "state,reviews,comments")
+	output, err := gh.Output(ctx, "gh", "pr", "view", number, "--json", "state,reviews,comments,url")
 	if err != nil {
 		return usecase.PullRequestReport{}, err
 	}
@@ -167,6 +167,7 @@ func pullRequestNumber(output string) (string, error) {
 
 type ghPullRequest struct {
 	State   string `json:"state"`
+	URL     string `json:"url"`
 	Reviews []struct {
 		Author      ghAuthor   `json:"author"`
 		State       string     `json:"state"`
@@ -186,7 +187,7 @@ func parsePullRequest(output string) (usecase.PullRequestReport, error) {
 	if err := json.Unmarshal([]byte(output), &raw); err != nil {
 		return usecase.PullRequestReport{}, fmt.Errorf("parse gh pr view: %w", err)
 	}
-	var report usecase.PullRequestReport
+	report := usecase.PullRequestReport{URL: raw.URL}
 	switch raw.State {
 	case "OPEN":
 		report.Status.State = review.PullRequestOpen

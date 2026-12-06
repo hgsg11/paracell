@@ -126,8 +126,9 @@ func TestWithClosingReferenceは本文の末尾に一度だけ付ける(t *testi
 
 func TestPullRequestは状態と著者ごとの最新レビューとイベントを読む(t *testing.T) {
 	runner := newFakeRunner()
-	runner.outputs["["+worktree+"] gh pr view 180 --json state,reviews,comments"] = `{
+	runner.outputs["["+worktree+"] gh pr view 180 --json state,reviews,comments,url"] = `{
   "state": "OPEN",
+  "url": "https://github.com/o/api/pull/180",
   "reviews": [
     {"author": {"login": "alice"}, "state": "CHANGES_REQUESTED", "submittedAt": "2026-11-23T01:00:00Z"},
     {"author": {"login": "bob"}, "state": "COMMENTED", "submittedAt": "2026-11-23T02:00:00Z"},
@@ -143,6 +144,9 @@ func TestPullRequestは状態と著者ごとの最新レビューとイベント
 	if report.Status != (review.PullRequestStatus{State: review.PullRequestOpen, Approval: review.ApprovalApproved}) {
 		t.Fatalf("status = %#v", report.Status)
 	}
+	if report.URL != "https://github.com/o/api/pull/180" {
+		t.Fatalf("url = %q", report.URL)
+	}
 	at := func(hour int) time.Time { return time.Date(2026, 11, 23, hour, 0, 0, 0, time.UTC) }
 	want := []usecase.ReviewEvent{
 		{Kind: usecase.ReviewEventReview, Verdict: usecase.VerdictChangesRequested, At: at(1)},
@@ -157,6 +161,17 @@ func TestPullRequestは状態と著者ごとの最新レビューとイベント
 		if report.Events[i].Kind != want[i].Kind || report.Events[i].Verdict != want[i].Verdict || !report.Events[i].At.Equal(want[i].At) {
 			t.Fatalf("event %d = %#v, want %#v", i, report.Events[i], want[i])
 		}
+	}
+}
+
+func TestParsePullRequest_AC5_URLが無ければ空にする(t *testing.T) {
+	report, err := parsePullRequest(`{"state": "OPEN"}`)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.URL != "" {
+		t.Fatalf("url = %q", report.URL)
 	}
 }
 

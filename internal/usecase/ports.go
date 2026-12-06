@@ -283,11 +283,10 @@ type ReviewEvent struct {
 	At      time.Time
 }
 
-// PullRequestReport is the current state of one pull request and every review
-// and comment written on it.
 type PullRequestReport struct {
 	Status review.PullRequestStatus
 	Events []ReviewEvent
+	URL    string
 }
 
 // MergeMethod is how a pull request is merged into its base.
