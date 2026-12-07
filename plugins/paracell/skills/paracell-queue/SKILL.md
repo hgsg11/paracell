@@ -34,8 +34,8 @@ The interactive `paracell` skill prepares tickets with a person and dispatches w
 
    ```text
    # <ticket-id>
-   modify internal/usecase/sync_cells.go
-   create internal/domain/service/new_service.go
+   modify internal/engine/usecase/sync_cells.go
+   create internal/engine/domain/service/new_service.go
    ```
 
    Overwrite a file left from an earlier attempt for the same ticket. Paracell only reads the file; it stays after `queue`.

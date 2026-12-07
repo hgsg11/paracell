@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hgsg11/paracell/internal/app"
+	"github.com/hgsg11/paracell/internal/engine/app"
 )
 
 func main() {
