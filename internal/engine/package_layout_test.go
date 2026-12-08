@@ -12,14 +12,20 @@ import (
 )
 
 const (
-	factoryImportPath = "github.com/hgsg11/paracell/internal/factory"
-	engineImportPath  = "github.com/hgsg11/paracell/internal/engine/"
+	internalImportPath = "github.com/hgsg11/paracell/internal/"
+	appImportPath      = internalImportPath + "app"
+	factoryImportPath  = internalImportPath + "factory"
+	engineImportPath   = internalImportPath + "engine"
 )
 
-func TestEngine_AC5_engine以下のパッケージはinternal_factoryをimportしない(t *testing.T) {
-	parsedFiles := 0
-	engineImports := 0
-	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
+func importsUnder(imported string, packagePath string) bool {
+	return imported == packagePath || strings.HasPrefix(imported, packagePath+"/")
+}
+
+func goFileImports(t *testing.T, dir string) map[string][]string {
+	t.Helper()
+	imports := map[string][]string{}
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -30,34 +36,90 @@ func TestEngine_AC5_engine以下のパッケージはinternal_factoryをimport�
 		if err != nil {
 			return err
 		}
-		parsedFiles++
+		imports[path] = []string{}
 		for _, spec := range parsed.Imports {
 			imported, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
 				return err
 			}
-			if strings.HasPrefix(imported, engineImportPath) {
-				engineImports++
-			}
-			if imported == factoryImportPath || strings.HasPrefix(imported, factoryImportPath+"/") {
-				t.Errorf("%s imports %s; the dependency runs only from internal/factory to internal/engine", path, imported)
-			}
+			imports[path] = append(imports[path], imported)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsedFiles == 0 {
+	return imports
+}
+
+func TestEngine_AC3_engine以下のパッケージはinternal_appもinternal_factoryもimportしない(t *testing.T) {
+	imports := goFileImports(t, ".")
+	engineImports := 0
+	for path, imported := range imports {
+		for _, packagePath := range imported {
+			if importsUnder(packagePath, engineImportPath) {
+				engineImports++
+			}
+			for _, forbidden := range []string{appImportPath, factoryImportPath} {
+				if importsUnder(packagePath, forbidden) {
+					t.Errorf("%s imports %s; internal/engine must not depend on %s", path, packagePath, forbidden)
+				}
+			}
+		}
+	}
+	if len(imports) == 0 {
 		t.Fatal("no Go files were parsed under internal/engine")
 	}
 	if engineImports == 0 {
-		t.Fatalf("no import of %s* was seen in %d parsed files", engineImportPath, parsedFiles)
+		t.Fatalf("no import of %s was seen in %d parsed files", engineImportPath, len(imports))
+	}
+}
+
+func TestEngine_AC3_internal_factory以下のパッケージはinternal_engineもinternal_appもimportしない(t *testing.T) {
+	factoryDir := filepath.Join("..", "factory")
+	if _, err := os.Stat(factoryDir); os.IsNotExist(err) {
+		t.Skip("internal/factory does not exist yet")
+	}
+	imports := goFileImports(t, factoryDir)
+	if len(imports) == 0 {
+		t.Fatal("no Go files were parsed under internal/factory")
+	}
+	for path, imported := range imports {
+		for _, packagePath := range imported {
+			for _, forbidden := range []string{engineImportPath, appImportPath} {
+				if importsUnder(packagePath, forbidden) {
+					t.Errorf("%s imports %s; internal/factory must not depend on %s", path, packagePath, forbidden)
+				}
+			}
+		}
+	}
+}
+
+func TestEngine_AC3_importsUnderはパッケージとその配下だけを含める(t *testing.T) {
+	cases := map[string]bool{
+		appImportPath:                      true,
+		appImportPath + "/cli":             true,
+		appImportPath + "lication":         false,
+		factoryImportPath + "/worker":      true,
+		engineImportPath + "/usecase":      true,
+		internalImportPath + "engineering": false,
+		"github.com/other/internal/app":    false,
+	}
+	for imported, want := range cases {
+		if got := importsUnder(imported, appImportPath) || importsUnder(imported, factoryImportPath) || importsUnder(imported, engineImportPath); got != want {
+			t.Errorf("importsUnder(%q) = %v, want %v", imported, got, want)
+		}
+	}
+}
+
+func TestEngine_AC2_internal_engineにappパッケージが残っていない(t *testing.T) {
+	if _, err := os.Stat("app"); !os.IsNotExist(err) {
+		t.Errorf("app exists under internal/engine (stat error: %v)", err)
 	}
 }
 
 func TestEngine_AC3_移動前のパッケージディレクトリがinternal直下に残っていない(t *testing.T) {
-	for _, name := range []string{"domain", "usecase", "adapter", "app", "query"} {
+	for _, name := range []string{"domain", "usecase", "adapter", "query"} {
 		if _, err := os.Stat(filepath.Join("..", name)); !os.IsNotExist(err) {
 			t.Errorf("internal/%s exists outside internal/engine (stat error: %v)", name, err)
 		}

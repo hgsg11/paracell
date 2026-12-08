@@ -104,7 +104,7 @@ func newLegacyStateProjectWithRecord(t *testing.T, ticketStatus string, record s
 func TestRun_AC5_Lsで2_0_0のstateを移行して一覧し待っているチケットを見せる(t *testing.T) {
 	dir, _ := newLegacyStateProject(t, "in_review")
 
-	output, err := captureStdout(func() error { return Run(context.Background(), []string{"ls"}, dir) })
+	output, err := captureStdout(func() error { return run(context.Background(), []string{"ls"}, dir) })
 
 	if err != nil {
 		t.Fatalf("ls error = %v", err)
@@ -118,7 +118,7 @@ func TestRun_AC5_Lsで2_0_0のstateを移行して一覧し待っているチケ
 func TestRun_AC5_Startで2_0_0のstateのマージ済みのチケットを消し待っていたチケットを開始しCellは残す(t *testing.T) {
 	dir, store := newLegacyStateProjectWithRecord(t, "merged", legacyMembersAppCellRecord)
 
-	output, err := captureStdout(func() error { return Run(context.Background(), []string{"start", "124"}, dir) })
+	output, err := captureStdout(func() error { return run(context.Background(), []string{"start", "124"}, dir) })
 
 	if err != nil || output != "started 124\n" {
 		t.Fatalf("start output = %q, err = %v", output, err)
@@ -135,7 +135,7 @@ func TestRun_AC5_Startで2_0_0のstateのマージ済みのチケットを消し
 func TestRun_AC5_Startで2_0_0のstateの実装中のチケットを残し後続を待たせる(t *testing.T) {
 	dir, store := newLegacyStateProject(t, "implementing")
 
-	output, err := captureStdout(func() error { return Run(context.Background(), []string{"start", "124"}, dir) })
+	output, err := captureStdout(func() error { return run(context.Background(), []string{"start", "124"}, dir) })
 
 	if err == nil || !strings.Contains(err.Error(), "waits for issues 123") || output != "" {
 		t.Fatalf("start output = %q, err = %v", output, err)
@@ -148,11 +148,11 @@ func TestRun_AC5_Startで2_0_0のstateの実装中のチケットを残し後続
 
 func TestRun_AC5_Startで2_0_0のstateの実装中のチケットのCellを片付けたあともう一度開始する(t *testing.T) {
 	dir, store := newLegacyStateProject(t, "implementing")
-	if err := Run(context.Background(), []string{"clean", "123"}, dir); err != nil {
+	if err := run(context.Background(), []string{"clean", "123"}, dir); err != nil {
 		t.Fatalf("clean error = %v", err)
 	}
 
-	output, err := captureStdout(func() error { return Run(context.Background(), []string{"start", "123"}, dir) })
+	output, err := captureStdout(func() error { return run(context.Background(), []string{"start", "123"}, dir) })
 
 	if err != nil || output != "started 123\n" {
 		t.Fatalf("start output = %q, err = %v", output, err)
@@ -166,7 +166,7 @@ func TestRun_AC5_Startで2_0_0のstateの実装中のチケットのCellを片�
 func TestRun_AC2_Cleanで旧形式のcells行から移したCellを消しチケットは残す(t *testing.T) {
 	dir, store := newLegacyStateProject(t, "implementing")
 
-	err := Run(context.Background(), []string{"clean", "123"}, dir)
+	err := run(context.Background(), []string{"clean", "123"}, dir)
 
 	if err != nil {
 		t.Fatalf("clean error = %v", err)
@@ -180,7 +180,7 @@ func TestRun_AC2_Cleanで旧形式のcells行から移したCellを消しチケ�
 func TestRun_AC2_Cleanで旧commander形式のcells行から移したTargetとDependencyを持つCellをすべて消す(t *testing.T) {
 	dir, store := newLegacyStateProjectWithRecord(t, "merged", legacyCommanderAppCellRecord)
 
-	err := Run(context.Background(), []string{"clean", "123"}, dir)
+	err := run(context.Background(), []string{"clean", "123"}, dir)
 
 	if err != nil {
 		t.Fatalf("clean error = %v", err)
@@ -205,8 +205,8 @@ func TestRun_AC4_未知のdriver名を持つCellもLsで一覧し操作したと
 	}
 	db.Close()
 
-	list, listErr := captureStdout(func() error { return Run(context.Background(), []string{"ls"}, dir) })
-	cleanErr := Run(context.Background(), []string{"clean", "123"}, dir)
+	list, listErr := captureStdout(func() error { return run(context.Background(), []string{"ls"}, dir) })
+	cleanErr := run(context.Background(), []string{"clean", "123"}, dir)
 
 	if listErr != nil || !strings.Contains(list, "\nlegacy title\tdefault\t") {
 		t.Fatalf("ls output = %q, err = %v", list, listErr)

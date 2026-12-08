@@ -103,7 +103,7 @@ func (p queueCLIProject) queue(t *testing.T, issue string, title string, declara
 func (p queueCLIProject) run(t *testing.T, args ...string) string {
 	t.Helper()
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), args, p.dir)
+		return run(context.Background(), args, p.dir)
 	})
 	if err != nil {
 		t.Fatalf("%v: %v", args, err)
@@ -139,8 +139,8 @@ func TestRunはQueueで待ちを作りPlannedとLsでタイトルと待つ相手
 	project.startFirstTicket(t)
 
 	waitingOutput := project.queue(t, "2", "second", "# #2\n\nmodify a.go\ncreate  b.go\n")
-	planned, plannedErr := captureStdout(func() error { return Run(context.Background(), []string{"planned", "b"}, project.dir) })
-	list, listErr := captureStdout(func() error { return Run(context.Background(), []string{"ls"}, project.dir) })
+	planned, plannedErr := captureStdout(func() error { return run(context.Background(), []string{"planned", "b"}, project.dir) })
+	list, listErr := captureStdout(func() error { return run(context.Background(), []string{"ls"}, project.dir) })
 
 	if readyOutput != "ready 1 (paracell start 1 starts it)\n" || waitingOutput != "waiting 2 for 1\n" {
 		t.Fatalf("queue outputs = %q, %q", readyOutput, waitingOutput)
@@ -162,9 +162,9 @@ func TestRunはDequeueで開始前のチケットを消し開始済みのチケ�
 	project.startFirstTicket(t)
 	project.queue(t, "2", "second", "modify a.go\ncreate b.go\n")
 
-	runningErr := Run(context.Background(), []string{"dequeue", "1"}, project.dir)
-	waitingErr := Run(context.Background(), []string{"dequeue", "2"}, project.dir)
-	startOutput, startErr := captureStdout(func() error { return Run(context.Background(), []string{"start", "1"}, project.dir) })
+	runningErr := run(context.Background(), []string{"dequeue", "1"}, project.dir)
+	waitingErr := run(context.Background(), []string{"dequeue", "2"}, project.dir)
+	startOutput, startErr := captureStdout(func() error { return run(context.Background(), []string{"start", "1"}, project.dir) })
 
 	if runningErr == nil || !strings.Contains(runningErr.Error(), "paracell done") {
 		t.Fatalf("dequeue running error = %v", runningErr)
@@ -186,7 +186,7 @@ func TestRunはDequeue_AC4_で依存している後続があれば拒否しissue
 	project.queue(t, "1", "t1", "create new.go\n")
 	project.queue(t, "2", "t2", "modify new.go\n")
 
-	err := Run(context.Background(), []string{"dequeue", "1"}, project.dir)
+	err := run(context.Background(), []string{"dequeue", "1"}, project.dir)
 
 	if err == nil || !strings.Contains(err.Error(), "issues 2") {
 		t.Fatalf("error = %v", err)
@@ -203,7 +203,7 @@ func TestRunはAbandon_AC4_で依存している後続があれば拒否しissue
 	project.startFirstTicket(t)
 	project.queue(t, "2", "t2", "modify new.go\n")
 
-	err := Run(context.Background(), []string{"abandon", "1"}, project.dir)
+	err := run(context.Background(), []string{"abandon", "1"}, project.dir)
 
 	if err == nil || !strings.Contains(err.Error(), "issues 2") {
 		t.Fatalf("error = %v", err)
@@ -221,8 +221,8 @@ func TestRunはDone_AC2_でCellとチケットとPlanを消し待っていたチ
 	project.startFirstTicket(t)
 	project.queue(t, "2", "second", "modify a.go\n")
 
-	doneErr := Run(context.Background(), []string{"done", "1"}, project.dir)
-	startOutput, startErr := captureStdout(func() error { return Run(context.Background(), []string{"start", "2"}, project.dir) })
+	doneErr := run(context.Background(), []string{"done", "1"}, project.dir)
+	startOutput, startErr := captureStdout(func() error { return run(context.Background(), []string{"start", "2"}, project.dir) })
 
 	if doneErr != nil || startErr != nil || startOutput != "started 2\n" {
 		t.Fatalf("done = %v, start = %q, %v", doneErr, startOutput, startErr)
@@ -250,7 +250,7 @@ func TestRun_AC2_AC3_tmuxがなくても同じqueueとheadlessのstartを2回呼
 	project.run(t, "start", "2", "--headless")
 	restarted := project.loadCells(t)
 	list := project.run(t, "ls")
-	_, enterErr := runEnterCmd(context.Background(), project.store, provider.Factory{}, "1")
+	_, enterErr := runEnterCmd(context.Background(), usecase.EnterCellUseCase{Cells: project.store, WorkspaceFactory: provider.Factory{}}, "1")
 	project.run(t, "abandon", "2")
 	project.run(t, "clean", "2")
 	project.run(t, "done", "1")

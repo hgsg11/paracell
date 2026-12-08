@@ -10,9 +10,12 @@ import (
 	"testing"
 )
 
-var movedPackageReference = regexp.MustCompile(`internal/(domain|usecase|adapter|app|query)\b`)
+var (
+	movedPackageReference = regexp.MustCompile(`internal/(domain|usecase|adapter|query)\b`)
+	movedAppReference     = regexp.MustCompile(`internal/engine/` + `app(\.go)?\b`)
+)
 
-func TestEngine_AC4_リポジトリに移動前のパッケージパスへの参照が残っていない(t *testing.T) {
+func TestEngine_AC2_リポジトリに移動前のパッケージパスへの参照が残っていない(t *testing.T) {
 	root := filepath.Join("..", "..")
 	skipped := map[string]bool{".git": true, ".paracell": true, ".ticket-to-pr": true, ".worktrees": true, ".code-review-graph": true, "dist": true, "02_project": true}
 	localSettings := filepath.Join(root, ".claude", "settings.local.json")
@@ -42,6 +45,11 @@ func TestEngine_AC4_リポジトリに移動前のパッケージパスへの参
 			for _, match := range movedPackageReference.FindAllStringIndex(line, -1) {
 				if !strings.HasSuffix(line[:match[0]], "engine/") {
 					t.Errorf("%s:%d refers to %s outside internal/engine", path, number+1, line[match[0]:match[1]])
+				}
+			}
+			for _, match := range movedAppReference.FindAllStringSubmatch(line, -1) {
+				if match[1] == "" {
+					t.Errorf("%s:%d refers to the app package at its old path under internal/engine", path, number+1)
 				}
 			}
 		}

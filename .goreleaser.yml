@@ -14,9 +14,9 @@ builds:
       - CGO_ENABLED=0
     ldflags:
       - -s -w
-      - -X github.com/hgsg11/paracell/internal/engine/app.Version={{.Version}}
-      - -X github.com/hgsg11/paracell/internal/engine/app.Commit={{.Commit}}
-      - -X github.com/hgsg11/paracell/internal/engine/app.BuildDate={{.Date}}
+      - -X github.com/hgsg11/paracell/internal/app.Version={{.Version}}
+      - -X github.com/hgsg11/paracell/internal/app.Commit={{.Commit}}
+      - -X github.com/hgsg11/paracell/internal/app.BuildDate={{.Date}}
     goos:
       - linux
       - darwin
