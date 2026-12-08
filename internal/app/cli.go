@@ -10,17 +10,10 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/hgsg11/paracell/internal/engine/adapter/agent"
-	"github.com/hgsg11/paracell/internal/engine/adapter/celldir"
-	"github.com/hgsg11/paracell/internal/engine/adapter/config"
-	"github.com/hgsg11/paracell/internal/engine/adapter/id"
 	"github.com/hgsg11/paracell/internal/engine/adapter/logging"
 	"github.com/hgsg11/paracell/internal/engine/adapter/output"
-	"github.com/hgsg11/paracell/internal/engine/adapter/provider"
-	"github.com/hgsg11/paracell/internal/engine/adapter/state"
 	"github.com/hgsg11/paracell/internal/engine/adapter/system"
 	viewadapter "github.com/hgsg11/paracell/internal/engine/adapter/view"
-	"github.com/hgsg11/paracell/internal/engine/adapter/workspacefile"
 	"github.com/hgsg11/paracell/internal/engine/domain/cell"
 	"github.com/hgsg11/paracell/internal/engine/query"
 	"github.com/hgsg11/paracell/internal/engine/usecase"
@@ -28,82 +21,22 @@ import (
 
 var (
 	runView      = viewadapter.Run
-	runEnterRoot = func(ctx context.Context, cfg usecase.ConfigPort, factory usecase.WorkspaceProviderFactory) error {
-		uc := usecase.EnterRootWorkspaceUseCase{
-			Config:           cfg,
-			WorkspaceFactory: factory,
-		}
+	runEnterRoot = func(ctx context.Context, uc usecase.EnterRootWorkspaceUseCase) error {
 		return uc.Execute(ctx)
 	}
-	runExit = func(ctx context.Context, cfg usecase.ConfigPort, factory usecase.WorkspaceProviderFactory) error {
-		uc := usecase.ExitWorkspaceUseCase{
-			Config:           cfg,
-			WorkspaceFactory: factory,
-		}
+	runExit = func(ctx context.Context, uc usecase.ExitWorkspaceUseCase) error {
 		return uc.Execute(ctx)
 	}
-	runAbandon = func(ctx context.Context, cells usecase.CellPort, issue string) error {
-		uc := usecase.AbandonTicketUseCase{Cells: cells}
-		return uc.Execute(ctx, usecase.AbandonTicketInput{Issue: issue})
-	}
-	runDone = func(ctx context.Context, cells usecase.CellPort, factory provider.Factory, issue string, root string) error {
-		uc := usecase.DoneTicketUseCase{Cells: cells, Clean: newCleanCellUseCase(cells, factory, factory, factory, root)}
-		return uc.Execute(ctx, usecase.DoneTicketInput{Issue: issue})
-	}
-	runPending = func(ctx context.Context, cells usecase.CellPort, cellName string) error {
-		uc := usecase.MarkCellPendingUseCase{Cells: cells}
-		_, err := uc.Execute(ctx, usecase.MarkCellPendingInput{Cell: cellName})
-		return err
-	}
-	runReady = func(ctx context.Context, cells usecase.CellPort, notifications usecase.NotificationProviderFactory, cellName string) error {
-		uc := usecase.MarkCellReadyUseCase{Cells: cells, NotificationFactory: notifications}
-		_, err := uc.Execute(ctx, usecase.MarkCellReadyInput{Cell: cellName})
-		return err
-	}
-	runEnterCmd = func(ctx context.Context, cells usecase.CellPort, factory usecase.WorkspaceProviderFactory, cellName string) (*exec.Cmd, error) {
-		uc := usecase.EnterCellUseCase{Cells: cells, WorkspaceFactory: factory}
+	runEnterCmd = func(ctx context.Context, uc usecase.EnterCellUseCase, cellName string) (*exec.Cmd, error) {
 		return uc.Execute(ctx, usecase.EnterCellInput{Cell: cellName})
 	}
-	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, template string, prefix string, command string, root string) (cell.CommanderCell, error) {
-		uc := usecase.ForkCellUseCase{
-			Config:           cfg,
-			Cells:            cells,
-			SourceFactory:    source,
-			CellDirectory:    celldir.NewFilesystemAdapter(root),
-			ContainerFactory: container,
-			WorkspaceFactory: session,
-			IDs:              id.RandomGenerator{},
-		}
-		return uc.Execute(ctx, usecase.ForkCellInput{Issue: issue, Template: template, Prefix: prefix, Command: command})
+	runFork = func(ctx context.Context, uc usecase.ForkCellUseCase, input usecase.ForkCellInput) (cell.CommanderCell, error) {
+		return uc.Execute(ctx, input)
+	}
+	runClean = func(ctx context.Context, uc usecase.CleanCellUseCase, cellName string) error {
+		return uc.Execute(ctx, usecase.CleanCellInput{Cell: cellName})
 	}
 )
-
-func newForkCellUseCase(cfg usecase.ConfigPort, cells usecase.CellPort, factory provider.Factory, root string) usecase.ForkCellUseCase {
-	return usecase.ForkCellUseCase{
-		Config:           cfg,
-		Cells:            cells,
-		SourceFactory:    factory,
-		CellDirectory:    celldir.NewFilesystemAdapter(root),
-		ContainerFactory: factory,
-		WorkspaceFactory: factory,
-		IDs:              id.RandomGenerator{},
-	}
-}
-
-func newCleanCellUseCase(cells usecase.CellPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, root string) usecase.CleanCellUseCase {
-	return usecase.CleanCellUseCase{
-		Cells:            cells,
-		SourceFactory:    source,
-		CellDirectory:    celldir.NewFilesystemAdapter(root),
-		ContainerFactory: container,
-		WorkspaceFactory: session,
-	}
-}
-
-var runClean = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, cellName string, root string) error {
-	_ = cfg
-	return newCleanCellUseCase(cells, source, container, session, root).Execute(ctx, usecase.CleanCellInput{Cell: cellName})
-}
 
 type CommandKind string
 
@@ -321,7 +254,20 @@ func parseQueueCommand(args []string) (Command, error) {
 	return cmd, nil
 }
 
-func Run(ctx context.Context, args []string, workdir string) (runErr error) {
+func Run(ctx context.Context, args []string) int {
+	workdir, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	if err := run(ctx, args, workdir); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+func run(ctx context.Context, args []string, workdir string) (runErr error) {
 	invocationWorkdir := workdir
 	workdir = projectRootForWorkdir(workdir)
 	logPath := filepath.Join(workdir, ".paracell", "logs", "paracell.log")
@@ -346,8 +292,7 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 	}()
 	runner := system.LoggingRunner{Dir: workdir, Logger: logger, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 	quietRunner := system.LoggingRunner{Dir: workdir, Logger: logger}
-	configAdapter := config.NewYAMLConfigAdapter(filepath.Join(workdir, "paracell.yaml"))
-	cellsAdapter := state.NewSQLiteCellAdapter(filepath.Join(workdir, ".paracell", "state.db"))
+	engine := NewEngine(workdir, runner)
 
 	switch cmd.Kind {
 	case CommandVersion:
@@ -355,19 +300,14 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 	case CommandHelp:
 		return writeCLIOutput(logger, usage)
 	case CommandInit:
-		uc := usecase.InitProjectUseCase{
-			Config:     configAdapter,
-			Cells:      cellsAdapter,
-			AgentHooks: agent.NewClaudeSettingsAdapter(filepath.Join(workdir, ".claude", "settings.json")),
-		}
-		_, err := uc.Execute(ctx)
+		_, err := engine.Init.Execute(ctx)
 		return err
 	case CommandList:
-		cells, err := cellsAdapter.ListCellViews(ctx)
+		cells, err := engine.CellViews.ListCellViews(ctx)
 		if err != nil {
 			return err
 		}
-		queue, err := cellsAdapter.ListQueueViews(ctx)
+		queue, err := engine.QueueViews.ListQueueViews(ctx)
 		if err != nil {
 			return err
 		}
@@ -377,13 +317,7 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		}
 		return writeCLIOutput(logger, list)
 	case CommandQueue:
-		uc := usecase.EnqueueCellUseCase{
-			Config: configAdapter,
-			Cells:  cellsAdapter,
-			Files:  workspacefile.NewFilesystemAdapter(workdir),
-			IDs:    id.RandomGenerator{},
-		}
-		result, err := uc.Execute(ctx, usecase.EnqueueCellInput{
+		result, err := engine.Enqueue.Execute(ctx, usecase.EnqueueCellInput{
 			Issue: cmd.Issue, Title: *cmd.Title, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command,
 		})
 		if err != nil {
@@ -391,21 +325,15 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		}
 		return writeCLIOutput(logger, output.FormatEnqueueResult(cmd.Issue, result.BlockedBy))
 	case CommandPlanned:
-		paths, err := cellsAdapter.ListPlannedPaths(ctx, cmd.PathPrefix)
+		paths, err := engine.QueueViews.ListPlannedPaths(ctx, cmd.PathPrefix)
 		if err != nil {
 			return err
 		}
 		return writeCLIOutput(logger, output.FormatPlannedPaths(paths))
 	case CommandDequeue:
-		uc := usecase.DequeueCellUseCase{Cells: cellsAdapter}
-		return uc.Execute(ctx, usecase.DequeueCellInput{Issue: cmd.Issue})
+		return engine.Dequeue.Execute(ctx, usecase.DequeueCellInput{Issue: cmd.Issue})
 	case CommandStart:
-		factory := provider.NewFactory(runner, workdir)
-		uc := usecase.StartTicketUseCase{
-			Cells: cellsAdapter,
-			Fork:  newForkCellUseCase(configAdapter, cellsAdapter, factory, workdir),
-		}
-		result, err := uc.Execute(ctx, usecase.StartTicketInput{Issue: cmd.Issue, Headless: cmd.Headless})
+		result, err := engine.Start.Execute(ctx, usecase.StartTicketInput{Issue: cmd.Issue, Headless: cmd.Headless})
 		if err != nil {
 			return err
 		}
@@ -415,31 +343,33 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		if err != nil {
 			return err
 		}
-		return runPending(ctx, cellsAdapter, cellName)
+		_, err = engine.MarkPending.Execute(ctx, usecase.MarkCellPendingInput{Cell: cellName})
+		return err
 	case CommandReady:
 		cellName, err := currentCell(invocationWorkdir)
 		if err != nil {
 			return err
 		}
-		return runReady(ctx, cellsAdapter, provider.NewFactory(quietRunner, workdir), cellName)
+		_, err = NewEngine(workdir, quietRunner).MarkReady.Execute(ctx, usecase.MarkCellReadyInput{Cell: cellName})
+		return err
 	case CommandDone:
-		return runDone(ctx, cellsAdapter, provider.NewFactory(runner, workdir), cmd.Issue, workdir)
+		return engine.Done.Execute(ctx, usecase.DoneTicketInput{Issue: cmd.Issue})
 	case CommandAbandon:
-		return runAbandon(ctx, cellsAdapter, cmd.Issue)
+		return engine.Abandon.Execute(ctx, usecase.AbandonTicketInput{Issue: cmd.Issue})
 	case CommandRoot:
-		return runEnterRoot(ctx, configAdapter, provider.NewFactory(runner, workdir))
+		return runEnterRoot(ctx, engine.EnterRoot)
 	case CommandExit:
-		return runExit(ctx, configAdapter, provider.NewFactory(runner, workdir))
+		return runExit(ctx, engine.Exit)
 	case CommandView:
 		viewLogger := logger
-		viewRunner := system.LoggingRunner{Dir: workdir, Logger: viewLogger}
-		interactiveViewRunner := system.LoggingRunner{Dir: workdir, Logger: viewLogger, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+		viewEngine := NewEngine(workdir, system.LoggingRunner{Dir: workdir, Logger: viewLogger})
+		interactiveViewEngine := NewEngine(workdir, system.LoggingRunner{Dir: workdir, Logger: viewLogger, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
 		viewContext := viewadapter.WithLogger(ctx, viewLogger)
-		loaded, err := configAdapter.Load(ctx)
+		loaded, err := engine.Config.Load(ctx)
 		if err != nil {
 			return err
 		}
-		tickets, err := cellsAdapter.ListTicketViews(ctx)
+		tickets, err := engine.TicketViews.ListTicketViews(ctx)
 		if err != nil {
 			return err
 		}
@@ -448,26 +378,24 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 			return err
 		}
 		_, err = runView(viewContext, tickets, names, os.Getenv("PARACELL_CELL"), func() ([]query.TicketView, error) {
-			return cellsAdapter.ListTicketViews(ctx)
+			return engine.TicketViews.ListTicketViews(ctx)
 		}, func(cellName string) tea.Cmd {
-			cmd, err := runEnterCmd(ctx, cellsAdapter, provider.NewFactory(viewRunner, workdir), cellName)
+			cmd, err := runEnterCmd(ctx, viewEngine.EnterCell, cellName)
 			if err != nil {
 				return viewadapter.EnterFailureCmd(cellName, err)
 			}
 			return viewadapter.EnterLoggedProcessCmd(cellName, cmd, viewLogger)
 		}, func() error {
-			return runEnterRoot(ctx, configAdapter, provider.NewFactory(interactiveViewRunner, workdir))
+			return runEnterRoot(ctx, interactiveViewEngine.EnterRoot)
 		}, func(cellName string) error {
-			factory := provider.NewFactory(viewRunner, workdir)
-			return runClean(ctx, configAdapter, factory, factory, factory, cellsAdapter, cellName, workdir)
+			return runClean(ctx, viewEngine.Clean, cellName)
 		}, func(issue string) error {
-			return runDone(ctx, cellsAdapter, provider.NewFactory(viewRunner, workdir), issue, workdir)
+			return viewEngine.Done.Execute(ctx, usecase.DoneTicketInput{Issue: issue})
 		}, func(issue string) error {
-			return runAbandon(ctx, cellsAdapter, issue)
+			return viewEngine.Abandon.Execute(ctx, usecase.AbandonTicketInput{Issue: issue})
 		}, func(issue string, template string) tea.Cmd {
 			return func() tea.Msg {
-				factory := provider.NewFactory(viewRunner, workdir)
-				_, err := runFork(ctx, configAdapter, factory, factory, factory, cellsAdapter, issue, template, "", "", workdir)
+				_, err := runFork(ctx, viewEngine.Fork, usecase.ForkCellInput{Issue: issue, Template: template})
 				return viewadapter.ForkResultCmd(err)()
 			}
 		})
@@ -476,21 +404,10 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 		}
 		return nil
 	case CommandFork:
-		uc := usecase.ForkCellUseCase{
-			Config:           configAdapter,
-			Cells:            cellsAdapter,
-			SourceFactory:    provider.NewFactory(runner, workdir),
-			CellDirectory:    celldir.NewFilesystemAdapter(workdir),
-			ContainerFactory: provider.NewFactory(runner, workdir),
-			WorkspaceFactory: provider.NewFactory(runner, workdir),
-			IDs:              id.RandomGenerator{},
-		}
-		_, err = uc.Execute(ctx, usecase.ForkCellInput{Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command})
+		_, err = engine.Fork.Execute(ctx, usecase.ForkCellInput{Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command})
 		return err
 	case CommandClean:
-		factory := provider.NewFactory(runner, workdir)
-		uc := newCleanCellUseCase(cellsAdapter, factory, factory, factory, workdir)
-		return uc.Execute(ctx, usecase.CleanCellInput{Cell: cmd.Cell})
+		return engine.Clean.Execute(ctx, usecase.CleanCellInput{Cell: cmd.Cell})
 	default:
 		return fmt.Errorf("unsupported command %q", cmd.Kind)
 	}

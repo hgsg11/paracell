@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hgsg11/paracell/internal/engine/app"
+	"github.com/hgsg11/paracell/internal/app"
 )
 
-func TestBuildConfig_AC2_ldflagsはengineのappパッケージのバージョン変数に値を埋め込む(t *testing.T) {
+func TestBuildConfig_AC2_ldflagsはinternal_appパッケージのバージョン変数に値を埋め込む(t *testing.T) {
 	appPackage := reflect.TypeOf(app.Command{}).PkgPath()
 	_ = []*string{&app.Version, &app.Commit, &app.BuildDate}
 	expected := map[string][]string{

@@ -127,7 +127,7 @@ func TestRunEnterCmdはCell名からWorkspaceのEnterCommandを返す(t *testing
 		t.Fatal(err)
 	}
 	session := &prepareWorkspace{}
-	cmd, err := runEnterCmd(context.Background(), store, prepareWorkspaceFactory{session: session}, "123")
+	cmd, err := runEnterCmd(context.Background(), usecase.EnterCellUseCase{Cells: store, WorkspaceFactory: prepareWorkspaceFactory{session: session}}, "123")
 	if err != nil {
 		t.Fatalf("runEnterCmdでエラーが返った: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestRunEnterCmdはCell名からWorkspaceのEnterCommandを返す(t *testing
 	if session.prepared.CellName() != enterCell.Group.Name() {
 		t.Fatalf("prepared resource = %#v, want cell %#v", session.prepared, enterCell)
 	}
-	if _, err := runEnterCmd(context.Background(), store, prepareWorkspaceFactory{session: session}, "missing"); err == nil {
+	if _, err := runEnterCmd(context.Background(), usecase.EnterCellUseCase{Cells: store, WorkspaceFactory: prepareWorkspaceFactory{session: session}}, "missing"); err == nil {
 		t.Fatal("unknown cell returned no error")
 	}
 }
@@ -401,7 +401,7 @@ func TestRunはHelpでUsageを出力する(t *testing.T) {
 	dir := t.TempDir()
 
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"--help"}, dir)
+		return run(context.Background(), []string{"--help"}, dir)
 	})
 
 	if err != nil {
@@ -428,7 +428,7 @@ func TestRunはVersionを出力する(t *testing.T) {
 	BuildDate = "2026-06-08T12:34:56Z"
 
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"version"}, dir)
+		return run(context.Background(), []string{"version"}, dir)
 	})
 
 	if err != nil {
@@ -445,7 +445,7 @@ func TestRunはVersionの開始Stdout完了をProjectログへ保存する(t *te
 	dir := t.TempDir()
 
 	_, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"version"}, dir)
+		return run(context.Background(), []string{"version"}, dir)
 	})
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
@@ -472,7 +472,7 @@ func TestRunはCLI解析エラーもProjectログへ保存する(t *testing.T) {
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
 
-	err := Run(context.Background(), []string{"unsupported"}, dir)
+	err := run(context.Background(), []string{"unsupported"}, dir)
 	if err == nil {
 		t.Fatal("unsupported commandでエラーが返らなかった")
 	}
@@ -500,7 +500,7 @@ func TestRunはLs_AC8_でPROGRESSとPRを出さずチケットのタイトルと
 	}
 
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"ls"}, dir)
+		return run(context.Background(), []string{"ls"}, dir)
 	})
 
 	if err != nil {
@@ -517,7 +517,7 @@ func TestRunはLsでStateがなくてもヘッダーだけ出力する(t *testin
 	dir := t.TempDir()
 
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"ls"}, dir)
+		return run(context.Background(), []string{"ls"}, dir)
 	})
 
 	if err != nil {
@@ -545,7 +545,7 @@ func TestRunはCellSource内からLsしてもProjectRootのStateを読む(t *tes
 	}
 
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"ls"}, cellSource)
+		return run(context.Background(), []string{"ls"}, cellSource)
 	})
 
 	if err != nil {
@@ -567,7 +567,7 @@ func TestRunはPARACELLROOTがあればProject外からLsしてもProjectRootの
 
 	other := t.TempDir()
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"ls"}, other)
+		return run(context.Background(), []string{"ls"}, other)
 	})
 
 	if err != nil {
@@ -584,7 +584,7 @@ func TestRunはLsでPdevYmlがなくても成功する(t *testing.T) {
 	dir := t.TempDir()
 
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"ls"}, dir)
+		return run(context.Background(), []string{"ls"}, dir)
 	})
 
 	if err != nil {
@@ -625,16 +625,16 @@ func TestRunはView_AC1_AC5_で待機中のチケットとチケットのないC
 		got = append([]query.TicketView(nil), tickets...)
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
-	runEnterCmd = func(ctx context.Context, cells usecase.CellPort, factory usecase.WorkspaceProviderFactory, cellName string) (*exec.Cmd, error) {
+	runEnterCmd = func(ctx context.Context, uc usecase.EnterCellUseCase, cellName string) (*exec.Cmd, error) {
 		t.Fatal("enterが呼ばれた")
 		return nil, nil
 	}
-	runClean = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, cellName string, root string) error {
+	runClean = func(ctx context.Context, uc usecase.CleanCellUseCase, cellName string) error {
 		t.Fatal("cleanが呼ばれた")
 		return nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	want := []query.TicketView{
@@ -651,7 +651,7 @@ func TestRunはView開始前のParacellエラーもProjectログへ保存する(
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
 
-	err := Run(context.Background(), []string{"view"}, dir)
+	err := run(context.Background(), []string{"view"}, dir)
 	if err == nil {
 		t.Fatal("paracell.yamlがないのにエラーが返らなかった")
 	}
@@ -707,7 +707,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !reflect.DeepEqual(gotTemplates, []string{"default", "planning"}) {
@@ -753,7 +753,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if gotCurrentCell != "456" {
@@ -786,23 +786,17 @@ templates:
 	defer func() { runFork = originalFork }()
 
 	var called bool
-	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, templateName string, prefix string, command string, root string) (cell.CommanderCell, error) {
+	runFork = func(ctx context.Context, uc usecase.ForkCellUseCase, input usecase.ForkCellInput) (cell.CommanderCell, error) {
 		_ = ctx
-		_ = cfg
-		_ = source
-		_ = container
-		_ = session
-		_ = cells
-		_ = root
 		called = true
-		if issue != "123" {
-			t.Fatalf("issue = %q, want %q", issue, "123")
+		if input.Issue != "123" {
+			t.Fatalf("issue = %q, want %q", input.Issue, "123")
 		}
-		if templateName != "default" {
-			t.Fatalf("template = %q, want %q", templateName, "default")
+		if input.Template != "default" {
+			t.Fatalf("template = %q, want %q", input.Template, "default")
 		}
-		if command != "" {
-			t.Fatalf("command = %q, want empty", command)
+		if input.Command != "" {
+			t.Fatalf("command = %q, want empty", input.Command)
 		}
 		return appTestCell("cell-1", "123", "default").Commander, nil
 	}
@@ -824,7 +818,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !called {
@@ -856,31 +850,25 @@ templates:
 	originalFork := runFork
 	defer func() { runFork = originalFork }()
 
-	runFork = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, issue string, templateName string, prefix string, command string, root string) (cell.CommanderCell, error) {
+	runFork = func(ctx context.Context, uc usecase.ForkCellUseCase, input usecase.ForkCellInput) (cell.CommanderCell, error) {
 		_ = ctx
-		_ = cfg
-		_ = cells
-		_ = issue
-		_ = templateName
-		_ = command
-		_ = root
-		sourceFactory, ok := source.(provider.Factory)
+		sourceFactory, ok := uc.SourceFactory.(provider.Factory)
 		if !ok {
-			t.Fatalf("source factory type = %T, want provider.Factory", source)
+			t.Fatalf("source factory type = %T, want provider.Factory", uc.SourceFactory)
 		}
 		if _, ok := sourceFactory.Runner.(system.LoggingRunner); !ok {
 			t.Fatalf("source runner type = %T, want system.LoggingRunner", sourceFactory.Runner)
 		}
-		containerFactory, ok := container.(provider.Factory)
+		containerFactory, ok := uc.ContainerFactory.(provider.Factory)
 		if !ok {
-			t.Fatalf("container factory type = %T, want provider.Factory", container)
+			t.Fatalf("container factory type = %T, want provider.Factory", uc.ContainerFactory)
 		}
 		if _, ok := containerFactory.Runner.(system.LoggingRunner); !ok {
 			t.Fatalf("container runner type = %T, want system.LoggingRunner", containerFactory.Runner)
 		}
-		sessionFactory, ok := session.(provider.Factory)
+		sessionFactory, ok := uc.WorkspaceFactory.(provider.Factory)
 		if !ok {
-			t.Fatalf("session factory type = %T, want provider.Factory", session)
+			t.Fatalf("session factory type = %T, want provider.Factory", uc.WorkspaceFactory)
 		}
 		if _, ok := sessionFactory.Runner.(system.LoggingRunner); !ok {
 			t.Fatalf("session runner type = %T, want system.LoggingRunner", sessionFactory.Runner)
@@ -905,7 +893,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 }
@@ -932,14 +920,14 @@ templates: {}
 
 	called := false
 	var gotProject string
-	runEnterRoot = func(ctx context.Context, cfg usecase.ConfigPort, factory usecase.WorkspaceProviderFactory) error {
-		loaded, err := cfg.Load(ctx)
+	runEnterRoot = func(ctx context.Context, uc usecase.EnterRootWorkspaceUseCase) error {
+		loaded, err := uc.Config.Load(ctx)
 		if err != nil {
 			return err
 		}
-		providerFactory, ok := factory.(provider.Factory)
+		providerFactory, ok := uc.WorkspaceFactory.(provider.Factory)
 		if !ok {
-			t.Fatalf("factory type = %T, want provider.Factory", factory)
+			t.Fatalf("factory type = %T, want provider.Factory", uc.WorkspaceFactory)
 		}
 		commandRunner, ok := providerFactory.Runner.(system.LoggingRunner)
 		if !ok {
@@ -965,7 +953,7 @@ templates: {}
 		return viewadapter.Result{}, nil
 	}
 
-	if err := Run(context.Background(), nil, dir); err != nil {
+	if err := run(context.Background(), nil, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !called {
@@ -995,20 +983,19 @@ templates: {}
 	defer func() { runExit = originalExit }()
 
 	called := false
-	runExit = func(ctx context.Context, cfg usecase.ConfigPort, factory usecase.WorkspaceProviderFactory) error {
-		loaded, err := cfg.Load(ctx)
+	runExit = func(ctx context.Context, uc usecase.ExitWorkspaceUseCase) error {
+		loaded, err := uc.Config.Load(ctx)
 		if err != nil {
 			return err
 		}
 		if loaded.WorkspaceDriverType != template.Tmux {
 			t.Fatalf("session provider = %q, want tmux", loaded.WorkspaceDriverType)
 		}
-		_ = factory
 		called = true
 		return nil
 	}
 
-	if err := Run(context.Background(), []string{"exit"}, dir); err != nil {
+	if err := run(context.Background(), []string{"exit"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !called {
@@ -1044,7 +1031,7 @@ templates:
 	originalView := runView
 	defer func() { runView = originalView }()
 
-	runEnterRoot = func(ctx context.Context, cfg usecase.ConfigPort, factory usecase.WorkspaceProviderFactory) error {
+	runEnterRoot = func(ctx context.Context, uc usecase.EnterRootWorkspaceUseCase) error {
 		t.Fatal("root enterが呼ばれた")
 		return nil
 	}
@@ -1064,7 +1051,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !called {
@@ -1117,19 +1104,19 @@ templates: {}
 			Cell:   tickets[0].Cell.Name,
 		}, nil
 	}
-	runEnterCmd = func(ctx context.Context, cells usecase.CellPort, factory usecase.WorkspaceProviderFactory, cellName string) (*exec.Cmd, error) {
-		if _, ok := factory.(provider.Factory); !ok {
-			t.Fatalf("factory type = %T, want provider.Factory", factory)
+	runEnterCmd = func(ctx context.Context, uc usecase.EnterCellUseCase, cellName string) (*exec.Cmd, error) {
+		if _, ok := uc.WorkspaceFactory.(provider.Factory); !ok {
+			t.Fatalf("factory type = %T, want provider.Factory", uc.WorkspaceFactory)
 		}
 		entered = cellName
 		return exec.Command("true"), nil
 	}
-	runClean = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, cellName string, root string) error {
+	runClean = func(ctx context.Context, uc usecase.CleanCellUseCase, cellName string) error {
 		t.Fatal("cleanが呼ばれた")
 		return nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if entered != "123" {
@@ -1176,18 +1163,13 @@ templates: {}
 		}
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
-	runClean = func(ctx context.Context, cfg usecase.ConfigPort, source usecase.SourceProviderFactory, container usecase.ContainerProviderFactory, session usecase.WorkspaceProviderFactory, cells usecase.CellPort, cellName string, root string) error {
+	runClean = func(ctx context.Context, uc usecase.CleanCellUseCase, cellName string) error {
 		_ = ctx
-		_ = cfg
-		_ = source
-		_ = container
-		_ = session
-		_ = cells
 		deleted = cellName
 		return nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if deleted != "123" {
@@ -1216,7 +1198,7 @@ func TestRunはView_AC1_のdoneと中止をissueでStateに保存する(t *testi
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	for _, err := range errs {
@@ -1257,10 +1239,8 @@ templates:
 	defer func() { runView = originalView }()
 
 	goRootCalled := false
-	runEnterRoot = func(ctx context.Context, cfg usecase.ConfigPort, factory usecase.WorkspaceProviderFactory) error {
+	runEnterRoot = func(ctx context.Context, uc usecase.EnterRootWorkspaceUseCase) error {
 		_ = ctx
-		_ = cfg
-		_ = factory
 		goRootCalled = true
 		return nil
 	}
@@ -1280,7 +1260,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionGoRoot}, nil
 	}
 
-	if err := Run(context.Background(), []string{"view"}, dir); err != nil {
+	if err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !goRootCalled {
@@ -1305,7 +1285,7 @@ templates:
 		t.Fatalf("設定を書けなかった: %v", err)
 	}
 
-	err := Run(context.Background(), []string{"fork", "123", "--template", "default"}, dir)
+	err := run(context.Background(), []string{"fork", "123", "--template", "default"}, dir)
 
 	if err == nil {
 		t.Fatal("providersがないのにエラーが返らなかった")
@@ -1339,7 +1319,7 @@ templates:
 		t.Fatalf("設定を書けなかった: %v", err)
 	}
 
-	err := Run(context.Background(), []string{"fork", "123", "--template", "default"}, dir)
+	err := run(context.Background(), []string{"fork", "123", "--template", "default"}, dir)
 
 	if err == nil {
 		t.Fatal("git/tmuxが実行できない環境なのにエラーが返らなかった")
@@ -1367,7 +1347,7 @@ templates: {}
 		t.Fatalf("state保存でエラーが返った: %v", err)
 	}
 
-	err := Run(context.Background(), []string{"clean", "123"}, dir)
+	err := run(context.Background(), []string{"clean", "123"}, dir)
 
 	if err == nil {
 		t.Fatal("tmux/gitが実行できない環境なのにエラーが返らなかった")
@@ -1400,7 +1380,7 @@ templates:
 		t.Fatalf("state保存でエラーが返った: %v", err)
 	}
 
-	if err := Run(context.Background(), []string{"ready"}, dir); err != nil {
+	if err := run(context.Background(), []string{"ready"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 
@@ -1422,7 +1402,7 @@ func TestRunはPendingでPARACELL_CELLのStatusを更新する(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Run(context.Background(), []string{"pending"}, dir); err != nil {
+	if err := run(context.Background(), []string{"pending"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 
@@ -1434,7 +1414,7 @@ func TestRunはPendingでPARACELL_CELLのStatusを更新する(t *testing.T) {
 		t.Fatalf("cells = %#v", cells.Commanders)
 	}
 	t.Setenv("PARACELL_CELL", "missing")
-	if err := Run(context.Background(), []string{"pending"}, dir); err == nil || !strings.Contains(err.Error(), `cell "missing" not found`) {
+	if err := run(context.Background(), []string{"pending"}, dir); err == nil || !strings.Contains(err.Error(), `cell "missing" not found`) {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -1447,8 +1427,8 @@ func TestRun_AC1_doneとabandonをCellの外からissueで実行しdoneはCell�
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
 	saveTicketedAppCells(t, store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp"))
 
-	doneErr := Run(context.Background(), []string{"done", "123"}, dir)
-	abandonErr := Run(context.Background(), []string{"abandon", "456"}, dir)
+	doneErr := run(context.Background(), []string{"done", "123"}, dir)
+	abandonErr := run(context.Background(), []string{"abandon", "456"}, dir)
 
 	if doneErr != nil || abandonErr != nil {
 		t.Fatalf("done = %v, abandon = %v", doneErr, abandonErr)
@@ -1461,7 +1441,7 @@ func TestRun_AC1_doneとabandonをCellの外からissueで実行しdoneはCell�
 		t.Fatalf("cells = %#v", cells)
 	}
 	for _, args := range [][]string{{"done", "123"}, {"abandon", "456"}, {"dequeue", "missing"}} {
-		if err := Run(context.Background(), args, dir); err != nil {
+		if err := run(context.Background(), args, dir); err != nil {
 			t.Fatalf("%v: error = %v", args, err)
 		}
 	}
@@ -1471,7 +1451,7 @@ func TestRunはPendingでPARACELL_CELLがないと失敗する(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PARACELL_CELL", "")
 
-	err := Run(context.Background(), []string{"pending"}, dir)
+	err := run(context.Background(), []string{"pending"}, dir)
 
 	if err == nil {
 		t.Fatal("PARACELL_CELLがないのにエラーが返らなかった")
@@ -1519,7 +1499,7 @@ func TestRunはEnvがなくてもCellの作業DirectoryからPendingとReadyを�
 		t.Fatal(err)
 	}
 	for _, command := range []string{"pending", "ready"} {
-		if err := Run(context.Background(), []string{command}, workdir); err != nil {
+		if err := run(context.Background(), []string{command}, workdir); err != nil {
 			t.Fatalf("%s: %v", command, err)
 		}
 		cells, err := store.LoadCells(context.Background())
@@ -1536,7 +1516,7 @@ func TestInitは新しいProjectで設定とClaudeのHookを作り何も表示�
 	dir := t.TempDir()
 
 	out, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"init"}, dir)
+		return run(context.Background(), []string{"init"}, dir)
 	})
 
 	if err != nil {
@@ -1558,7 +1538,7 @@ func TestInitは既存のParacellYamlを書き換えずにClaudeのHookを入れ
 		t.Fatal(err)
 	}
 
-	if err := Run(context.Background(), []string{"init"}, dir); err != nil {
+	if err := run(context.Background(), []string{"init"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 
@@ -1583,7 +1563,7 @@ func TestInitは壊れたClaudeSettingsをエラーにして変えない(t *test
 		t.Fatal(err)
 	}
 
-	err := Run(context.Background(), []string{"init"}, dir)
+	err := run(context.Background(), []string{"init"}, dir)
 
 	if err == nil {
 		t.Fatal("壊れたsettings.jsonなのにエラーが返らなかった")
@@ -1630,14 +1610,18 @@ func assertParacellHooks(t *testing.T, path string) {
 }
 
 func captureStdout(fn func() error) (string, error) {
-	original := os.Stdout
+	return captureOutput(&os.Stdout, fn)
+}
+
+func captureOutput(stream **os.File, fn func() error) (string, error) {
+	original := *stream
 	read, write, err := os.Pipe()
 	if err != nil {
 		return "", err
 	}
-	os.Stdout = write
+	*stream = write
 	defer func() {
-		os.Stdout = original
+		*stream = original
 	}()
 
 	runErr := fn()

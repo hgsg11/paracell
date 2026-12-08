@@ -60,7 +60,7 @@ func TestReadyTerminalNotifier(t *testing.T) {
 				exitCode = 1
 			}
 			calls, _, group := prepareNotifierProject(t, dir, exitCode, result != "missing-executable")
-			err := Run(context.Background(), []string{"ready"}, dir)
+			err := run(context.Background(), []string{"ready"}, dir)
 			if result == "success" && err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +90,7 @@ func TestReadyTerminalNotifier(t *testing.T) {
 func TestPendingは通知しない(t *testing.T) {
 	dir := t.TempDir()
 	calls, store, _ := prepareNotifierProject(t, dir, 0, true)
-	if err := Run(context.Background(), []string{"pending"}, dir); err != nil {
+	if err := run(context.Background(), []string{"pending"}, dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {

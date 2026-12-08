@@ -201,7 +201,7 @@ ws/                          .paracell/cells/<cell>/
 
 When this reference may be stale, inspect:
 
-- `internal/engine/app/cli.go` for commands and environment behavior.
+- `internal/app/cli.go` for commands and environment behavior.
 - `internal/engine/domain/template/template.go` and `internal/engine/domain/template/template_vars.go` for template fields and variables.
 - `internal/engine/adapter/container/docker.go` for container copies and mounts.
 - `internal/engine/adapter/config/yaml_config.go` for YAML mapping and validation.
