@@ -27,6 +27,11 @@ func TestFactoryはDriverTypeからAdapterを作る(t *testing.T) {
 	} else if _, ok := got.(session.TmuxAdapter); !ok {
 		t.Fatalf("session = %T", got)
 	}
+	if got, err := factory.Workspace(string(template.Headless)); err != nil {
+		t.Fatal(err)
+	} else if _, ok := got.(session.HeadlessAdapter); !ok {
+		t.Fatalf("headless session = %T", got)
+	}
 	if got, err := factory.Notification(string(template.NoNotification)); err != nil {
 		t.Fatal(err)
 	} else if _, ok := got.(notification.NoopNotifier); !ok {

@@ -73,3 +73,24 @@ func mustPlan(t *testing.T, ticketID string, modify []string, create []string) P
 	}
 	return plan
 }
+
+func TestPlanHasSamePaths_AC2_順序と重複によらずmodifyとcreateのパスが同じときだけ同じとする(t *testing.T) {
+	declared := mustPlan(t, "t1", []string{"a.go", "b.go"}, []string{"c.go"})
+	reordered := mustPlan(t, "t2", []string{"./b.go", "a.go", "b.go"}, []string{"c.go"})
+	moreModify := mustPlan(t, "t2", []string{"a.go", "b.go", "d.go"}, []string{"c.go"})
+	otherModify := mustPlan(t, "t2", []string{"a.go", "d.go"}, []string{"c.go"})
+	swapped := mustPlan(t, "t2", []string{"a.go", "c.go"}, []string{"b.go"})
+	noCreate := mustPlan(t, "t2", []string{"a.go", "b.go"}, nil)
+
+	same := declared.HasSamePaths(reordered)
+	different := []bool{declared.HasSamePaths(moreModify), declared.HasSamePaths(otherModify), declared.HasSamePaths(swapped), declared.HasSamePaths(noCreate)}
+
+	if !same {
+		t.Fatal("reordered plan is not the same")
+	}
+	for i, got := range different {
+		if got {
+			t.Fatalf("different plan %d is the same", i)
+		}
+	}
+}

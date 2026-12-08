@@ -10,6 +10,7 @@ import (
 	"github.com/hgsg11/paracell/internal/engine/domain"
 	"github.com/hgsg11/paracell/internal/engine/domain/cell"
 	"github.com/hgsg11/paracell/internal/engine/domain/plan"
+	"github.com/hgsg11/paracell/internal/engine/domain/template"
 	"github.com/hgsg11/paracell/internal/engine/domain/ticket"
 )
 
@@ -43,6 +44,7 @@ type queueInput struct {
 	Title    string
 	Template string
 	Prefix   string
+	Command  string
 	Modify   []string
 	Create   []string
 }
@@ -77,7 +79,7 @@ func (p queueTestPorts) declare(input queueInput) EnqueueCellInput {
 	if title == "" {
 		title = "title of " + input.Issue
 	}
-	return EnqueueCellInput{Issue: input.Issue, Title: title, Template: input.Template, Prefix: input.Prefix}
+	return EnqueueCellInput{Issue: input.Issue, Title: title, Template: input.Template, Prefix: input.Prefix, Command: input.Command}
 }
 
 func (p queueTestPorts) writePlan(issue string, modify []string, create []string) {
@@ -97,20 +99,29 @@ func (p queueTestPorts) enqueueUseCase() EnqueueCellUseCase {
 	return EnqueueCellUseCase{Config: p, Cells: p, Files: p.files, IDs: p.ids}
 }
 
+func (p queueTestPorts) startUseCase() StartTicketUseCase {
+	return StartTicketUseCase{Cells: p, Fork: p.fork()}
+}
+
 func (p queueTestPorts) startTicket(issue string) (StartTicketOutput, error) {
-	return (StartTicketUseCase{Cells: p, Fork: p.fork()}).Execute(context.Background(), StartTicketInput{Issue: issue})
+	return p.startUseCase().Execute(context.Background(), StartTicketInput{Issue: issue})
 }
 
 func (p queueTestPorts) start(t *testing.T, issues ...string) {
 	t.Helper()
 	for _, issue := range issues {
-		output, err := p.startTicket(issue)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !output.Started {
-			t.Fatalf("issue %s was already started", issue)
-		}
+		p.startWithInput(t, StartTicketInput{Issue: issue})
+	}
+}
+
+func (p queueTestPorts) startWithInput(t *testing.T, input StartTicketInput) {
+	t.Helper()
+	output, err := p.startUseCase().Execute(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !output.Started {
+		t.Fatalf("issue %s was already started", input.Issue)
 	}
 }
 
@@ -302,7 +313,7 @@ func TestStartTicket_AC5a_指定したチケットのQueueEntryからCellを作�
 	}
 }
 
-func TestStartTicket_AC5a_開始済みのチケットには何もせず成功する(t *testing.T) {
+func TestStartTicket_AC2_AC5a_開始済みのチケットに2回目のstartをしても何もせず成功する(t *testing.T) {
 	ports := newQueueTestPorts("a.go")
 	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
 	ports.start(t, "1")
@@ -806,4 +817,199 @@ func indexOf(calls []string, call string, last bool) int {
 		}
 	}
 	return found
+}
+
+func TestEnqueueCell_AC2_同じ内容で2回登録すると2回目は何も変えず同じチケットと待ち先を返す(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	first := ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Prefix: "fix", Modify: []string{"a.go"}, Create: []string{"b.go"}})
+	before := copyCellSet(ports.cells)
+
+	second := ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Prefix: "fix", Modify: []string{"./a.go"}, Create: []string{"b.go"}})
+
+	if second.Ticket != ports.ticketOf(t, "2") || second.Ticket.ID != first.Ticket.ID || !reflect.DeepEqual(second.BlockedBy, []string{"1"}) {
+		t.Fatalf("first = %#v, second = %#v", first, second)
+	}
+	if !reflect.DeepEqual(ports.cells, before) {
+		t.Fatalf("second enqueue changed the state: %#v", ports.cells)
+	}
+}
+
+func TestEnqueueCell_AC2_開始済みのチケットを同じ内容で登録しても何も変えず成功する(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.start(t, "1")
+	before := copyCellSet(ports.cells)
+
+	output := ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+
+	if output.Ticket.ID != ports.ticketOf(t, "1").ID || len(output.BlockedBy) != 0 {
+		t.Fatalf("output = %#v", output)
+	}
+	if !reflect.DeepEqual(ports.cells, before) {
+		t.Fatalf("enqueue changed the state: %#v", ports.cells)
+	}
+}
+
+func TestEnqueueCell_AC2_同じissueでも内容が違えば今までどおり拒否し何も変えない(t *testing.T) {
+	original := queueInput{Issue: "1", Title: "title", Template: "feat", Modify: []string{"a.go"}}
+	cases := map[string]queueInput{
+		"title":    {Issue: "1", Title: "other title", Template: "feat", Modify: []string{"a.go"}},
+		"template": {Issue: "1", Title: "title", Template: "other", Modify: []string{"a.go"}},
+		"prefix":   {Issue: "1", Title: "title", Template: "feat", Prefix: "fix", Modify: []string{"a.go"}},
+		"command":  {Issue: "1", Title: "title", Template: "feat", Command: "codex", Modify: []string{"a.go"}},
+		"modify":   {Issue: "1", Title: "title", Template: "feat", Modify: []string{"a.go", "b.go"}},
+		"create":   {Issue: "1", Title: "title", Template: "feat", Modify: []string{"a.go"}, Create: []string{"c.go"}},
+		"kind":     {Issue: "1", Title: "title", Template: "feat", Create: []string{"a.go"}},
+	}
+	for name, input := range cases {
+		t.Run(name, func(t *testing.T) {
+			ports := newQueueTestPorts("a.go", "b.go")
+			ports.config = newTwoTemplateConfig(t)
+			ports.enqueue(t, original)
+			before := copyCellSet(ports.cells)
+
+			_, err := ports.enqueueUseCase().Execute(context.Background(), ports.declare(input))
+
+			if err == nil || !strings.Contains(err.Error(), "already has a ticket") {
+				t.Fatalf("error = %v", err)
+			}
+			if !reflect.DeepEqual(ports.cells, before) {
+				t.Fatalf("rejected enqueue changed the state: %#v", ports.cells)
+			}
+		})
+	}
+}
+
+func TestStartTicket_AC3_headlessで開始するとWorkspaceを起動せずにSourceとコンテナを用意する(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	containerPorts := newContainerTemplatePorts(t, "app")
+	ports.config, ports.createWorkspaceErr = containerPorts.config, containerPorts.createWorkspaceErr
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+
+	ports.startWithInput(t, StartTicketInput{Issue: "1", Headless: true})
+
+	if len(ports.cells.Commanders) != 1 || ports.cells.Commanders[0].Workspace().Driver() != string(template.Headless) {
+		t.Fatalf("commanders = %#v", ports.cells.Commanders)
+	}
+	group, _ := ports.groupForIssue("1")
+	if group.Creation().Status() != cell.CreationReady {
+		t.Fatalf("creation = %#v", group.Creation())
+	}
+	if indexOf(ports.calls, "source:create", false) < 0 || indexOf(ports.calls, "containers:create", false) < 0 || len(ports.containerResources.Items()) != 1 {
+		t.Fatalf("calls = %q", ports.calls)
+	}
+	if indexOf(ports.calls, "factory:workspace:headless", false) < 0 || indexOf(ports.calls, "workspace:create", false) >= 0 {
+		t.Fatalf("headless start created a workspace: %q", ports.calls)
+	}
+}
+
+func TestDoneTicket_AC3_headlessで開始したCellをWorkspaceを消さずに片付けチケットとPlanを消す(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.startWithInput(t, StartTicketInput{Issue: "1", Headless: true})
+	ports.calls = nil
+
+	err := (DoneTicketUseCase{Cells: ports, Clean: ports.clean()}).Execute(context.Background(), DoneTicketInput{Issue: "1"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ports.cells.Groups)+len(ports.cells.Commanders)+len(ports.cells.Tickets)+len(ports.cells.Plans.Items) != 0 {
+		t.Fatalf("done left state: %#v", ports.cells)
+	}
+	if indexOf(ports.calls, "source:clean", false) < 0 || indexOf(ports.calls, "celldir:remove", false) < 0 || indexOf(ports.calls, "workspace:clean", false) >= 0 {
+		t.Fatalf("calls = %q", ports.calls)
+	}
+}
+
+func TestAbandonTicket_AC3_headlessで開始したCellのチケットとPlanを消しCellを残す(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.startWithInput(t, StartTicketInput{Issue: "1", Headless: true})
+	ports.calls = nil
+
+	err := (AbandonTicketUseCase{Cells: ports}).Execute(context.Background(), AbandonTicketInput{Issue: "1"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ports.cells.Tickets)+len(ports.cells.Plans.Items) != 0 || len(ports.cells.Groups) != 1 || len(ports.calls) != 0 {
+		t.Fatalf("state = %#v, calls = %q", ports.cells, ports.calls)
+	}
+}
+
+func TestCleanCell_AC3_headlessで開始したCellのSourceとディレクトリを消しWorkspaceは消さない(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.startWithInput(t, StartTicketInput{Issue: "1", Headless: true})
+	group, _ := ports.groupForIssue("1")
+	ports.calls = nil
+
+	err := ports.clean().Execute(context.Background(), CleanCellInput{Cell: group.ID()})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ports.cells.Groups)+len(ports.cells.Commanders) != 0 || len(ports.cells.Tickets) != 1 {
+		t.Fatalf("state = %#v", ports.cells)
+	}
+	if indexOf(ports.calls, "source:clean", false) < 0 || indexOf(ports.calls, "celldir:remove", false) < 0 || indexOf(ports.calls, "workspace:clean", false) >= 0 {
+		t.Fatalf("calls = %q", ports.calls)
+	}
+}
+
+func TestEnterCell_AC3_headlessで開始したCellにはWorkspaceがないことを伝える(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.startWithInput(t, StartTicketInput{Issue: "1", Headless: true})
+	ports.calls = nil
+
+	_, err := (EnterCellUseCase{Cells: ports, WorkspaceFactory: ports}).Execute(context.Background(), EnterCellInput{Cell: "1"})
+
+	if err == nil || !strings.Contains(err.Error(), "cell 1 has no workspace because its workspace driver is headless") {
+		t.Fatalf("error = %v", err)
+	}
+	if indexOf(ports.calls, "workspace:enter-command:1", false) >= 0 {
+		t.Fatalf("calls = %q", ports.calls)
+	}
+}
+
+func TestStartTicket_AC4_headlessを指定しなければ今までどおり設定のWorkspaceを起動する(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+
+	ports.start(t, "1")
+
+	if len(ports.cells.Commanders) != 1 || ports.cells.Commanders[0].Workspace().Driver() != string(template.Tmux) {
+		t.Fatalf("commanders = %#v", ports.cells.Commanders)
+	}
+	if indexOf(ports.calls, "factory:workspace:tmux", false) < 0 || indexOf(ports.calls, "workspace:create", false) < 0 {
+		t.Fatalf("calls = %q", ports.calls)
+	}
+	group, _ := ports.groupForIssue("1")
+	if ports.workspaceResource.Name() != group.WorkspaceName() {
+		t.Fatalf("workspace resource = %#v", ports.workspaceResource)
+	}
+}
+
+func newTwoTemplateConfig(t *testing.T) template.Templates {
+	t.Helper()
+	commander, err := template.NewCommanderCellSpec("workspace", template.NewWorkspaceTemplate(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []template.Template
+	for _, name := range []string{"feat", "other"} {
+		item, err := template.NewUnresolvedTemplate(name, &commander, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, item)
+	}
+	templates, err := template.NewTemplates("myapp", items, template.Tmux, template.None, template.Git, template.NoNotification, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return templates
 }

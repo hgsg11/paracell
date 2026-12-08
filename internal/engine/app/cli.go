@@ -150,6 +150,7 @@ type Command struct {
 	Command    string
 	Cell       string
 	Force      bool
+	Headless   bool
 	PathPrefix string
 	Title      *string
 }
@@ -233,10 +234,10 @@ func ParseCommand(args []string) (Command, error) {
 		}
 		return Command{Kind: CommandDequeue, Issue: args[1]}, nil
 	case "start":
-		if len(args) != 2 || args[1] == "" {
-			return Command{}, errors.New("usage: paracell start <issue>")
+		if len(args) < 2 || len(args) > 3 || args[1] == "" || (len(args) == 3 && args[2] != "--headless") {
+			return Command{}, errors.New("usage: paracell start <issue> [--headless]")
 		}
-		return Command{Kind: CommandStart, Issue: args[1]}, nil
+		return Command{Kind: CommandStart, Issue: args[1], Headless: len(args) == 3}, nil
 	case "clean":
 		if len(args) != 2 && !(len(args) == 3 && args[2] == "--force") {
 			return Command{}, errors.New("usage: paracell clean <cell> [--force]")
@@ -404,7 +405,7 @@ func Run(ctx context.Context, args []string, workdir string) (runErr error) {
 			Cells: cellsAdapter,
 			Fork:  newForkCellUseCase(configAdapter, cellsAdapter, factory, workdir),
 		}
-		result, err := uc.Execute(ctx, usecase.StartTicketInput{Issue: cmd.Issue})
+		result, err := uc.Execute(ctx, usecase.StartTicketInput{Issue: cmd.Issue, Headless: cmd.Headless})
 		if err != nil {
 			return err
 		}
