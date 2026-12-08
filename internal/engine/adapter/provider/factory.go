@@ -45,6 +45,8 @@ func (f Factory) Workspace(driver string) (usecase.WorkspacePort, error) {
 	switch template.WorkspaceDriverType(driver) {
 	case template.Tmux:
 		return session.NewTmuxAdapter(f.Runner, f.Root), nil
+	case template.Headless:
+		return session.NewHeadlessAdapter(), nil
 	default:
 		return nil, fmt.Errorf("unsupported session driver %q", driver)
 	}

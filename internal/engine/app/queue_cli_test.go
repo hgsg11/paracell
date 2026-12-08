@@ -4,10 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/hgsg11/paracell/internal/engine/adapter/provider"
 	"github.com/hgsg11/paracell/internal/engine/adapter/state"
+	"github.com/hgsg11/paracell/internal/engine/domain/template"
 	"github.com/hgsg11/paracell/internal/engine/usecase"
 )
 
@@ -39,7 +42,7 @@ func TestQueueコマンドはタイトルを必須にしfork系のオプショ�
 	}
 }
 
-func TestPlannedとDequeueとStartコマンドを解析できる(t *testing.T) {
+func TestPlannedとDequeueとStartコマンドを解析でき_AC3_AC4_startはheadlessを指定したときだけHeadlessにする(t *testing.T) {
 	planned, err := ParseCommand([]string{"planned"})
 	if err != nil || planned.Kind != CommandPlanned || planned.PathPrefix != "" {
 		t.Fatalf("planned = %#v, %v", planned, err)
@@ -53,10 +56,14 @@ func TestPlannedとDequeueとStartコマンドを解析できる(t *testing.T) {
 		t.Fatalf("dequeue = %#v, %v", dequeue, err)
 	}
 	start, err := ParseCommand([]string{"start", "174"})
-	if err != nil || start.Kind != CommandStart || start.Issue != "174" {
+	if err != nil || start != (Command{Kind: CommandStart, Issue: "174"}) {
 		t.Fatalf("start = %#v, %v", start, err)
 	}
-	for _, args := range [][]string{{"planned", "a", "b"}, {"dequeue"}, {"dequeue", ""}, {"dequeue", "1", "2"}, {"start"}, {"start", ""}, {"start", "1", "2"}, {"sync"}} {
+	headless, err := ParseCommand([]string{"start", "174", "--headless"})
+	if err != nil || headless != (Command{Kind: CommandStart, Issue: "174", Headless: true}) {
+		t.Fatalf("headless = %#v, %v", headless, err)
+	}
+	for _, args := range [][]string{{"planned", "a", "b"}, {"dequeue"}, {"dequeue", ""}, {"dequeue", "1", "2"}, {"start"}, {"start", ""}, {"start", "1", "2"}, {"start", "1", "--force"}, {"start", "1", "--headless", "--headless"}, {"sync"}} {
 		if _, err := ParseCommand(args); err == nil {
 			t.Fatalf("ParseCommand(%v) accepted", args)
 		}
@@ -90,13 +97,27 @@ func (p queueCLIProject) queue(t *testing.T, issue string, title string, declara
 	if err := os.WriteFile(filepath.Join(p.dir, ".paracell", "plans", issue+".paths"), []byte(declaration), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	return p.run(t, "queue", issue, "--template", "default", "--title", title)
+}
+
+func (p queueCLIProject) run(t *testing.T, args ...string) string {
+	t.Helper()
 	output, err := captureStdout(func() error {
-		return Run(context.Background(), []string{"queue", issue, "--template", "default", "--title", title}, p.dir)
+		return Run(context.Background(), args, p.dir)
 	})
 	if err != nil {
-		t.Fatalf("queue %s: %v", issue, err)
+		t.Fatalf("%v: %v", args, err)
 	}
 	return output
+}
+
+func (p queueCLIProject) loadCells(t *testing.T) usecase.CellSet {
+	t.Helper()
+	cells, err := p.store.LoadCells(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cells
 }
 
 func (p queueCLIProject) startFirstTicket(t *testing.T) {
@@ -209,5 +230,54 @@ func TestRunはDone_AC2_でCellとチケットとPlanを消し待っていたチ
 	set, err := project.store.LoadCells(context.Background())
 	if err != nil || len(set.Tickets) != 1 || set.Tickets[0].Issue != "2" || len(set.Plans.Items) != 1 || len(set.Groups) != 1 || set.Groups[0].Issue() != "2" {
 		t.Fatalf("set = %#v, %v", set, err)
+	}
+}
+
+func TestRun_AC2_AC3_tmuxがなくても同じqueueとheadlessのstartを2回呼べてlsとdoneとabandonとcleanが動く(t *testing.T) {
+	project := newQueueCLIProject(t)
+	useSucceedingCommands(t)
+
+	project.queue(t, "1", "title of 1", "modify a.go\n")
+	project.queue(t, "2", "title of 2", "create b.go\n")
+	queued := project.loadCells(t)
+	project.queue(t, "1", "title of 1", "modify a.go\n")
+	project.queue(t, "2", "title of 2", "create b.go\n")
+	requeued := project.loadCells(t)
+	project.run(t, "start", "1", "--headless")
+	project.run(t, "start", "2", "--headless")
+	started := project.loadCells(t)
+	project.run(t, "start", "1", "--headless")
+	project.run(t, "start", "2", "--headless")
+	restarted := project.loadCells(t)
+	list := project.run(t, "ls")
+	_, enterErr := runEnterCmd(context.Background(), project.store, provider.Factory{}, "1")
+	project.run(t, "abandon", "2")
+	project.run(t, "clean", "2")
+	project.run(t, "done", "1")
+	finished := project.loadCells(t)
+
+	if len(queued.Tickets) != 2 || len(queued.Plans.Items) != 2 || len(queued.QueueEntries) != 2 {
+		t.Fatalf("queued = %#v", queued)
+	}
+	if !reflect.DeepEqual(requeued, queued) {
+		t.Fatalf("second queue changed the state: %#v", requeued)
+	}
+	if !reflect.DeepEqual(restarted, started) {
+		t.Fatalf("second start changed the state: %#v", restarted)
+	}
+	if len(started.Groups) != 2 || len(started.Commanders) != 2 || started.Commanders[0].Workspace().Driver() != string(template.Headless) || started.Commanders[1].Workspace().Driver() != string(template.Headless) {
+		t.Fatalf("started = %#v", started)
+	}
+	if !reflect.DeepEqual(started.Tickets, queued.Tickets) || !reflect.DeepEqual(started.Plans, queued.Plans) {
+		t.Fatalf("start changed tickets or plans: %#v", started)
+	}
+	if !strings.Contains(list, "title of 1\tdefault\tready\tready\t-\t-\n") || !strings.Contains(list, "title of 2\tdefault\tready\tready\t-\t-\n") {
+		t.Fatalf("ls = %q", list)
+	}
+	if enterErr == nil || !strings.Contains(enterErr.Error(), "cell 1 has no workspace because its workspace driver is headless") {
+		t.Fatalf("enter error = %v", enterErr)
+	}
+	if len(finished.Groups)+len(finished.Commanders)+len(finished.Tickets)+len(finished.Plans.Items)+len(finished.QueueEntries) != 0 {
+		t.Fatalf("finished = %#v", finished)
 	}
 }

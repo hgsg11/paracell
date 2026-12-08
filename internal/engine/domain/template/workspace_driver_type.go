@@ -4,7 +4,10 @@ import "fmt"
 
 type WorkspaceDriverType string
 
-const Tmux WorkspaceDriverType = "tmux"
+const (
+	Tmux     WorkspaceDriverType = "tmux"
+	Headless WorkspaceDriverType = "headless"
+)
 
 func NewWorkspaceDriverType(value string) (WorkspaceDriverType, error) {
 	driver := WorkspaceDriverType(value)

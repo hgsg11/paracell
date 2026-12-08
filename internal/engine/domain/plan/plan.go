@@ -38,6 +38,23 @@ func (p Plan) Paths() []WorkspacePath {
 	return append(append([]WorkspacePath(nil), p.Modify...), p.Create...)
 }
 
+func (p Plan) HasSamePaths(other Plan) bool {
+	return hasSamePaths(p.Modify, other.Modify) && hasSamePaths(p.Create, other.Create)
+}
+
+func hasSamePaths(paths []WorkspacePath, others []WorkspacePath) bool {
+	if len(paths) != len(others) {
+		return false
+	}
+	set := NewExistingPaths(paths)
+	for _, path := range others {
+		if !set.Contains(path) {
+			return false
+		}
+	}
+	return true
+}
+
 func (p Plan) Overlaps(other Plan) bool {
 	paths := NewExistingPaths(p.Paths())
 	for _, path := range other.Paths() {

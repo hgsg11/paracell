@@ -16,6 +16,7 @@ type ForkCellInput struct {
 	Prefix   string
 	Command  string
 	TicketID string
+	Headless bool
 }
 
 type ForkCellUseCase struct {
@@ -61,7 +62,11 @@ func (u ForkCellUseCase) Execute(ctx context.Context, input ForkCellInput) (cell
 	if err != nil {
 		return cell.CommanderCell{}, err
 	}
-	commander, targets, dependencies, err := service.InstantiateCellsService(group, *resolved.Commander, resolved.Targets, resolved.Dependencies, cfg.WorkspaceDriverType, branchPrefix, commanderID, u.IDs)
+	workspaceDriver := cfg.WorkspaceDriverType
+	if input.Headless {
+		workspaceDriver = template.Headless
+	}
+	commander, targets, dependencies, err := service.InstantiateCellsService(group, *resolved.Commander, resolved.Targets, resolved.Dependencies, workspaceDriver, branchPrefix, commanderID, u.IDs)
 	if err != nil {
 		return cell.CommanderCell{}, err
 	}

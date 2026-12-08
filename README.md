@@ -120,7 +120,7 @@ paracell start 202              # 202 を開始する
 
 #### `paracell start <issue>`
 
-`paracell start <issue>` は、キューのチケットを開始する（fork する）唯一のコマンドです。どのチケットをいつ始めるかは呼ぶ側が決めます。
+`paracell start <issue> [--headless]` は、キューのチケットを開始する（fork する）唯一のコマンドです。どのチケットをいつ始めるかは呼ぶ側が決めます。
 
 1. 前にぶつかる Plan が残っていなければ、Queue entry の設定で Cell を作り、`started <issue>` を出す
 2. 残っていれば開始せず、待っている相手の issue を示してエラーにする（`issue <issue> cannot start yet: it waits for issues <issue>, ...`）
@@ -129,6 +129,7 @@ paracell start 202              # 202 を開始する
 - キューにないチケットはエラーになります
 - Cell を `clean` したチケットは、もう一度 `start` すると開始し直します
 - PR は見ず、Cell を片付けません。片付けは `done` か `clean` で行います
+- `--headless` を付けると、tmux のセッションとそのウィンドウを作らず、worktree・Cell のディレクトリ・コンテナだけを用意します。端末なしで動く agent（`claude -p` など）向けです。そうした Cell でも `ls`・`done`・`abandon`・`clean` は動きますが、`view` では入れず、workspace がないことをエラーで伝えます（`cell <cell> has no workspace because its workspace driver is headless`）。付けなければ今までどおりセッションを作ります
 
 ## インストール
 
@@ -395,7 +396,7 @@ paracell fork <issue> --template <template> [--prefix <prefix>] [--command <comm
 paracell queue <issue> --title <title> --template <template> [--prefix <prefix>] [--command <command>]
 paracell planned [prefix]
 paracell dequeue <issue>
-paracell start <issue>
+paracell start <issue> [--headless]
 paracell view
 paracell ls
 paracell clean <cell> [--force]
@@ -410,10 +411,10 @@ paracell --version
 
 - `init`: `paracell.yaml`（なければ）と `.paracell/state.db` を用意し、`.claude/settings.json` に Claude Code の `pending` / `ready` hook を入れる（既存の内容は残し、あれば足さない）
 - `fork`: issue 用の cell を作る。`--command` で template に渡す初期命令を指定できる。option の順序は任意。開発チケットは作らない
-- `queue`: `.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読み、開発チケット・Plan・Queue entry を一度に登録する（開始はしない）。`--title` に issue のタイトルを渡す（必須）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell start <issue> starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。そのほかの option は fork と同じ。宣言はコマンドの引数では渡せず、宣言ファイルからだけ読む
+- `queue`: `.paracell/plans/<issue>.paths` に宣言した変更予定のファイルを読み、開発チケット・Plan・Queue entry を一度に登録する（開始はしない）。`--title` に issue のタイトルを渡す（必須）。ぶつからなければすぐ開始できると出し（`ready <issue> (paracell start <issue> starts it)`）、ぶつかれば待つ相手を出す（`waiting <issue> for <issue>, ...`）。そのほかの option は fork と同じ。宣言はコマンドの引数では渡せず、宣言ファイルからだけ読む。同じタイトル・template・prefix・command・宣言のパスでもう一度 `queue` すると、何も変えずに成功する
 - `planned`: 登録されているチケットの Plan が宣言しているパスを `KIND`・`PATH`・`ISSUE`・`TITLE` で一覧する。`prefix` を渡すとパスの前方一致で絞り込む
 - `dequeue`: 開始前のチケットと Plan と Queue entry を消す。開始済みのチケットや、後ろの Plan が依存しているチケットにはエラーになる（依存している issue を表示する）。チケットがなければ何もせず成功する
-- `start`: 指定した issue のチケットを、前にぶつかる Plan がなければ開始する（[`paracell start <issue>`](#paracell-start-issue)）。キューのチケットを開始するのはこのコマンドだけ。開始済みなら何もせず成功する
+- `start`: 指定した issue のチケットを、前にぶつかる Plan がなければ開始する（[`paracell start <issue>`](#paracell-start-issue)）。キューのチケットを開始するのはこのコマンドだけ。開始済みなら何もせず成功する。`--headless` を付けると tmux のセッションを作らずに worktree・Cell のディレクトリ・コンテナだけを用意し、その Cell でも `ls`・`done`・`abandon`・`clean` は動くが `view` では入れない
 - `done`: 指定した issue のチケットの Cell を `clean` と同じく片付け、チケットを消し、Plan を外す（待ちが解けたチケットは `start` で開始できる）。Cell の外から使う。チケットがなければ何もせず成功する。戻せない
 - `abandon`: 指定した issue の開始済みのチケットを消し、Plan を外す。Cell は残すので、人が確認して `paracell clean` する。後ろの Plan が依存していると拒否して依存している issue を表示する。チケットがなければ何もせず成功する
 - `view`: TUI で cell を操作する

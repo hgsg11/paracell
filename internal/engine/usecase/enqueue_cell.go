@@ -82,25 +82,39 @@ func (u EnqueueCellUseCase) Execute(ctx context.Context, input EnqueueCellInput)
 	}
 	var output EnqueueCellOutput
 	if err := u.Cells.UpdateCells(ctx, func(latest CellSet) (CellSet, error) {
-		if err := service.EnsureTicketUniqueService(latest.Tickets, input.Issue); err != nil {
-			return CellSet{}, err
+		queued, ok, err := service.FindSameQueuedTicketService(latest.Tickets, latest.Plans, latest.QueueEntries, waiting, declared, request)
+		if err != nil {
+			return CellSet{}, fmt.Errorf("issue %s: %w", waiting.Issue, err)
 		}
-		if err := cell.EnsureCommanderCellUniqueService(latest.Groups, input.Issue, name); err != nil {
-			return CellSet{}, err
+		if !ok {
+			if err := addTicket(&latest, waiting, name, declared, existing, entry); err != nil {
+				return CellSet{}, err
+			}
+			queued = waiting
 		}
-		if _, err := latest.Plans.Add(declared, existing); err != nil {
-			return CellSet{}, fmt.Errorf("issue %s: %w", input.Issue, err)
-		}
-		latest.QueueEntries = append(latest.QueueEntries, entry)
-		latest.Tickets = append(latest.Tickets, waiting)
-		blockedBy, err := latest.ticketIssues(latest.Plans.Blockers(ticketID))
+		blockedBy, err := latest.ticketIssues(latest.Plans.Blockers(queued.ID))
 		if err != nil {
 			return CellSet{}, err
 		}
-		output = EnqueueCellOutput{Ticket: waiting, BlockedBy: blockedBy}
+		output = EnqueueCellOutput{Ticket: queued, BlockedBy: blockedBy}
 		return latest, nil
 	}); err != nil {
 		return EnqueueCellOutput{}, err
 	}
 	return output, nil
+}
+
+func addTicket(set *CellSet, waiting ticket.DevelopmentTicket, name string, declared plan.Plan, existing plan.ExistingPaths, entry queue.QueueEntry) error {
+	if err := service.EnsureTicketUniqueService(set.Tickets, waiting.Issue); err != nil {
+		return err
+	}
+	if err := cell.EnsureCommanderCellUniqueService(set.Groups, waiting.Issue, name); err != nil {
+		return err
+	}
+	if _, err := set.Plans.Add(declared, existing); err != nil {
+		return fmt.Errorf("issue %s: %w", waiting.Issue, err)
+	}
+	set.QueueEntries = append(set.QueueEntries, entry)
+	set.Tickets = append(set.Tickets, waiting)
+	return nil
 }

@@ -12,7 +12,8 @@ import (
 )
 
 type StartTicketInput struct {
-	Issue string
+	Issue    string
+	Headless bool
 }
 
 type StartTicketOutput struct {
@@ -48,7 +49,7 @@ func (u StartTicketUseCase) Execute(ctx context.Context, input StartTicketInput)
 	}
 	if _, err := u.Fork.Execute(ctx, ForkCellInput{
 		Issue: waiting.Issue, Template: entry.Request.Template, Prefix: entry.Request.Prefix,
-		Command: entry.Request.Command, TicketID: waiting.ID,
+		Command: entry.Request.Command, TicketID: waiting.ID, Headless: input.Headless,
 	}); err != nil {
 		return StartTicketOutput{}, fmt.Errorf("start issue %s: %w", input.Issue, err)
 	}

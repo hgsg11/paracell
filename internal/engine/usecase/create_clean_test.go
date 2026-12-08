@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/engine/adapter/id"
+	"github.com/hgsg11/paracell/internal/engine/adapter/session"
 	"github.com/hgsg11/paracell/internal/engine/domain"
 	"github.com/hgsg11/paracell/internal/engine/domain/cell"
 	"github.com/hgsg11/paracell/internal/engine/domain/plan"
@@ -363,6 +364,10 @@ func (f *fakePorts) Container(driver string) (ContainerPort, error) {
 }
 
 func (f *fakePorts) Workspace(driver string) (WorkspacePort, error) {
+	if driver == "headless" {
+		f.calls = append(f.calls, "factory:workspace:"+driver)
+		return session.NewHeadlessAdapter(), nil
+	}
 	if driver != "tmux" {
 		return nil, fmt.Errorf("unsupported session driver %q", driver)
 	}
