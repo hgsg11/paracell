@@ -58,15 +58,17 @@ const (
 	CommandRoot    CommandKind = "root"
 	CommandExit    CommandKind = "exit"
 	CommandView    CommandKind = "view"
+	CommandFactory CommandKind = "factory"
 	CommandVersion CommandKind = "version"
 	CommandHelp    CommandKind = "help"
 )
 
-const usage = "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
+const usage = "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|factory|version|help]\n"
 
 const (
-	forkUsage  = "usage: paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>]"
-	queueUsage = "usage: paracell queue <issue> --title <title> --template <template> [--prefix <prefix>] [--command <command>]"
+	forkUsage    = "usage: paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>]"
+	queueUsage   = "usage: paracell queue <issue> --title <title> --template <template> [--prefix <prefix>] [--command <command>]"
+	factoryUsage = "usage: paracell factory [--address <host:port>] [--namespace <namespace>] [--task-queue <task-queue>]"
 )
 
 var (
@@ -86,6 +88,7 @@ type Command struct {
 	Headless   bool
 	PathPrefix string
 	Title      *string
+	Factory    FactoryConnection
 }
 
 func ParseCommand(args []string) (Command, error) {
@@ -171,6 +174,8 @@ func ParseCommand(args []string) (Command, error) {
 			return Command{}, errors.New("usage: paracell start <issue> [--headless]")
 		}
 		return Command{Kind: CommandStart, Issue: args[1], Headless: len(args) == 3}, nil
+	case "factory":
+		return parseFactoryCommand(args)
 	case "clean":
 		if len(args) != 2 && !(len(args) == 3 && args[2] == "--force") {
 			return Command{}, errors.New("usage: paracell clean <cell> [--force]")
@@ -250,6 +255,32 @@ func parseQueueCommand(args []string) (Command, error) {
 	}
 	if cmd.Template == "" || cmd.Title == nil {
 		return Command{}, errors.New(queueUsage)
+	}
+	return cmd, nil
+}
+
+func parseFactoryCommand(args []string) (Command, error) {
+	if (len(args)-1)%2 != 0 {
+		return Command{}, errors.New(factoryUsage)
+	}
+	cmd := Command{Kind: CommandFactory}
+	seen := map[string]bool{}
+	for i := 1; i < len(args); i += 2 {
+		option, value := args[i], args[i+1]
+		if seen[option] || value == "" {
+			return Command{}, errors.New(factoryUsage)
+		}
+		seen[option] = true
+		switch option {
+		case "--address":
+			cmd.Factory.Address = value
+		case "--namespace":
+			cmd.Factory.Namespace = value
+		case "--task-queue":
+			cmd.Factory.TaskQueue = value
+		default:
+			return Command{}, errors.New(factoryUsage)
+		}
 	}
 	return cmd, nil
 }
@@ -406,6 +437,8 @@ func run(ctx context.Context, args []string, workdir string) (runErr error) {
 	case CommandFork:
 		_, err = engine.Fork.Execute(ctx, usecase.ForkCellInput{Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command})
 		return err
+	case CommandFactory:
+		return runFactory(ctx, workdir, cmd.Factory, quietRunner)
 	case CommandClean:
 		return engine.Clean.Execute(ctx, usecase.CleanCellInput{Cell: cmd.Cell})
 	default:

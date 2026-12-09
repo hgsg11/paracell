@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-var ErrHasDependents = errors.New("later plans modify the files it creates")
+var (
+	ErrHasDependents = errors.New("later plans modify the files it creates")
+	ErrBlocked       = errors.New("earlier plans change the same files")
+)
 
 type Plans struct {
 	Items   []Plan

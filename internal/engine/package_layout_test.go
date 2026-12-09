@@ -16,6 +16,7 @@ const (
 	appImportPath      = internalImportPath + "app"
 	factoryImportPath  = internalImportPath + "factory"
 	engineImportPath   = internalImportPath + "engine"
+	temporalImportPath = "go.temporal.io"
 )
 
 func importsUnder(imported string, packagePath string) bool {
@@ -75,12 +76,8 @@ func TestEngine_AC3_engine以下のパッケージはinternal_appもinternal_fac
 	}
 }
 
-func TestEngine_AC3_internal_factory以下のパッケージはinternal_engineもinternal_appもimportしない(t *testing.T) {
-	factoryDir := filepath.Join("..", "factory")
-	if _, err := os.Stat(factoryDir); os.IsNotExist(err) {
-		t.Skip("internal/factory does not exist yet")
-	}
-	imports := goFileImports(t, factoryDir)
+func TestEngine_AC3_AC5_internal_factory以下のパッケージはinternal_engineもinternal_appもimportしない(t *testing.T) {
+	imports := goFileImports(t, filepath.Join("..", "factory"))
 	if len(imports) == 0 {
 		t.Fatal("no Go files were parsed under internal/factory")
 	}
@@ -93,6 +90,35 @@ func TestEngine_AC3_internal_factory以下のパッケージはinternal_engine�
 			}
 		}
 	}
+}
+
+func TestFactory_AC5_factoryのdomainはTemporalもfactoryのほかのパッケージもimportしない(t *testing.T) {
+	imports := goFileImports(t, filepath.Join("..", "factory", "domain"))
+	if len(imports) == 0 {
+		t.Fatal("no Go files were parsed under internal/factory/domain")
+	}
+	for path, imported := range imports {
+		for _, packagePath := range imported {
+			if importsUnder(packagePath, temporalImportPath) {
+				t.Errorf("%s imports %s; the factory domain must not depend on Temporal", path, packagePath)
+			}
+			if importsUnder(packagePath, factoryImportPath) && !importsUnder(packagePath, factoryImportPath+"/domain") {
+				t.Errorf("%s imports %s; the factory domain must not depend on the rest of internal/factory", path, packagePath)
+			}
+		}
+	}
+}
+
+func TestFactory_AC5_internal_factoryはTemporalを使う(t *testing.T) {
+	imports := goFileImports(t, filepath.Join("..", "factory"))
+	for _, imported := range imports {
+		for _, packagePath := range imported {
+			if importsUnder(packagePath, temporalImportPath) {
+				return
+			}
+		}
+	}
+	t.Fatalf("no file under internal/factory imports %s", temporalImportPath)
 }
 
 func TestEngine_AC3_importsUnderはパッケージとその配下だけを含める(t *testing.T) {

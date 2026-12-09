@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -36,9 +37,9 @@ func TestListCellViewsは旧cellsテーブルから移した3つの形式の行�
 		t.Fatal(err)
 	}
 	want := []query.CellView{
-		{Name: "feat-44-api", Label: "feat-44-api", Template: "feat", Status: "ready", CreationStatus: "creating"},
-		{Name: "43", Label: "43", Template: "feat", Status: "pending", CreationStatus: "failed", FailedStage: "containers", LastError: "docker failed"},
-		{Name: "42", Label: "42", Template: "feat", Status: "pending", CreationStatus: "ready"},
+		{Name: "feat-44-api", Directory: filepath.Join(".paracell", "cells", "feat-44-api"), Label: "feat-44-api", Template: "feat", Status: "ready", CreationStatus: "creating"},
+		{Name: "43", Directory: filepath.Join(".paracell", "cells", "43"), Label: "43", Template: "feat", Status: "pending", CreationStatus: "failed", FailedStage: "containers", LastError: "docker failed"},
+		{Name: "42", Directory: filepath.Join(".paracell", "cells", "42"), Label: "42", Template: "feat", Status: "pending", CreationStatus: "ready"},
 	}
 	if !reflect.DeepEqual(views, want) {
 		t.Fatalf("views = %#v, want %#v", views, want)

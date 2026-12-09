@@ -1013,3 +1013,27 @@ func newTwoTemplateConfig(t *testing.T) template.Templates {
 	}
 	return templates
 }
+
+func TestStartTicket_AC4_待っているチケットの拒否はplan_ErrBlockedで判別できる(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.enqueue(t, queueInput{Issue: "2", Template: "feat", Modify: []string{"a.go"}})
+
+	_, err := ports.startTicket("2")
+
+	if !errors.Is(err, plan.ErrBlocked) {
+		t.Fatalf("error = %v, want plan.ErrBlocked", err)
+	}
+}
+
+func TestStartTicket_AC4_計画のないチケットの拒否はplan_ErrBlockedにしない(t *testing.T) {
+	ports := newQueueTestPorts("a.go")
+	ports.enqueue(t, queueInput{Issue: "1", Template: "feat", Modify: []string{"a.go"}})
+	ports.cells.Plans = plan.NewPlans()
+
+	_, err := ports.startTicket("1")
+
+	if err == nil || errors.Is(err, plan.ErrBlocked) {
+		t.Fatalf("error = %v, want an error that is not plan.ErrBlocked", err)
+	}
+}

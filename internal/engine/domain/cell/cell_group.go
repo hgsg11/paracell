@@ -1,9 +1,6 @@
 package cell
 
-import (
-	"fmt"
-	"path/filepath"
-)
+import "fmt"
 
 type CellGroup struct {
 	id                 string
@@ -97,5 +94,5 @@ func (c CellGroup) WorkspaceName() string {
 }
 
 func (c CellGroup) CellDirectory() string {
-	return filepath.Join(".paracell", "cells", c.Name())
+	return NewCellDirectory(c.Name())
 }

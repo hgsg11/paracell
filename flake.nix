@@ -23,7 +23,7 @@
             inherit version;
 
             src = self;
-            vendorHash = "sha256-tSLf4m2JlOUq2QqPMYiAzSbTvOzmwfGtjEL69p+j9c8=";
+            vendorHash = "sha256-cTo6YjWKea6H//iNNA9PjZ6iPNogdKP+vp5HLkenZCw=";
 
             ldflags = [
               "-s"

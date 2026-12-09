@@ -407,7 +407,7 @@ func TestRunはHelpでUsageを出力する(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
+	want := "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|factory|version|help]\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -639,8 +639,8 @@ func TestRunはView_AC1_AC5_で待機中のチケットとチケットのないC
 	}
 	want := []query.TicketView{
 		{Issue: "7", Title: "waiting ticket"},
-		{Cell: &query.CellView{Name: "123", Label: "123", Template: "default", Status: "ready", CreationStatus: "ready"}},
-		{Cell: &query.CellView{Name: "456", Label: "456", Template: "webapp", Status: "ready", CreationStatus: "ready"}},
+		{Cell: &query.CellView{Name: "123", Directory: filepath.Join(".paracell", "cells", "123"), Label: "123", Template: "default", Status: "ready", CreationStatus: "ready"}},
+		{Cell: &query.CellView{Name: "456", Directory: filepath.Join(".paracell", "cells", "456"), Label: "456", Template: "webapp", Status: "ready", CreationStatus: "ready"}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("tickets = %#v, want %#v", got, want)
