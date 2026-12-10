@@ -3,7 +3,6 @@ package ticket
 import (
 	"errors"
 	"testing"
-	"time"
 )
 
 type transition struct {
@@ -19,14 +18,13 @@ func transitions() []transition {
 		{"OpenReview", func(t *Ticket) error { return t.OpenReview(7) },
 			map[TicketStatus]TicketStatus{StatusImplementing: StatusInReview}},
 		{"Complete", (*Ticket).Complete, map[TicketStatus]TicketStatus{StatusInReview: StatusDone}},
-		{"Abandon", (*Ticket).Abandon, map[TicketStatus]TicketStatus{StatusInReview: StatusAbandoned, StatusNeedsHuman: StatusAbandoned}},
-		{"Escalate", (*Ticket).Escalate, map[TicketStatus]TicketStatus{StatusImplementing: StatusNeedsHuman, StatusInReview: StatusNeedsHuman}},
-		{"Retry", (*Ticket).Retry, map[TicketStatus]TicketStatus{StatusNeedsHuman: StatusImplementing}},
+		{"Abandon", (*Ticket).Abandon, map[TicketStatus]TicketStatus{StatusImplementing: StatusAbandoned, StatusInReview: StatusAbandoned}},
+		{"RequestAbandon", (*Ticket).RequestAbandon, map[TicketStatus]TicketStatus{StatusImplementing: StatusImplementing, StatusInReview: StatusInReview}},
 	}
 }
 
 func allStatuses() []TicketStatus {
-	return []TicketStatus{StatusQueued, StatusImplementing, StatusInReview, StatusNeedsHuman, StatusDone, StatusAbandoned, StatusDropped}
+	return []TicketStatus{StatusQueued, StatusImplementing, StatusInReview, StatusDone, StatusAbandoned, StatusDropped}
 }
 
 func ticketIn(t *testing.T, status TicketStatus) Ticket {
@@ -120,27 +118,19 @@ func TestTicket_AC2_OpenReviewはPRを覚える(t *testing.T) {
 	}
 }
 
-func TestTicket_AC3_CanEscalateはEscalateできる状態だけ真を返す(t *testing.T) {
-	for _, status := range allStatuses() {
+func TestTicket_AC4_RequestAbandonは中止を求められた印を付けて状態を変えない(t *testing.T) {
+	for _, status := range []TicketStatus{StatusImplementing, StatusInReview} {
 		subject := ticketIn(t, status)
-		probe := subject
 
-		got := subject.CanEscalate()
+		err := subject.RequestAbandon()
 
-		if want := probe.Escalate() == nil; got != want {
-			t.Errorf("CanEscalate() in %s = %v, want %v", status, got, want)
+		if err != nil || !subject.IsAbandonRequested() || subject.Status() != status {
+			t.Fatalf("RequestAbandon in %s = %v, requested = %v, status = %s", status, err, subject.IsAbandonRequested(), subject.Status())
 		}
 	}
-}
-
-func TestAgentAttempts_AC3_2回失敗すると尽きる(t *testing.T) {
-	attempts := AgentAttempts{}
-
-	once := attempts.Fail()
-	twice := once.Fail()
-
-	if attempts.IsExhausted() || once.IsExhausted() || !twice.IsExhausted() {
-		t.Fatalf("IsExhausted after 0, 1, 2 failures = %v, %v, %v; want false, false, true", attempts.IsExhausted(), once.IsExhausted(), twice.IsExhausted())
+	queued := ticketIn(t, StatusQueued)
+	if err := queued.RequestAbandon(); err == nil || queued.IsAbandonRequested() {
+		t.Fatalf("RequestAbandon in Queued = %v, requested = %v; want a rejection", err, queued.IsAbandonRequested())
 	}
 }
 
@@ -221,36 +211,6 @@ func TestStartResult_AC3_開始と開始済みだけがCellを持つ(t *testing.
 		if got := result.HasCell(); got != hasCell {
 			t.Errorf("%s.HasCell() = %v, want %v", result, got, hasCell)
 		}
-	}
-}
-
-func TestIssues_AC3_QueueCandidatesは未登録で失敗ラベルのないissueを古い順に返す(t *testing.T) {
-	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	issues := Issues{
-		{Number: "3", CreatedAt: base.Add(2 * time.Hour)},
-		{Number: "1", CreatedAt: base},
-		{Number: "2", CreatedAt: base.Add(time.Hour), Labels: []string{"factory-failed"}},
-		{Number: "4", CreatedAt: base.Add(-time.Hour)},
-		{Number: "5", CreatedAt: base.Add(3 * time.Hour)},
-	}
-	registered := RegisteredTickets{{Issue: "4", Started: true}}
-
-	got := issues.QueueCandidates(registered, "factory-failed")
-
-	var numbers []string
-	for _, issue := range got {
-		numbers = append(numbers, issue.Number)
-	}
-	if want := []string{"1", "3", "5"}; len(numbers) != len(want) || numbers[0] != want[0] || numbers[1] != want[1] || numbers[2] != want[2] {
-		t.Fatalf("QueueCandidates = %v, want %v", numbers, want)
-	}
-}
-
-func TestIssues_AC3_失敗ラベルが空なら空ラベルのissueも候補にする(t *testing.T) {
-	got := Issues{{Number: "1", Labels: []string{""}}}.QueueCandidates(nil, "")
-
-	if len(got) != 1 {
-		t.Fatalf("QueueCandidates = %+v", got)
 	}
 }
 

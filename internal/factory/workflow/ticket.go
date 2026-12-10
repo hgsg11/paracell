@@ -21,8 +21,8 @@ type ticketRun struct {
 	instructions []string
 	started      workflow.ReceiveChannel
 	instruct     workflow.ReceiveChannel
-	retry        workflow.ReceiveChannel
-	abandon      workflow.ReceiveChannel
+	withdraw     workflow.ReceiveChannel
+	notPlanned   workflow.ReceiveChannel
 }
 
 func (w Workflows) Ticket(ctx workflow.Context, start port.Event) error {
@@ -31,12 +31,12 @@ func (w Workflows) Ticket(ctx workflow.Context, start port.Event) error {
 		return err
 	}
 	run := &ticketRun{
-		settings: w.Settings,
-		ticket:   created,
-		started:  workflow.GetSignalChannel(ctx, EventTicketStarted),
-		instruct: workflow.GetSignalChannel(ctx, SignalInstruct),
-		retry:    workflow.GetSignalChannel(ctx, SignalRetry),
-		abandon:  workflow.GetSignalChannel(ctx, SignalAbandon),
+		settings:   w.Settings,
+		ticket:     created,
+		started:    workflow.GetSignalChannel(ctx, EventTicketStarted),
+		instruct:   workflow.GetSignalChannel(ctx, SignalInstruct),
+		withdraw:   workflow.GetSignalChannel(ctx, SignalWithdraw),
+		notPlanned: workflow.GetSignalChannel(ctx, SignalNotPlanned),
 	}
 	if err := workflow.SetQueryHandler(ctx, QueryTicketStatus, func() (string, error) {
 		return string(run.ticket.Status()), nil
@@ -46,7 +46,7 @@ func (w Workflows) Ticket(ctx workflow.Context, start port.Event) error {
 	if err := workflow.SideEffect(ctx, func(workflow.Context) any { return uuid.NewString() }).Get(&run.sessionID); err != nil {
 		return err
 	}
-	if err := run.recordStatus(ctx); err != nil {
+	if err := run.recordTransition(ctx); err != nil {
 		return err
 	}
 	return run.runUntilFinished(ctx)
@@ -58,13 +58,13 @@ func (r *ticketRun) runUntilFinished(ctx workflow.Context) error {
 	}
 	for !r.ticket.Status().IsFinal() {
 		var err error
-		switch r.ticket.Status() {
-		case ticket.StatusImplementing:
+		switch {
+		case r.ticket.IsAbandonRequested():
+			err = r.abandon(ctx)
+		case r.ticket.Status() == ticket.StatusImplementing:
 			err = r.implement(ctx)
-		case ticket.StatusInReview:
+		case r.ticket.Status() == ticket.StatusInReview:
 			err = r.review(ctx)
-		case ticket.StatusNeedsHuman:
-			err = r.waitForHuman(ctx)
 		}
 		if err != nil {
 			return err
@@ -78,82 +78,104 @@ func (r *ticketRun) waitForStart(ctx workflow.Context) error {
 	selector := workflow.NewSelector(ctx)
 	selector.AddReceive(r.started, func(channel workflow.ReceiveChannel, _ bool) {
 		channel.Receive(ctx, nil)
-		transition = r.ticket.Start()
-	})
-	selector.AddReceive(r.abandon, func(channel workflow.ReceiveChannel, _ bool) {
-		channel.Receive(ctx, nil)
-		if err := workflow.ExecuteActivity(portContext(ctx), activities.DropTicket, r.ticket.Issue()).Get(ctx, nil); err != nil {
-			transition = err
+		if transition = r.ticket.Start(); transition != nil {
 			return
 		}
-		transition = r.ticket.Drop()
+		transition = r.recordTransition(ctx)
+	})
+	selector.AddReceive(r.withdraw, func(channel workflow.ReceiveChannel, _ bool) {
+		channel.Receive(ctx, nil)
+		if transition = r.drop(ctx); transition != nil {
+			return
+		}
+		transition = r.recordStatus(ctx)
+	})
+	selector.AddReceive(r.notPlanned, func(channel workflow.ReceiveChannel, _ bool) {
+		channel.Receive(ctx, nil)
+		if transition = r.drop(ctx); transition != nil {
+			return
+		}
+		transition = r.recordTransition(ctx)
 	})
 	selector.Select(ctx)
-	if transition != nil {
-		return transition
+	return transition
+}
+
+func (r *ticketRun) drop(ctx workflow.Context) error {
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.DropTicket, r.ticket.Issue()).Get(ctx, nil); err != nil {
+		return fmt.Errorf("dequeue issue %s: %w", r.ticket.Issue(), err)
 	}
-	return r.recordStatus(ctx)
+	return r.ticket.Drop()
 }
 
 func (r *ticketRun) implement(ctx workflow.Context) error {
 	if r.workdir == "" {
 		if err := workflow.ExecuteActivity(portContext(ctx), activities.TicketWorkdir, r.ticket.Issue()).Get(ctx, &r.workdir); err != nil {
-			return r.escalate(ctx, err.Error())
+			return fmt.Errorf("find the cell of issue %s: %w", r.ticket.Issue(), err)
 		}
 	}
 	if err := r.runAgent(ctx, nil); err != nil {
-		return r.escalate(ctx, err.Error())
+		return err
+	}
+	if r.ticket.IsAbandonRequested() {
+		return nil
 	}
 	var lookup port.PullRequestLookup
 	if err := workflow.ExecuteActivity(portContext(ctx), activities.FindPullRequest, r.workdir).Get(ctx, &lookup); err != nil {
-		return r.escalate(ctx, err.Error())
+		return fmt.Errorf("find the pull request of issue %s: %w", r.ticket.Issue(), err)
 	}
 	if !lookup.Found {
-		return r.escalate(ctx, "the agent finished without opening a pull request")
+		return fmt.Errorf("issue %s: the agent finished without opening a pull request", r.ticket.Issue())
 	}
 	if err := r.ticket.OpenReview(lookup.Number); err != nil {
-		return r.escalate(ctx, err.Error())
+		return err
 	}
-	return r.recordStatus(ctx)
+	return r.recordTransition(ctx)
 }
 
 func (r *ticketRun) review(ctx workflow.Context) error {
-	if r.waitForPoll(ctx) {
-		if err := r.runAgent(ctx, nil); err != nil {
-			return r.escalate(ctx, err.Error())
-		}
-		return nil
+	instructed, err := r.waitForPoll(ctx)
+	if err != nil || r.ticket.IsAbandonRequested() {
+		return err
+	}
+	if instructed {
+		return r.runAgent(ctx, nil)
 	}
 	var report port.PullRequestReport
 	if err := workflow.ExecuteActivity(portContext(ctx), activities.PullRequestReport, r.ticket.PullRequest()).Get(ctx, &report); err != nil {
-		return r.escalate(ctx, err.Error())
+		return fmt.Errorf("read pull request %d of issue %s: %w", r.ticket.PullRequest(), r.ticket.Issue(), err)
 	}
 	state, err := ticket.NewPullRequestState(report.State)
 	if err != nil {
-		return r.escalate(ctx, err.Error())
+		return fmt.Errorf("read pull request %d of issue %s: %w", r.ticket.PullRequest(), r.ticket.Issue(), err)
 	}
 	switch state {
 	case ticket.PullRequestMerged:
 		return r.complete(ctx)
 	case ticket.PullRequestClosed:
-		return r.abandonTicket(ctx)
+		return r.ticket.RequestAbandon()
 	default:
 		return r.answerFeedback(ctx, r.ticket.UnhandledFeedback(report.Feedback))
 	}
 }
 
-func (r *ticketRun) waitForPoll(ctx workflow.Context) bool {
+func (r *ticketRun) waitForPoll(ctx workflow.Context) (bool, error) {
 	timerCtx, cancelTimer := workflow.WithCancel(ctx)
 	defer cancelTimer()
 	instructed := false
+	var transition error
 	selector := workflow.NewSelector(ctx)
 	selector.AddFuture(workflow.NewTimer(timerCtx, r.settings.ReviewPollInterval), func(workflow.Future) {})
 	selector.AddReceive(r.instruct, func(channel workflow.ReceiveChannel, _ bool) {
 		r.receiveInstruction(ctx, channel)
 		instructed = true
 	})
+	selector.AddReceive(r.notPlanned, func(channel workflow.ReceiveChannel, _ bool) {
+		channel.Receive(ctx, nil)
+		transition = r.ticket.RequestAbandon()
+	})
 	selector.Select(ctx)
-	return instructed
+	return instructed, transition
 }
 
 func (r *ticketRun) answerFeedback(ctx workflow.Context, feedback []ticket.Feedback) error {
@@ -161,7 +183,7 @@ func (r *ticketRun) answerFeedback(ctx workflow.Context, feedback []ticket.Feedb
 		return nil
 	}
 	if err := r.runAgent(ctx, feedback); err != nil {
-		return r.escalate(ctx, err.Error())
+		return err
 	}
 	r.ticket.HandleFeedback(feedback)
 	return nil
@@ -169,56 +191,53 @@ func (r *ticketRun) answerFeedback(ctx workflow.Context, feedback []ticket.Feedb
 
 func (r *ticketRun) complete(ctx workflow.Context) error {
 	if err := workflow.ExecuteActivity(portContext(ctx), activities.FinishTicket, r.ticket.Issue()).Get(ctx, nil); err != nil {
-		return r.escalate(ctx, err.Error())
+		return fmt.Errorf("finish issue %s: %w", r.ticket.Issue(), err)
 	}
 	if err := r.ticket.Complete(); err != nil {
 		return err
 	}
-	return r.recordStatus(ctx)
+	return r.recordTransition(ctx)
 }
 
-func (r *ticketRun) abandonTicket(ctx workflow.Context) error {
+func (r *ticketRun) abandon(ctx workflow.Context) error {
 	var result ticket.AbandonResult
 	if err := workflow.ExecuteActivity(portContext(ctx), activities.AbandonTicket, r.ticket.Issue()).Get(ctx, &result); err != nil {
-		return r.handOverToHuman(ctx, err.Error())
+		return fmt.Errorf("abandon issue %s: %w", r.ticket.Issue(), err)
 	}
 	if result.IsRejected() {
-		return r.handOverToHuman(ctx, result.RejectedReason)
+		if err := r.reportFailure(ctx, result.RejectedReason); err != nil {
+			return err
+		}
+		return r.waitForFailureCleared(ctx)
 	}
 	if err := r.ticket.Abandon(); err != nil {
 		return err
 	}
-	return r.recordStatus(ctx)
+	return r.recordTransition(ctx)
 }
 
-func (r *ticketRun) waitForHuman(ctx workflow.Context) error {
-	var transition error
-	selector := workflow.NewSelector(ctx)
-	selector.AddReceive(r.retry, func(channel workflow.ReceiveChannel, _ bool) {
-		channel.Receive(ctx, nil)
-		if transition = r.ticket.Retry(); transition != nil {
-			return
+func (r *ticketRun) waitForFailureCleared(ctx workflow.Context) error {
+	for {
+		if err := workflow.Sleep(ctx, r.settings.FailurePollInterval); err != nil {
+			return err
 		}
-		transition = r.recordStatus(ctx)
-	})
-	selector.AddReceive(r.abandon, func(channel workflow.ReceiveChannel, _ bool) {
-		channel.Receive(ctx, nil)
-		transition = r.abandonTicket(ctx)
-	})
-	selector.AddReceive(r.instruct, func(channel workflow.ReceiveChannel, _ bool) {
-		r.receiveInstruction(ctx, channel)
-	})
-	selector.Select(ctx)
-	return transition
+		var labels ticket.Labels
+		if err := workflow.ExecuteActivity(portContext(ctx), activities.IssueLabels, r.ticket.Issue()).Get(ctx, &labels); err != nil {
+			return fmt.Errorf("read the labels of issue %s: %w", r.ticket.Issue(), err)
+		}
+		if !labels.Has(r.settings.FailureLabel) {
+			return nil
+		}
+	}
 }
 
 func (r *ticketRun) runAgent(ctx workflow.Context, feedback []ticket.Feedback) error {
-	attempts := ticket.AgentAttempts{}
 	for {
-		agentCtx, cancelAgent := workflow.WithCancel(agentContext(ctx))
+		agentCtx, cancelAgent := workflow.WithCancel(ctx)
 		future := r.startAgent(agentCtx, feedback)
 		r.resumable = true
 		interrupted := false
+		var transition error
 		var agentErr error
 		selector := workflow.NewSelector(ctx)
 		selector.AddFuture(future, func(done workflow.Future) {
@@ -229,31 +248,38 @@ func (r *ticketRun) runAgent(ctx workflow.Context, feedback []ticket.Feedback) e
 			interrupted = true
 			cancelAgent()
 		})
+		selector.AddReceive(r.notPlanned, func(channel workflow.ReceiveChannel, _ bool) {
+			channel.Receive(ctx, nil)
+			transition = r.ticket.RequestAbandon()
+			interrupted = true
+			cancelAgent()
+		})
 		selector.Select(ctx)
 		cancelAgent()
 		if interrupted {
 			agentErr = future.Get(ctx, nil)
+			if transition != nil || r.ticket.IsAbandonRequested() {
+				return transition
+			}
 			if agentErr == nil || temporal.IsCanceledError(agentErr) {
 				continue
 			}
 		}
-		if agentErr == nil {
-			r.instructions = nil
-			return nil
+		if agentErr != nil {
+			return fmt.Errorf("agent for issue %s: %w", r.ticket.Issue(), agentErr)
 		}
-		if attempts = attempts.Fail(); attempts.IsExhausted() {
-			return agentErr
-		}
+		r.instructions = nil
+		return nil
 	}
 }
 
 func (r *ticketRun) startAgent(ctx workflow.Context, feedback []ticket.Feedback) workflow.Future {
 	if !r.resumable {
-		return workflow.ExecuteActivity(ctx, activities.Implement, port.ImplementRequest{
+		return workflow.ExecuteActivity(agentContext(ctx), activities.Implement, port.ImplementRequest{
 			Workdir: r.workdir, Issue: r.ticket.Issue(), Model: r.settings.Model, SessionID: r.sessionID,
 		})
 	}
-	return workflow.ExecuteActivity(ctx, activities.Resume, port.ResumeRequest{
+	return workflow.ExecuteActivity(agentContext(ctx), activities.Resume, port.ResumeRequest{
 		Workdir: r.workdir, Issue: r.ticket.Issue(), Model: r.settings.Model, SessionID: r.sessionID,
 		Instructions: r.instructions, Feedback: feedback,
 	})
@@ -265,26 +291,27 @@ func (r *ticketRun) receiveInstruction(ctx workflow.Context, channel workflow.Re
 	r.instructions = append(r.instructions, instruction)
 }
 
-func (r *ticketRun) handOverToHuman(ctx workflow.Context, reason string) error {
-	if r.ticket.CanEscalate() {
-		return r.escalate(ctx, reason)
+func (r *ticketRun) reportFailure(ctx workflow.Context, message string) error {
+	stage, err := r.settings.Columns.ColumnOf(r.ticket.Status())
+	if err != nil {
+		return fmt.Errorf("report the failure of issue %s: %w", r.ticket.Issue(), err)
 	}
-	return r.requestHumanHelp(ctx, reason)
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.ReportFailure, r.ticket.Issue(), stage, message).Get(ctx, nil); err != nil {
+		return fmt.Errorf("report the failure of issue %s: %w", r.ticket.Issue(), err)
+	}
+	return nil
 }
 
-func (r *ticketRun) escalate(ctx workflow.Context, reason string) error {
-	if err := r.ticket.Escalate(); err != nil {
-		return err
-	}
+func (r *ticketRun) recordTransition(ctx workflow.Context) error {
 	if err := r.recordStatus(ctx); err != nil {
 		return err
 	}
-	return r.requestHumanHelp(ctx, reason)
-}
-
-func (r *ticketRun) requestHumanHelp(ctx workflow.Context, reason string) error {
-	if err := workflow.ExecuteActivity(portContext(ctx), activities.RequestHumanHelp, r.ticket.Issue(), reason).Get(ctx, nil); err != nil {
-		return fmt.Errorf("ask for help on issue %s: %w", r.ticket.Issue(), err)
+	column, err := r.settings.Columns.ColumnOf(r.ticket.Status())
+	if err != nil {
+		return fmt.Errorf("show issue %s on the board: %w", r.ticket.Issue(), err)
+	}
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.MoveCard, r.ticket.Issue(), column).Get(ctx, nil); err != nil {
+		return fmt.Errorf("show issue %s as %s on the board: %w", r.ticket.Issue(), column, err)
 	}
 	return nil
 }

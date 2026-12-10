@@ -12,6 +12,7 @@ import (
 	"github.com/hgsg11/paracell/internal/factory/port"
 	factoryworkflow "github.com/hgsg11/paracell/internal/factory/workflow"
 	"github.com/stretchr/testify/mock"
+	temporalactivity "go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 )
@@ -43,13 +44,13 @@ func signalStarted(env *testsuite.TestWorkflowEnvironment, issue string) {
 	}, time.Minute)
 }
 
-func TestTicket_AC3_startedが来るまでQueuedで待ちagentを動かさない(t *testing.T) {
+func TestTicket_AC3_開始前にカードを戻されたらdequeueしてDroppedにしカードは動かさない(t *testing.T) {
 	fakes := newFakes()
 	env := newEnvironment(t, testSettings(), fakes)
 	var observed ticket.TicketStatus
 	env.RegisterDelayedCallback(func() {
 		observed = ticketStatus(t, env)
-		env.SignalWorkflow(factoryworkflow.SignalAbandon, nil)
+		env.SignalWorkflow(factoryworkflow.SignalWithdraw, nil)
 	}, time.Hour)
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("30"))
@@ -63,6 +64,9 @@ func TestTicket_AC3_startedが来るまでQueuedで待ちagentを動かさない
 	}
 	if ticketStatus(t, env) != ticket.StatusDropped || !slices.Equal(fakes.engine.dropped, []string{"30"}) {
 		t.Fatalf("status = %s, dropped = %v; want Dropped and issue 30 dequeued", ticketStatus(t, env), fakes.engine.dropped)
+	}
+	if want := []string{"キュー済み"}; !slices.Equal(fakes.board.columns("30"), want) {
+		t.Fatalf("board moves = %v, want only %v", fakes.board.columns("30"), want)
 	}
 }
 
@@ -131,7 +135,7 @@ func TestTicket_AC3_PRがclosedならengineで中止してAbandonedになる(t *
 	}
 }
 
-func TestTicket_AC3_依存でabandonが拒否されたらNeedsHumanで人のabandonを待つ(t *testing.T) {
+func TestTicket_AC3_依存でabandonが拒否されたら要対応とコメントを依頼しカードを止めた列に残す(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
 	fakes.tickets.reports = []port.PullRequestReport{{State: "CLOSED"}}
@@ -139,22 +143,34 @@ func TestTicket_AC3_依存でabandonが拒否されたらNeedsHumanで人のaban
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "34")
 	var observed ticket.TicketStatus
+	var reportedBeforeRemoval []failureReport
+	var abandonCallsBeforeRemoval int
 	env.RegisterDelayedCallback(func() {
 		observed = ticketStatus(t, env)
-		env.SignalWorkflow(factoryworkflow.SignalAbandon, nil)
-	}, time.Hour)
+		reportedBeforeRemoval = fakes.board.reported()
+		fakes.engine.mu.Lock()
+		abandonCallsBeforeRemoval = len(fakes.engine.abandoned)
+		fakes.engine.mu.Unlock()
+		fakes.board.removeLabels("34")
+	}, 5*time.Hour)
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("34"))
 
 	requireCompleted(t, env)
-	if observed != ticket.StatusNeedsHuman {
-		t.Fatalf("status after the rejected abandon = %s, want NeedsHuman", observed)
+	if observed != ticket.StatusInReview {
+		t.Fatalf("status after the rejected abandon = %s, want InReview", observed)
 	}
-	if len(fakes.tickets.helpRequests) != 1 || fakes.tickets.helpRequests[0].reason != "issues 40 modify the files it creates" {
-		t.Fatalf("help requests = %+v", fakes.tickets.helpRequests)
+	if want := []failureReport{{issue: "34", stage: "PRレビュー中", message: "issues 40 modify the files it creates"}}; !slices.Equal(reportedBeforeRemoval, want) {
+		t.Fatalf("failures while labeled = %+v, want %+v", reportedBeforeRemoval, want)
 	}
-	if ticketStatus(t, env) != ticket.StatusAbandoned || len(fakes.engine.abandoned) != 2 {
-		t.Fatalf("status = %s, abandon calls = %v; want Abandoned after the second call", ticketStatus(t, env), fakes.engine.abandoned)
+	if abandonCallsBeforeRemoval != 1 {
+		t.Fatalf("abandon calls while labeled = %d, want 1", abandonCallsBeforeRemoval)
+	}
+	if ticketStatus(t, env) != ticket.StatusAbandoned || len(fakes.engine.abandoned) != 2 || len(fakes.board.reported()) != 1 {
+		t.Fatalf("status = %s, abandon calls = %v, failures = %+v; want Abandoned after the retry without another comment", ticketStatus(t, env), fakes.engine.abandoned, fakes.board.reported())
+	}
+	if want := []string{"キュー済み", "実装中", "PRレビュー中", "実装対象外"}; !slices.Equal(fakes.board.columns("34"), want) {
+		t.Fatalf("board moves = %v, want %v", fakes.board.columns("34"), want)
 	}
 }
 
@@ -210,58 +226,74 @@ func TestTicket_AC3_実装中の指示は実行中のagentをキャンセルし�
 	if len(fakes.agent.resumes) != 1 || !slices.Equal(fakes.agent.resumes[0].Instructions, []string{"use the existing helper"}) {
 		t.Fatalf("resume calls = %+v, want one with the instruction", fakes.agent.resumes)
 	}
-	if len(fakes.tickets.helpRequests) != 0 || ticketStatus(t, env) != ticket.StatusDone {
-		t.Fatalf("help requests = %+v, status = %s; an interrupt is not a failure", fakes.tickets.helpRequests, ticketStatus(t, env))
+	if len(fakes.board.reported()) != 0 || ticketStatus(t, env) != ticket.StatusDone {
+		t.Fatalf("failures = %+v, status = %s; an interrupt is not a failure", fakes.board.reported(), ticketStatus(t, env))
 	}
 }
 
-func TestTicket_AC3_agentが2回失敗したらNeedsHumanで人を待ちretryで再開する(t *testing.T) {
+func TestTicket_AC1_agentの失敗はactivityのリトライで同じセッションを続け人に渡さない(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
 	fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
 	fakes.agent.failures = 2
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "37")
-	var observed ticket.TicketStatus
-	var callsBeforeRetry int
-	env.RegisterDelayedCallback(func() {
-		observed = ticketStatus(t, env)
-		callsBeforeRetry = len(fakes.agent.implements) + len(fakes.agent.resumes)
-		env.SignalWorkflow(factoryworkflow.SignalRetry, nil)
-	}, time.Hour)
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("37"))
 
 	requireCompleted(t, env)
-	if observed != ticket.StatusNeedsHuman || callsBeforeRetry != 2 {
-		t.Fatalf("status before retry = %s after %d agent runs, want NeedsHuman after 2", observed, callsBeforeRetry)
+	var attempts []int32
+	for _, request := range fakes.agent.implements {
+		if request.SessionID != fakes.agent.implements[0].SessionID {
+			t.Fatalf("implement requests = %+v, want one session", fakes.agent.implements)
+		}
+		attempts = append(attempts, request.Attempt)
 	}
-	if len(fakes.tickets.helpRequests) != 1 || fakes.tickets.helpRequests[0].issue != "37" {
-		t.Fatalf("help requests = %+v, want one for issue 37", fakes.tickets.helpRequests)
+	if want := []int32{1, 2, 3}; !slices.Equal(attempts, want) || len(fakes.agent.resumes) != 0 {
+		t.Fatalf("implement attempts = %v, resume calls = %d; want %v by the activity retry and no resume", attempts, len(fakes.agent.resumes), want)
 	}
-	if ticketStatus(t, env) != ticket.StatusDone {
-		t.Fatalf("status after retry = %s, want Done", ticketStatus(t, env))
+	if len(fakes.board.reported()) != 0 || ticketStatus(t, env) != ticket.StatusDone {
+		t.Fatalf("failures = %+v, status = %s; want no report and Done", fakes.board.reported(), ticketStatus(t, env))
 	}
 }
 
-func TestTicket_AC3_agentがPRを作らなければNeedsHumanにする(t *testing.T) {
+func TestTicket_AC1_agentがリトライでも失敗し続けたらworkflowをエラーにする(t *testing.T) {
+	fakes := newFakes()
+	fakes.agent.failures = 10
+	env := newEnvironment(t, testSettings(), fakes)
+	signalStarted(env, "47")
+
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("47"))
+
+	if !env.IsWorkflowCompleted() {
+		t.Fatal("workflow did not complete")
+	}
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "agent for issue 47") {
+		t.Fatalf("workflow error = %v, want the agent error", err)
+	}
+	if len(fakes.agent.implements) != 3 || len(fakes.agent.resumes) != 0 {
+		t.Fatalf("implement calls = %d, resume calls = %d; want only the 3 attempts of the retry policy", len(fakes.agent.implements), len(fakes.agent.resumes))
+	}
+	if len(fakes.board.reported()) != 0 {
+		t.Fatalf("failures = %+v, want no report", fakes.board.reported())
+	}
+}
+
+func TestTicket_AC1_agentがPRを作らなければworkflowをエラーにする(t *testing.T) {
 	fakes := newFakes()
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "38")
-	var observed ticket.TicketStatus
-	env.RegisterDelayedCallback(func() {
-		observed = ticketStatus(t, env)
-		env.SignalWorkflow(factoryworkflow.SignalAbandon, nil)
-	}, time.Hour)
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("38"))
 
-	requireCompleted(t, env)
-	if observed != ticket.StatusNeedsHuman || len(fakes.tickets.helpRequests) != 1 {
-		t.Fatalf("status = %s, help requests = %+v; want NeedsHuman with one request", observed, fakes.tickets.helpRequests)
+	if !env.IsWorkflowCompleted() {
+		t.Fatal("workflow did not complete")
 	}
-	if ticketStatus(t, env) != ticket.StatusAbandoned {
-		t.Fatalf("status after abandon = %s, want Abandoned", ticketStatus(t, env))
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "without opening a pull request") {
+		t.Fatalf("workflow error = %v, want the missing pull request", err)
+	}
+	if len(fakes.board.reported()) != 0 {
+		t.Fatalf("failures = %+v, want no report", fakes.board.reported())
 	}
 }
 
@@ -283,6 +315,51 @@ func TestTicket_AC3_遷移のたびにSearch_AttributeのTicketStatusを更新�
 	requireCompleted(t, env)
 	if want := []string{"Queued", "Implementing", "InReview", "Done"}; !slices.Equal(recorded, want) {
 		t.Fatalf("recorded TicketStatus = %v, want %v", recorded, want)
+	}
+}
+
+func TestTicket_AC3_遷移のたびにボードのStatusを更新する(t *testing.T) {
+	fakes := newFakes()
+	openPullRequest(fakes)
+	fakes.tickets.reports = []port.PullRequestReport{{State: "OPEN"}}
+	env := newEnvironment(t, testSettings(), fakes)
+	signalStarted(env, "46")
+	var queuedColumns []string
+	env.RegisterDelayedCallback(func() {
+		queuedColumns = fakes.board.columns("46")
+	}, 30*time.Second)
+	env.RegisterDelayedCallback(func() {
+		fakes.tickets.mu.Lock()
+		fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
+		fakes.tickets.mu.Unlock()
+	}, 2*time.Minute)
+
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("46"))
+
+	requireCompleted(t, env)
+	if want := []string{"キュー済み"}; !slices.Equal(queuedColumns, want) {
+		t.Fatalf("board moves before the start = %v, want %v", queuedColumns, want)
+	}
+	if want := []string{"キュー済み", "実装中", "PRレビュー中", "Done"}; !slices.Equal(fakes.board.columns("46"), want) {
+		t.Fatalf("board moves = %v, want %v", fakes.board.columns("46"), want)
+	}
+}
+
+func TestTicket_AC3_ボードの更新に失敗したら要対応にせずworkflowをエラーにする(t *testing.T) {
+	fakes := newFakes()
+	fakes.board.moveErrs["48"] = errors.New("gh: missing the project scope")
+	env := newEnvironment(t, testSettings(), fakes)
+
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("48"))
+
+	if !env.IsWorkflowCompleted() {
+		t.Fatal("workflow did not complete")
+	}
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "show issue 48 as キュー済み on the board") || !strings.Contains(err.Error(), "missing the project scope") {
+		t.Fatalf("workflow error = %v, want the failed move of issue 48", err)
+	}
+	if len(fakes.board.reported()) != 0 {
+		t.Fatalf("failures = %+v, want no report", fakes.board.reported())
 	}
 }
 
@@ -323,7 +400,7 @@ func TestTicket_AC3_開始後に届いたticket_startedは無視する(t *testin
 	}
 }
 
-func TestTicket_AC3_portのエラーはNeedsHumanにして理由を添えて人を呼ぶ(t *testing.T) {
+func TestTicket_AC1_portのエラーは人に渡さずに理由を添えてworkflowをエラーにする(t *testing.T) {
 	cases := map[string]struct {
 		arrange func(fakes factoryFakes)
 		reason  string
@@ -343,6 +420,11 @@ func TestTicket_AC3_portのエラーはNeedsHumanにして理由を添えて人�
 			f.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
 			f.engine.finishErr = errors.New("done failed")
 		}, "done failed"},
+		"engineで中止できない": {func(f factoryFakes) {
+			openPullRequest(f)
+			f.tickets.reports = []port.PullRequestReport{{State: "CLOSED"}}
+			f.engine.abandonErr = errors.New("state is locked")
+		}, "state is locked"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -350,63 +432,28 @@ func TestTicket_AC3_portのエラーはNeedsHumanにして理由を添えて人�
 			tc.arrange(fakes)
 			env := newEnvironment(t, testSettings(), fakes)
 			signalStarted(env, "50")
-			var observed ticket.TicketStatus
-			env.RegisterDelayedCallback(func() {
-				observed = ticketStatus(t, env)
-				env.SignalWorkflow(factoryworkflow.SignalAbandon, nil)
-			}, time.Hour)
 
 			env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("50"))
 
-			requireCompleted(t, env)
-			if observed != ticket.StatusNeedsHuman {
-				t.Fatalf("status after the port error = %s, want NeedsHuman", observed)
+			if !env.IsWorkflowCompleted() {
+				t.Fatal("workflow did not complete")
 			}
-			if len(fakes.tickets.helpRequests) != 1 || !strings.Contains(fakes.tickets.helpRequests[0].reason, tc.reason) {
-				t.Fatalf("help requests = %+v, want one mentioning %q", fakes.tickets.helpRequests, tc.reason)
+			if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), tc.reason) || !strings.Contains(err.Error(), "50") {
+				t.Fatalf("workflow error = %v, want it to mention %q and the issue", err, tc.reason)
+			}
+			if len(fakes.board.reported()) != 0 {
+				t.Fatalf("failures = %+v, want no report", fakes.board.reported())
 			}
 		})
 	}
 }
 
-func TestTicket_AC3_NeedsHumanでのabandonが失敗したらNeedsHumanのまま人を呼び直す(t *testing.T) {
+func TestTicket_AC3_要対応の依頼に失敗したらworkflowをエラーにする(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
 	fakes.tickets.reports = []port.PullRequestReport{{State: "CLOSED"}}
-	fakes.engine.abandonErr = errors.New("state is locked")
-	env := newEnvironment(t, testSettings(), fakes)
-	signalStarted(env, "51")
-	var afterFailedAbandon ticket.TicketStatus
-	var helpBeforeSecondAbandon int
-	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(factoryworkflow.SignalAbandon, nil)
-	}, time.Hour)
-	env.RegisterDelayedCallback(func() {
-		afterFailedAbandon = ticketStatus(t, env)
-		fakes.tickets.mu.Lock()
-		helpBeforeSecondAbandon = len(fakes.tickets.helpRequests)
-		fakes.tickets.mu.Unlock()
-		fakes.engine.mu.Lock()
-		fakes.engine.abandonErr = nil
-		fakes.engine.mu.Unlock()
-		env.SignalWorkflow(factoryworkflow.SignalAbandon, nil)
-	}, 2*time.Hour)
-
-	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("51"))
-
-	requireCompleted(t, env)
-	if afterFailedAbandon != ticket.StatusNeedsHuman || helpBeforeSecondAbandon != 2 {
-		t.Fatalf("after the failed abandon: status = %s, help requests = %d; want NeedsHuman and 2", afterFailedAbandon, helpBeforeSecondAbandon)
-	}
-	if ticketStatus(t, env) != ticket.StatusAbandoned {
-		t.Fatalf("status = %s, want Abandoned", ticketStatus(t, env))
-	}
-}
-
-func TestTicket_AC3_人を呼ぶコメントに失敗したらworkflowをエラーにする(t *testing.T) {
-	fakes := newFakes()
-	fakes.engine.workdirErr = errors.New("cell not found")
-	fakes.tickets.helpErr = errors.New("gh comment failed")
+	fakes.engine.abandonResult = []ticket.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
+	fakes.board.reportErr = errors.New("gh comment failed")
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "52")
 
@@ -415,8 +462,8 @@ func TestTicket_AC3_人を呼ぶコメントに失敗したらworkflowをエラ�
 	if !env.IsWorkflowCompleted() {
 		t.Fatal("workflow did not complete")
 	}
-	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "ask for help on issue 52") {
-		t.Fatalf("workflow error = %v, want the failed help request", err)
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "report the failure of issue 52") {
+		t.Fatalf("workflow error = %v, want the failed report", err)
 	}
 }
 
@@ -445,30 +492,105 @@ func TestTicket_AC3_レビュー待ち中の指示はすぐresumeでagentに渡�
 	}
 }
 
-func TestTicket_AC3_NeedsHumanで受けた指示は次のresumeに渡す(t *testing.T) {
+func TestTicket_AC4_Queuedでnot_plannedならdequeueしてDroppedにし実装対象外にする(t *testing.T) {
 	fakes := newFakes()
-	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
-	fakes.agent.failures = 2
 	env := newEnvironment(t, testSettings(), fakes)
-	signalStarted(env, "54")
 	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(factoryworkflow.SignalInstruct, "use the v2 API")
+		env.SignalWorkflow(factoryworkflow.SignalNotPlanned, nil)
 	}, time.Hour)
-	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(factoryworkflow.SignalRetry, nil)
-	}, 2*time.Hour)
 
-	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("54"))
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("60"))
 
 	requireCompleted(t, env)
-	if len(fakes.agent.resumes) == 0 {
-		t.Fatal("the agent was not resumed after retry")
+	if ticketStatus(t, env) != ticket.StatusDropped || !slices.Equal(fakes.engine.dropped, []string{"60"}) {
+		t.Fatalf("status = %s, dropped = %v; want Dropped and issue 60 dequeued", ticketStatus(t, env), fakes.engine.dropped)
 	}
-	if last := fakes.agent.resumes[len(fakes.agent.resumes)-1]; !slices.Equal(last.Instructions, []string{"use the v2 API"}) {
-		t.Fatalf("resume after retry = %+v, want the instruction", last)
+	if want := []string{"キュー済み", "実装対象外"}; !slices.Equal(fakes.board.columns("60"), want) {
+		t.Fatalf("board moves = %v, want %v", fakes.board.columns("60"), want)
 	}
-	if ticketStatus(t, env) != ticket.StatusDone {
-		t.Fatalf("status = %s, want Done", ticketStatus(t, env))
+}
+
+func TestTicket_AC4_Implementingでnot_plannedなら動いているagentを止めてabandonし実装対象外にする(t *testing.T) {
+	fakes := newFakes()
+	openPullRequest(fakes)
+	env := newEnvironment(t, testSettings(), fakes)
+	signalStarted(env, "61")
+	var canceled []string
+	env.SetOnActivityCanceledListener(func(info *temporalactivity.Info) {
+		canceled = append(canceled, info.ActivityType.Name)
+	})
+	fakes.agent.onImplement = func(ctx context.Context) error {
+		env.SignalWorkflow(factoryworkflow.SignalNotPlanned, nil)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("61"))
+
+	requireCompleted(t, env)
+	if !slices.Contains(canceled, "Implement") {
+		t.Fatalf("canceled activities = %v, want the running Implement agent canceled", canceled)
+	}
+	if len(fakes.agent.resumes) != 0 {
+		t.Fatalf("resume calls = %d, want the agent not resumed", len(fakes.agent.resumes))
+	}
+	if ticketStatus(t, env) != ticket.StatusAbandoned || !slices.Equal(fakes.engine.abandoned, []string{"61"}) {
+		t.Fatalf("status = %s, abandoned = %v; want Abandoned and issue 61 abandoned", ticketStatus(t, env), fakes.engine.abandoned)
+	}
+	if want := []string{"キュー済み", "実装中", "実装対象外"}; !slices.Equal(fakes.board.columns("61"), want) {
+		t.Fatalf("board moves = %v, want %v", fakes.board.columns("61"), want)
+	}
+}
+
+func TestTicket_AC4_InReviewでnot_plannedならabandonし実装対象外にする(t *testing.T) {
+	fakes := newFakes()
+	openPullRequest(fakes)
+	fakes.tickets.reports = []port.PullRequestReport{{State: "OPEN"}}
+	env := newEnvironment(t, testSettings(), fakes)
+	signalStarted(env, "62")
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(factoryworkflow.SignalNotPlanned, nil)
+	}, 2*time.Minute)
+
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("62"))
+
+	requireCompleted(t, env)
+	if ticketStatus(t, env) != ticket.StatusAbandoned || !slices.Equal(fakes.engine.abandoned, []string{"62"}) {
+		t.Fatalf("status = %s, abandoned = %v; want Abandoned and issue 62 abandoned", ticketStatus(t, env), fakes.engine.abandoned)
+	}
+	if want := []string{"キュー済み", "実装中", "PRレビュー中", "実装対象外"}; !slices.Equal(fakes.board.columns("62"), want) {
+		t.Fatalf("board moves = %v, want %v", fakes.board.columns("62"), want)
+	}
+	if want := []string{"dispatch ticket.finished"}; !slices.Equal(fakes.events.targets(), want) {
+		t.Fatalf("deliveries = %v, want %v", fakes.events.targets(), want)
+	}
+}
+
+func TestTicket_AC4_Implementingでnot_plannedのabandonが依存で拒否されたらagentを再開せず実装中の列で要対応にする(t *testing.T) {
+	fakes := newFakes()
+	openPullRequest(fakes)
+	fakes.engine.abandonResult = []ticket.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
+	env := newEnvironment(t, testSettings(), fakes)
+	signalStarted(env, "63")
+	fakes.agent.onImplement = func(ctx context.Context) error {
+		env.SignalWorkflow(factoryworkflow.SignalNotPlanned, nil)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	env.RegisterDelayedCallback(func() {
+		fakes.board.removeLabels("63")
+	}, 5*time.Hour)
+
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("63"))
+
+	requireCompleted(t, env)
+	if want := []failureReport{{issue: "63", stage: "実装中", message: "issues 40 modify the files it creates"}}; !slices.Equal(fakes.board.reported(), want) {
+		t.Fatalf("failures = %+v, want %+v", fakes.board.reported(), want)
+	}
+	if len(fakes.agent.implements) != 1 || len(fakes.agent.resumes) != 0 {
+		t.Fatalf("implement calls = %d, resume calls = %d; want the agent not restarted", len(fakes.agent.implements), len(fakes.agent.resumes))
+	}
+	if ticketStatus(t, env) != ticket.StatusAbandoned || len(fakes.engine.abandoned) != 2 {
+		t.Fatalf("status = %s, abandon calls = %v; want Abandoned after the label was removed", ticketStatus(t, env), fakes.engine.abandoned)
 	}
 }

@@ -8,7 +8,6 @@ const (
 	StatusQueued       TicketStatus = "Queued"
 	StatusImplementing TicketStatus = "Implementing"
 	StatusInReview     TicketStatus = "InReview"
-	StatusNeedsHuman   TicketStatus = "NeedsHuman"
 	StatusDone         TicketStatus = "Done"
 	StatusAbandoned    TicketStatus = "Abandoned"
 	StatusDropped      TicketStatus = "Dropped"
@@ -16,7 +15,7 @@ const (
 
 func NewTicketStatus(value string) (TicketStatus, error) {
 	switch status := TicketStatus(value); status {
-	case StatusQueued, StatusImplementing, StatusInReview, StatusNeedsHuman, StatusDone, StatusAbandoned, StatusDropped:
+	case StatusQueued, StatusImplementing, StatusInReview, StatusDone, StatusAbandoned, StatusDropped:
 		return status, nil
 	default:
 		return "", fmt.Errorf("unknown ticket status %q", value)
