@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -107,6 +108,9 @@ func TestListTicketViews_AC1_開始済みのチケットにCellを付け塞ぐis
 	}
 	if got, want := ticketViewSummaries(views), []string{"40::40", "41:40"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("summaries = %v, want %v", got, want)
+	}
+	if views[0].Cell.Directory != filepath.Join(".paracell", "cells", "40") {
+		t.Fatalf("cell directory = %q", views[0].Cell.Directory)
 	}
 	if views[0].Cell.Label != "title of 40" || views[0].Cell.Template != "feat" || !views[0].IsStarted() || views[1].IsStarted() {
 		t.Fatalf("views = %#v, cell = %#v", views, views[0].Cell)

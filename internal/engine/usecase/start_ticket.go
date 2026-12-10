@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/hgsg11/paracell/internal/engine/domain"
+	"github.com/hgsg11/paracell/internal/engine/domain/plan"
 	"github.com/hgsg11/paracell/internal/engine/domain/queue"
 	"github.com/hgsg11/paracell/internal/engine/domain/service"
 	"github.com/hgsg11/paracell/internal/engine/domain/ticket"
@@ -65,5 +66,5 @@ func rejectWaitingTicket(set CellSet, waiting ticket.DevelopmentTicket) error {
 	if err != nil {
 		return err
 	}
-	return fmt.Errorf("issue %s cannot start yet: it waits for issues %s", waiting.Issue, strings.Join(issues, ", "))
+	return fmt.Errorf("issue %s cannot start yet: it waits for issues %s: %w", waiting.Issue, strings.Join(issues, ", "), plan.ErrBlocked)
 }

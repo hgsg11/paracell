@@ -95,7 +95,7 @@ paracell queue 201 --title "CLI の出力を直す" --template self
 paracell queue 202 --title "queue コマンドを足す" --template self
 # => waiting 202 for 201
 paracell start 201              # 201 の Cell を作る
-paracell start 202              # => error: issue 202 cannot start yet: it waits for issues 201
+paracell start 202              # => error: issue 202 cannot start yet: it waits for issues 201: earlier plans change the same files
 paracell planned internal/      # 登録されているチケットの Plan が宣言しているパスを引く
 paracell done 201               # 201 の Cell を片付け、チケットを消し、Plan を外す
 paracell start 202              # 202 を開始する
@@ -123,7 +123,7 @@ paracell start 202              # 202 を開始する
 `paracell start <issue> [--headless]` は、キューのチケットを開始する（fork する）唯一のコマンドです。どのチケットをいつ始めるかは呼ぶ側が決めます。
 
 1. 前にぶつかる Plan が残っていなければ、Queue entry の設定で Cell を作り、`started <issue>` を出す
-2. 残っていれば開始せず、待っている相手の issue を示してエラーにする（`issue <issue> cannot start yet: it waits for issues <issue>, ...`）
+2. 残っていれば開始せず、待っている相手の issue を示してエラーにする（`issue <issue> cannot start yet: it waits for issues <issue>, ...: earlier plans change the same files`）
 
 - 開始済み（Cell がある）のチケットには何もせず `already started <issue>` を出して成功する。リトライしても安全です
 - キューにないチケットはエラーになります
@@ -405,6 +405,7 @@ paracell ready
 paracell done <issue>
 paracell abandon <issue>
 paracell exit
+paracell factory [--address <host:port>] [--namespace <namespace>] [--task-queue <task-queue>]
 paracell version
 paracell --version
 ```
@@ -422,8 +423,93 @@ paracell --version
 - `clean`: cell の worktree / Cell のディレクトリ（コピーしたファイルを含む）/ container / session を片付ける。チケットの有無にかかわらず片付ける。チケットと Plan は残す（チケットも終えるときは `done` を使う）
 - `pending` / `ready`: `PARACELL_CELL` の status を変える
 - `exit`: tmux client を detach し、`paracell` を実行した元のシェルとディレクトリに戻る
+- `factory`: ソフトウェアファクトリーの Temporal worker を起動する（[ソフトウェアファクトリー](#ソフトウェアファクトリー)）。Ctrl-C か SIGTERM で止まる
 
 チケットのタイトルは表示専用で、cell の指定には CommanderCell ID、CellGroup ID、Issue、Name を使います。
+
+## ソフトウェアファクトリー
+
+`paracell factory` は、issue の取得からキュー登録、開始、実装、レビュー対応、完了までを Temporal で回す worker を起動します。Temporal サーバーは別に起動しておきます。
+
+| workflow | ID | 起動 | すること |
+| --- | --- | --- | --- |
+| enqueue | Schedule `paracell-enqueue` | 5 分ごと（前の回が動いていれば飛ばす） | 選択条件に合い、engine に未登録で `failedLabel` の付いていない issue を古い順に、headless の `claude -p` が paracell-queue スキルでキューに登録する。登録できたら `ticket.enqueued` を発行し、できなければ issue にコメントして `failedLabel` を付ける |
+| dispatch | `dispatch` | `ticket.enqueued`・`ticket.finished` と、Schedule `paracell-dispatch`（1 時間ごと） | 待っているチケットを `maxImplementing` まで `paracell start --headless` と同じく開始し、`ticket.started` を発行する |
+| ticket | `ticket-<issue>` | `ticket.enqueued` / `ticket.started` | Cell の worktree で `claude -p` に実装から PR 作成までを任せ、`reviewPollInterval` ごとに PR を見て新しいコメントとレビューに `--resume` で対応させる。merged なら `paracell done`、closed なら `paracell abandon` と同じく終える |
+
+チケットの状態（`Queued`・`Implementing`・`InReview`・`NeedsHuman`・`Done`・`Abandoned`・`Dropped`）は `ticket-<issue>` の query `status` と Search Attribute `TicketStatus` で読めます。
+
+```sh
+temporal workflow query --workflow-id ticket-212 --name status
+temporal workflow list --query 'TicketStatus = "NeedsHuman"'
+```
+
+### 起動する
+
+1. Temporal サーバーを起動する。
+
+   ```sh
+   temporal server start-dev
+   ```
+
+2. `paracell.yaml` の隣に `paracell-factory.yaml` を置く。engine はこのファイルを読みません。
+
+   ```yaml
+   tickets:
+     provider: github              # github のみ
+     repository: hgsg11/paracell   # 必須
+     select:
+       authors: [hgsg11]           # 省略時はすべての作者
+       createdSince: "2026-12-01"  # 省略時は日付で絞らない
+       labels: [ready]             # すべてを持つ issue だけ
+     failedLabel: factory-failed   # 必須。キュー登録に失敗した issue に付ける。付いている issue は選ばない
+   dispatch:
+     maxImplementing: 3            # 同時に開始しておくチケットの上限。省略時 3
+   implement:
+     model: opus                   # claude -p の --model。省略時は claude の既定
+     reviewPollInterval: 3m        # PR を見る間隔。省略時 3m
+   ```
+
+3. project root で worker を起動する。`gh` と Claude Code にはログインしておきます。秘密情報は設定ファイルに書きません。
+
+   ```sh
+   paracell factory
+   ```
+
+   接続先はフラグ、環境変数、既定値の順に決まります。
+
+   | フラグ | 環境変数 | 既定値 |
+   | --- | --- | --- |
+   | `--address` | `TEMPORAL_ADDRESS` | `localhost:7233` |
+   | `--namespace` | `TEMPORAL_NAMESPACE` | `default` |
+   | `--task-queue` | `PARACELL_FACTORY_TASK_QUEUE` | `paracell-factory` |
+
+   起動すると Search Attribute `TicketStatus` がなければ namespace に足し、Schedule `paracell-enqueue` と `paracell-dispatch` がなければ作ります。
+
+### 人が手を入れる
+
+- 実装中のチケットに指示を送ると、動いている agent を止め、指示を足して同じセッションで再開します。
+
+  ```sh
+  temporal workflow signal --workflow-id ticket-212 --name ticket.instruct --input '"既存のヘルパーを使って"'
+  ```
+
+- agent が 2 回続けて失敗したとき、PR を作らずに終わったとき、後ろの Plan が依存していて abandon できないときは、`NeedsHuman` にして issue にコメントし、人の signal を待ちます。`ticket.retry` で実装からやり直し、`ticket.abandon` で中止します。開始前（`Queued`）の `ticket.abandon` はチケットを `paracell dequeue` と同じく取り消します。
+
+  ```sh
+  temporal workflow signal --workflow-id ticket-212 --name ticket.retry
+  temporal workflow signal --workflow-id ticket-212 --name ticket.abandon
+  ```
+
+- agent が GitHub に書くコメントは先頭に `<!-- paracell-factory -->` を付け、レビュー対応の対象から外します。
+
+### `run.sh` と launchd から移る
+
+1. launchd のジョブを止めて外す（`launchctl bootout gui/$(id -u)/<label>`、`~/Library/LaunchAgents/<label>.plist` を消す）。
+2. `run.sh` が選んでいた issue の条件（リポジトリ、ラベル、作者）と失敗時に付けていたラベルを、`paracell-factory.yaml` の `tickets` に移す。
+3. `run.sh` が付けていたキュー登録済みや失敗のラベルは、factory では engine の登録と `failedLabel` で見分けるので、`failedLabel` 以外は外してよい。
+4. Temporal サーバーを起動し、`paracell factory` を起動する。常駐させるときは、launchd のジョブの `ProgramArguments` を `paracell factory` に置き換え、`WorkingDirectory` を project root にする。
+5. `run.sh` を消す。
 
 ## 設定メモ
 

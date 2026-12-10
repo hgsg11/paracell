@@ -76,7 +76,7 @@ func (a SQLiteCellAdapter) ListCellViews(ctx context.Context) ([]query.CellView,
 func newCellView(row cellViewRow, tickets map[string]storedTicket) query.CellView {
 	name := cell.NewCellName(row.Issue)
 	view := query.CellView{
-		Name: name, Label: name, Template: row.Template,
+		Name: name, Directory: cell.NewCellDirectory(name), Label: name, Template: row.Template,
 		Status:         row.Status,
 		CreationStatus: row.CreationStatus,
 	}

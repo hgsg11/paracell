@@ -6,6 +6,7 @@ import "context"
 
 type CellView struct {
 	Name           string
+	Directory      string
 	Label          string
 	Template       string
 	Status         string
