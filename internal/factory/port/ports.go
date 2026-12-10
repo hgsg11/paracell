@@ -15,10 +15,14 @@ type EnginePort interface {
 	DropTicket(ctx context.Context, issue string) error
 }
 
+type TicketBoardPort interface {
+	BoardIssues(ctx context.Context) (ticket.Issues, error)
+	IssueLabels(ctx context.Context, issue string) (ticket.Labels, error)
+	MoveCard(ctx context.Context, issue string, column string) error
+	ReportFailure(ctx context.Context, issue string, stage string, message string) error
+}
+
 type TicketSourcePort interface {
-	SelectedIssues(ctx context.Context) (ticket.Issues, error)
-	ReportQueueRejected(ctx context.Context, issue string, agentError string) error
-	RequestHumanHelp(ctx context.Context, issue string, reason string) error
 	FindPullRequest(ctx context.Context, workdir string) (PullRequestLookup, error)
 	PullRequestReport(ctx context.Context, number int) (PullRequestReport, error)
 }
@@ -34,7 +38,7 @@ type PullRequestReport struct {
 }
 
 type AgentPort interface {
-	QueueTicket(ctx context.Context, issue string) error
+	QueueTicket(ctx context.Context, issue string) (ticket.QueueReport, error)
 	Implement(ctx context.Context, request ImplementRequest) error
 	Resume(ctx context.Context, request ResumeRequest) error
 }
@@ -44,6 +48,7 @@ type ImplementRequest struct {
 	Issue     string
 	Model     string
 	SessionID string
+	Attempt   int32
 }
 
 type ResumeRequest struct {

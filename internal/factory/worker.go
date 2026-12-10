@@ -34,6 +34,7 @@ type Options struct {
 
 type Ports struct {
 	Engine  port.EnginePort
+	Board   port.TicketBoardPort
 	Tickets port.TicketSourcePort
 	Agent   port.AgentPort
 }
@@ -50,6 +51,7 @@ func NewWorker(ctx context.Context, c client.Client, options Options, ports Port
 	w.RegisterWorkflowWithOptions(flows.Ticket, workflow.RegisterOptions{Name: factoryworkflow.TicketWorkflowName})
 	w.RegisterActivity(&activity.Activities{
 		Engine:            ports.Engine,
+		Board:             ports.Board,
 		Tickets:           ports.Tickets,
 		Agent:             ports.Agent,
 		Events:            temporaladapter.EventAdapter{Client: c, TaskQueue: options.TaskQueue},
