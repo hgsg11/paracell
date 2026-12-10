@@ -34,6 +34,9 @@ func TestQueueTicket_AC3_プロジェクトルートでPARACELL_CELLを外して
 	if cmd.Dir != "/project" || cmd.Name != "claude" || cmd.Args[0] != "-p" || !strings.Contains(cmd.Args[1], "paracell-queue") || !slices.Equal(cmd.UnsetEnv, []string{"PARACELL_CELL"}) {
 		t.Fatalf("command = %+v", cmd)
 	}
+	if cmd.Args[2] != "--allowedTools" || !strings.Contains(cmd.Args[3], "Write(//project/.paracell/plans/**)") || !strings.Contains(cmd.Args[3], "Bash(paracell queue:*)") || !strings.Contains(cmd.Args[3], "Bash(gh issue view:*)") {
+		t.Fatalf("allowed tools = %v", cmd.Args[2:])
+	}
 }
 
 func TestImplement_AC3_セッションIDとモデルを渡してworktreeで動かす(t *testing.T) {

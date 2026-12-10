@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/hgsg11/paracell/internal/factory/adapter/command"
@@ -23,10 +24,21 @@ var _ port.AgentPort = ClaudeAdapter{}
 
 func (a ClaudeAdapter) QueueTicket(ctx context.Context, issue string) error {
 	prompt := fmt.Sprintf("Queue the approved development ticket %s with the paracell-queue skill.", issue)
-	if _, err := a.Runner.Output(ctx, command.Command{Dir: a.Root, Name: "claude", Args: []string{"-p", prompt}, UnsetEnv: []string{"PARACELL_CELL"}}); err != nil {
+	if _, err := a.Runner.Output(ctx, command.Command{Dir: a.Root, Name: "claude", Args: []string{"-p", prompt, "--allowedTools", queueAllowedTools(a.Root)}, UnsetEnv: []string{"PARACELL_CELL"}}); err != nil {
 		return fmt.Errorf("queue agent for issue %s: %w", issue, err)
 	}
 	return nil
+}
+
+func queueAllowedTools(root string) string {
+	plans := "/" + filepath.Join(root, ".paracell", "plans") + "/**"
+	return strings.Join([]string{
+		"Skill", "Read", "Grep", "Glob",
+		"Write(" + plans + ")", "Edit(" + plans + ")",
+		"Bash(printenv PARACELL_CELL)", "Bash(printenv PARACELL_ROOT)",
+		"Bash(gh issue view:*)", "Bash(gh issue comment:*)",
+		"Bash(paracell planned:*)", "Bash(paracell queue:*)", "Bash(paracell ls:*)",
+	}, " ")
 }
 
 func (a ClaudeAdapter) Implement(ctx context.Context, request port.ImplementRequest) error {
