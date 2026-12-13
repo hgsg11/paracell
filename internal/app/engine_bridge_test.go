@@ -13,7 +13,7 @@ import (
 	"github.com/hgsg11/paracell/internal/engine/domain/plan"
 	"github.com/hgsg11/paracell/internal/engine/query"
 	"github.com/hgsg11/paracell/internal/engine/usecase"
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 )
 
 type stubTicketViews struct {
@@ -66,11 +66,12 @@ func (s *stubDequeuer) Execute(_ context.Context, input usecase.DequeueCellInput
 	return s.err
 }
 
-func TestEngineBridge_AC4_QueuedTicketsはチケットのあるViewだけを開始済みかどうかと共に返す(t *testing.T) {
+func TestEngineBridge_AC4_QueuedTicketsはチケットのあるViewを待ちと開始済みに分けて返す(t *testing.T) {
 	bridge := EngineBridge{Tickets: stubTicketViews{views: []query.TicketView{
 		{Issue: "1", Cell: &query.CellView{Name: "1"}},
 		{Issue: "2", BlockedBy: []string{"1"}},
 		{Cell: &query.CellView{Name: "loose"}},
+		{Issue: "3"},
 	}}}
 
 	got, err := bridge.QueuedTickets(context.Background())
@@ -78,8 +79,8 @@ func TestEngineBridge_AC4_QueuedTicketsはチケットのあるViewだけを開�
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (ticket.RegisteredTickets{{Issue: "1", Started: true}, {Issue: "2"}}); !slices.Equal(got, want) {
-		t.Fatalf("QueuedTickets = %+v, want %+v", got, want)
+	if !slices.Equal(got.Started, []string{"1"}) || !slices.Equal(got.Waiting, []string{"2", "3"}) {
+		t.Fatalf("QueuedTickets = %+v, want started [1] and waiting [2 3]", got)
 	}
 }
 
@@ -87,11 +88,11 @@ func TestEngineBridge_AC4_StartTicketはengineの結果をStartResultに詰め�
 	cases := map[string]struct {
 		output usecase.StartTicketOutput
 		err    error
-		want   ticket.StartResult
+		want   port.StartResult
 	}{
-		"開始した": {output: usecase.StartTicketOutput{Started: true}, want: ticket.StartResultStarted},
-		"開始済み": {output: usecase.StartTicketOutput{}, want: ticket.StartResultAlreadyStarted},
-		"待ち":   {err: fmt.Errorf("issue 2 cannot start yet: it waits for issues 1: %w", plan.ErrBlocked), want: ticket.StartResultWaiting},
+		"開始した": {output: usecase.StartTicketOutput{Started: true}, want: port.StartResultStarted},
+		"開始済み": {output: usecase.StartTicketOutput{}, want: port.StartResultAlreadyStarted},
+		"待ち":   {err: fmt.Errorf("issue 2 cannot start yet: it waits for issues 1: %w", plan.ErrBlocked), want: port.StartResultWaiting},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -143,7 +144,7 @@ func TestEngineBridge_AC4_AbandonTicketは依存による拒否をAbandonResult�
 
 	got, err := bridge.AbandonTicket(context.Background(), "1")
 
-	if err != nil || !got.IsRejected() || got.RejectedReason != rejected.Error() {
+	if err != nil || got.RejectedReason != rejected.Error() {
 		t.Fatalf("AbandonTicket = %+v, %v; want a rejection with the engine message", got, err)
 	}
 }
@@ -154,7 +155,7 @@ func TestEngineBridge_AC4_AbandonTicketは成功とほかのエラーを区別�
 
 	got, err := bridge.AbandonTicket(context.Background(), "1")
 
-	if err != nil || got.IsRejected() || !slices.Equal(abandoner.issues, []string{"1"}) {
+	if err != nil || got.RejectedReason != "" || !slices.Equal(abandoner.issues, []string{"1"}) {
 		t.Fatalf("AbandonTicket = %+v, %v, calls %v", got, err, abandoner.issues)
 	}
 	failure := errors.New("state is locked")

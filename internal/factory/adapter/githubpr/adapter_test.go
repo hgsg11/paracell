@@ -1,4 +1,4 @@
-package github
+package githubpr
 
 import (
 	"context"
@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/factory/adapter/command"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 )
 
 type fakeRunner struct {
 	outputs  []string
 	err      error
-	callErrs map[int]error
 	commands []command.Command
 }
 
@@ -22,15 +22,12 @@ func (r *fakeRunner) Output(_ context.Context, cmd command.Command) (string, err
 	if r.err != nil {
 		return "", r.err
 	}
-	if err := r.callErrs[len(r.commands)]; err != nil {
-		return "", err
-	}
 	output := r.outputs[0]
 	r.outputs = r.outputs[1:]
 	return output, nil
 }
 
-func TestFindPullRequest_AC3_PRがあれば番号を返す(t *testing.T) {
+func TestFindPullRequest_AC1_PRがあれば番号を返す(t *testing.T) {
 	runner := &fakeRunner{outputs: []string{`{"number":42}`}}
 	adapter := Adapter{Runner: runner, Repository: "o/r"}
 
@@ -41,7 +38,7 @@ func TestFindPullRequest_AC3_PRがあれば番号を返す(t *testing.T) {
 	}
 }
 
-func TestFindPullRequest_AC3_ほかのエラーは見つからないとせずに返す(t *testing.T) {
+func TestFindPullRequest_AC1_ほかのエラーは見つからないとせずに返す(t *testing.T) {
 	failure := errors.New("gh pr view: exit status 1: could not resolve host")
 	adapter := Adapter{Runner: &fakeRunner{err: failure}, Repository: "o/r"}
 
@@ -52,7 +49,7 @@ func TestFindPullRequest_AC3_ほかのエラーは見つからないとせずに
 	}
 }
 
-func TestFindPullRequest_AC3_PRがなければ見つからないと返す(t *testing.T) {
+func TestFindPullRequest_AC1_PRがなければ見つからないと返す(t *testing.T) {
 	runner := &fakeRunner{err: errors.New("gh pr view: exit status 1: no pull requests found for branch \"feat/7\"")}
 	adapter := Adapter{Runner: runner, Repository: "o/r"}
 
@@ -66,13 +63,13 @@ func TestFindPullRequest_AC3_PRがなければ見つからないと返す(t *tes
 	}
 }
 
-func TestPullRequestState_AC6_gh_pr_viewで状態だけを読んで返す(t *testing.T) {
+func TestPullRequestState_AC1_gh_pr_viewで状態だけを読んで返す(t *testing.T) {
 	runner := &fakeRunner{outputs: []string{`{"state":"OPEN"}`}}
 	adapter := Adapter{Runner: runner, Repository: "o/r"}
 
 	state, err := adapter.PullRequestState(context.Background(), 9)
 
-	if err != nil || state != "OPEN" {
+	if err != nil || state != port.PullRequestOpen {
 		t.Fatalf("PullRequestState = %q, %v; want OPEN", state, err)
 	}
 	want := []string{"pr", "view", "9", "--repo", "o/r", "--json", "state"}
@@ -81,7 +78,7 @@ func TestPullRequestState_AC6_gh_pr_viewで状態だけを読んで返す(t *tes
 	}
 }
 
-func TestPullRequestState_AC6_ghの失敗をPR番号付きで返す(t *testing.T) {
+func TestPullRequestState_AC1_ghの失敗をPR番号付きで返す(t *testing.T) {
 	failure := errors.New("gh: not logged in")
 	adapter := Adapter{Runner: &fakeRunner{err: failure}, Repository: "o/r"}
 
@@ -92,7 +89,7 @@ func TestPullRequestState_AC6_ghの失敗をPR番号付きで返す(t *testing.T
 	}
 }
 
-func TestPullRequestState_AC6_不正なJSONはエラーにする(t *testing.T) {
+func TestPullRequestState_AC1_不正なJSONはエラーにする(t *testing.T) {
 	adapter := Adapter{Runner: &fakeRunner{outputs: []string{"not json"}}, Repository: "o/r"}
 
 	_, err := adapter.PullRequestState(context.Background(), 9)
@@ -102,7 +99,17 @@ func TestPullRequestState_AC6_不正なJSONはエラーにする(t *testing.T) {
 	}
 }
 
-func TestFindPullRequest_AC3_不正なJSONはエラーにする(t *testing.T) {
+func TestPullRequestState_AC2_未知の状態はPR番号付きのエラーにする(t *testing.T) {
+	adapter := Adapter{Runner: &fakeRunner{outputs: []string{`{"state":"DRAFT"}`}}, Repository: "o/r"}
+
+	_, err := adapter.PullRequestState(context.Background(), 9)
+
+	if err == nil || !strings.Contains(err.Error(), "DRAFT") || !strings.Contains(err.Error(), "9") {
+		t.Fatalf("error = %v, want the unknown state of PR 9", err)
+	}
+}
+
+func TestFindPullRequest_AC1_不正なJSONはエラーにする(t *testing.T) {
 	adapter := Adapter{Runner: &fakeRunner{outputs: []string{"not json"}}, Repository: "o/r"}
 
 	lookup, err := adapter.FindPullRequest(context.Background(), "/cells/7")

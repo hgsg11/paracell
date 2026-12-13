@@ -8,10 +8,9 @@ import (
 
 	"github.com/hgsg11/paracell/internal/factory/activity"
 	temporaladapter "github.com/hgsg11/paracell/internal/factory/adapter/temporal"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 	factoryworkflow "github.com/hgsg11/paracell/internal/factory/workflow"
 	enumspb "go.temporal.io/api/enums/v1"
-	"go.temporal.io/api/operatorservice/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/worker"
@@ -27,22 +26,18 @@ const (
 )
 
 type Options struct {
-	Namespace string
 	TaskQueue string
 	Settings  factoryworkflow.Settings
 }
 
 type Ports struct {
-	Engine  port.EnginePort
-	Board   port.TicketBoardPort
-	Tickets port.TicketSourcePort
-	Agent   port.AgentPort
+	Paracell      port.ParacellPort
+	TicketTracker port.TicketTrackerPort
+	CodeReview    port.CodeReviewPort
+	Agent         port.AgentPort
 }
 
 func NewWorker(ctx context.Context, c client.Client, options Options, ports Ports) (worker.Worker, error) {
-	if err := ensureTicketStatusAttribute(ctx, c.OperatorService(), options.Namespace); err != nil {
-		return nil, err
-	}
 	w := worker.New(c, options.TaskQueue, worker.Options{})
 	flows := factoryworkflow.Workflows{Settings: options.Settings}
 	w.RegisterWorkflowWithOptions(flows.Enqueue, workflow.RegisterOptions{Name: factoryworkflow.EnqueueWorkflowName})
@@ -50,9 +45,9 @@ func NewWorker(ctx context.Context, c client.Client, options Options, ports Port
 	w.RegisterWorkflowWithOptions(flows.DispatchTick, workflow.RegisterOptions{Name: factoryworkflow.DispatchTickWorkflowName})
 	w.RegisterWorkflowWithOptions(flows.Ticket, workflow.RegisterOptions{Name: factoryworkflow.TicketWorkflowName})
 	w.RegisterActivity(&activity.Activities{
-		Engine:            ports.Engine,
-		Board:             ports.Board,
-		Tickets:           ports.Tickets,
+		Paracell:          ports.Paracell,
+		TicketTracker:     ports.TicketTracker,
+		CodeReview:        ports.CodeReview,
 		Agent:             ports.Agent,
 		Events:            temporaladapter.EventAdapter{Client: c, TaskQueue: options.TaskQueue},
 		HeartbeatInterval: heartbeatInterval,
@@ -61,23 +56,6 @@ func NewWorker(ctx context.Context, c client.Client, options Options, ports Port
 		return nil, err
 	}
 	return w, nil
-}
-
-func ensureTicketStatusAttribute(ctx context.Context, operator operatorservice.OperatorServiceClient, namespace string) error {
-	listed, err := operator.ListSearchAttributes(ctx, &operatorservice.ListSearchAttributesRequest{Namespace: namespace})
-	if err != nil {
-		return fmt.Errorf("list search attributes of namespace %s: %w", namespace, err)
-	}
-	if _, ok := listed.GetCustomAttributes()[factoryworkflow.TicketStatusAttribute]; ok {
-		return nil
-	}
-	if _, err := operator.AddSearchAttributes(ctx, &operatorservice.AddSearchAttributesRequest{
-		Namespace:        namespace,
-		SearchAttributes: map[string]enumspb.IndexedValueType{factoryworkflow.TicketStatusAttribute: enumspb.INDEXED_VALUE_TYPE_KEYWORD},
-	}); err != nil {
-		return fmt.Errorf("add search attribute %s to namespace %s: %w", factoryworkflow.TicketStatusAttribute, namespace, err)
-	}
-	return nil
 }
 
 func scheduleOptions(taskQueue string) []client.ScheduleOptions {

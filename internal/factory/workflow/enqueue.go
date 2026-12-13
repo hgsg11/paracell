@@ -3,39 +3,52 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"slices"
 
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 	"go.temporal.io/sdk/workflow"
 )
 
 func (w Workflows) Enqueue(ctx workflow.Context) error {
-	var issues ticket.Issues
-	if err := workflow.ExecuteActivity(portContext(ctx), activities.BoardIssues).Get(ctx, &issues); err != nil {
+	var queued port.QueuedTickets
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.QueuedTickets).Get(ctx, &queued); err != nil {
 		return err
 	}
-	var registered ticket.RegisteredTickets
-	if err := workflow.ExecuteActivity(portContext(ctx), activities.QueuedTickets).Get(ctx, &registered); err != nil {
+	registered := slices.Concat(queued.Waiting, queued.Started)
+	var notPlannedCards []string
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.NotPlannedCards, registered).Get(ctx, &notPlannedCards); err != nil {
 		return err
 	}
-	columns := w.Settings.Columns
+	var notPlannedTickets []string
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.NotPlannedTickets, registered).Get(ctx, &notPlannedTickets); err != nil {
+		return err
+	}
+	var withdrawnTickets []string
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.WithdrawnTickets, queued.Waiting).Get(ctx, &withdrawnTickets); err != nil {
+		return err
+	}
+	var readyTickets []string
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.ReadyTickets, registered).Get(ctx, &readyTickets); err != nil {
+		return err
+	}
 	var failures []error
-	for _, issue := range issues.NotPlannedCards(registered, columns) {
-		if err := workflow.ExecuteActivity(portContext(ctx), activities.MoveCard, issue, columns.NotPlanned()).Get(ctx, nil); err != nil {
-			failures = append(failures, fmt.Errorf("show issue %s as %s on the board: %w", issue, columns.NotPlanned(), err))
+	for _, issue := range notPlannedCards {
+		if err := workflow.ExecuteActivity(portContext(ctx), activities.MarkNotPlanned, issue).Get(ctx, nil); err != nil {
+			failures = append(failures, fmt.Errorf("mark issue %s as not planned on the board: %w", issue, err))
 		}
 	}
-	for _, issue := range issues.NotPlannedTickets(registered, w.Settings.FailureLabel) {
+	for _, issue := range notPlannedTickets {
 		if err := signalRunningTicket(ctx, SignalNotPlanned, issue); err != nil {
 			failures = append(failures, err)
 		}
 	}
-	for _, issue := range issues.WithdrawnTickets(registered, columns) {
+	for _, issue := range withdrawnTickets {
 		if err := signalRunningTicket(ctx, SignalWithdraw, issue); err != nil {
 			failures = append(failures, err)
 		}
 	}
-	for _, issue := range issues.QueueCandidates(registered, columns.Ready(), w.Settings.FailureLabel) {
-		if err := w.enqueueIssue(ctx, issue.Number); err != nil {
+	for _, issue := range readyTickets {
+		if err := w.enqueueIssue(ctx, issue); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -43,22 +56,23 @@ func (w Workflows) Enqueue(ctx workflow.Context) error {
 }
 
 func (w Workflows) enqueueIssue(ctx workflow.Context, issue string) error {
-	var report ticket.QueueReport
+	var report port.QueueReport
 	if err := workflow.ExecuteActivity(agentContext(ctx), activities.QueueTicket, issue).Get(ctx, &report); err != nil {
 		return fmt.Errorf("queue issue %s: %w", issue, err)
 	}
-	var registered ticket.RegisteredTickets
-	if err := workflow.ExecuteActivity(portContext(ctx), activities.QueuedTickets).Get(ctx, &registered); err != nil {
+	var queued port.QueuedTickets
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.QueuedTickets).Get(ctx, &queued); err != nil {
 		return err
 	}
-	if registered.Contains(issue) {
+	if slices.Contains(queued.Waiting, issue) || slices.Contains(queued.Started, issue) {
 		return publish(ctx, EventTicketEnqueued, issue)
 	}
-	if report.IsDeferred() {
+	switch report.Result {
+	case port.QueueResultDeferred:
 		return nil
+	case port.QueueResultRejected:
+		return workflow.ExecuteActivity(portContext(ctx), activities.ReportFailure, issue, report.Message).Get(ctx, nil)
+	default:
+		return fmt.Errorf("queue issue %s: the agent reported queued but the engine has no ticket", issue)
 	}
-	if report.IsRejected() {
-		return workflow.ExecuteActivity(portContext(ctx), activities.ReportFailure, issue, w.Settings.Columns.Ready(), report.Message).Get(ctx, nil)
-	}
-	return fmt.Errorf("queue issue %s: the agent reported queued but the engine has no ticket", issue)
 }

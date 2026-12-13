@@ -17,8 +17,6 @@ const (
 	SignalInstruct         = "ticket.instruct"
 	SignalWithdraw         = "ticket.withdraw"
 	SignalNotPlanned       = "ticket.not-planned"
-	QueryTicketStatus      = "status"
-	TicketStatusAttribute  = "TicketStatus"
 	ticketWorkflowIDPrefix = "ticket-"
 )
 

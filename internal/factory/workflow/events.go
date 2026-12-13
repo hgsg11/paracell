@@ -1,31 +1,30 @@
 package workflow
 
 import (
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/workflow/event"
 	"go.temporal.io/sdk/workflow"
 )
 
-func deliveries(event port.Event) []port.Delivery {
-	ticketTarget := port.Delivery{WorkflowID: TicketWorkflowID(event.Issue), WorkflowType: TicketWorkflowName, Signal: event.Name, Event: event}
-	dispatchTarget := port.Delivery{WorkflowID: DispatchWorkflowID, WorkflowType: DispatchWorkflowName, Signal: event.Name, Event: event}
-	switch event.Name {
+func deliveries(published event.Event) []event.Delivery {
+	ticketTarget := event.Delivery{WorkflowID: TicketWorkflowID(published.Issue), WorkflowType: TicketWorkflowName, Signal: published.Name, Event: published}
+	dispatchTarget := event.Delivery{WorkflowID: DispatchWorkflowID, WorkflowType: DispatchWorkflowName, Signal: published.Name, Event: published}
+	switch published.Name {
 	case EventTicketEnqueued:
-		return []port.Delivery{ticketTarget, dispatchTarget}
+		return []event.Delivery{ticketTarget, dispatchTarget}
 	case EventTicketStarted:
-		return []port.Delivery{ticketTarget}
+		return []event.Delivery{ticketTarget}
 	case EventTicketFinished, EventDispatchRequested:
-		return []port.Delivery{dispatchTarget}
+		return []event.Delivery{dispatchTarget}
 	default:
 		return nil
 	}
 }
 
 func publish(ctx workflow.Context, name string, issue string) error {
-	return workflow.ExecuteActivity(portContext(ctx), activities.Publish, deliveries(port.Event{Name: name, Issue: issue})).Get(ctx, nil)
+	return workflow.ExecuteActivity(portContext(ctx), activities.Publish, deliveries(event.Event{Name: name, Issue: issue})).Get(ctx, nil)
 }
 
 func signalRunningTicket(ctx workflow.Context, name string, issue string) error {
-	event := port.Event{Name: name, Issue: issue}
-	delivery := port.Delivery{WorkflowID: TicketWorkflowID(issue), Signal: name, Event: event}
-	return workflow.ExecuteActivity(portContext(ctx), activities.Publish, []port.Delivery{delivery}).Get(ctx, nil)
+	delivery := event.Delivery{WorkflowID: TicketWorkflowID(issue), Signal: name, Event: event.Event{Name: name, Issue: issue}}
+	return workflow.ExecuteActivity(portContext(ctx), activities.Publish, []event.Delivery{delivery}).Get(ctx, nil)
 }

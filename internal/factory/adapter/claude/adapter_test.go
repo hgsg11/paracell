@@ -1,4 +1,4 @@
-package agent
+package claude
 
 import (
 	"context"
@@ -8,8 +8,7 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/factory/adapter/command"
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 )
 
 type recordingRunner struct {
@@ -23,10 +22,10 @@ func (r *recordingRunner) Output(_ context.Context, cmd command.Command) (string
 	return r.output, r.err
 }
 
-func TestQueueTicket_AC3_プロジェクトルートでPARACELL_CELLを外してclaudeを動かす(t *testing.T) {
+func TestQueueTicket_AC1_プロジェクトルートでPARACELL_CELLを外してclaudeを動かす(t *testing.T) {
 	runner := &recordingRunner{output: "queued 12\nRESULT: queued\n"}
 
-	_, err := ClaudeAdapter{Runner: runner, Root: "/project"}.QueueTicket(context.Background(), "12")
+	_, err := Adapter{Runner: runner, Root: "/project"}.QueueTicket(context.Background(), "12")
 
 	if err != nil {
 		t.Fatal(err)
@@ -40,10 +39,10 @@ func TestQueueTicket_AC3_プロジェクトルートでPARACELL_CELLを外して
 	}
 }
 
-func TestImplement_AC3_セッションIDとモデルを渡してworktreeで動かす(t *testing.T) {
+func TestImplement_AC1_セッションIDとモデルを渡してworktreeで動かす(t *testing.T) {
 	runner := &recordingRunner{}
 
-	err := ClaudeAdapter{Runner: runner}.Implement(context.Background(), port.ImplementRequest{Workdir: "/cells/12", Issue: "12", Model: "opus", SessionID: "s-1"})
+	err := Adapter{Runner: runner}.Implement(context.Background(), port.ImplementRequest{Workdir: "/cells/12", Issue: "12", Model: "opus", SessionID: "s-1"})
 
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +56,7 @@ func TestImplement_AC3_セッションIDとモデルを渡してworktreeで動�
 func TestImplement_AC1_activityのリトライでは同じセッションをresumeする(t *testing.T) {
 	runner := &recordingRunner{}
 
-	err := ClaudeAdapter{Runner: runner}.Implement(context.Background(), port.ImplementRequest{Workdir: "/cells/12", Issue: "12", SessionID: "s-1", Attempt: 2})
+	err := Adapter{Runner: runner}.Implement(context.Background(), port.ImplementRequest{Workdir: "/cells/12", Issue: "12", SessionID: "s-1", Attempt: 2})
 
 	if err != nil {
 		t.Fatal(err)
@@ -68,10 +67,10 @@ func TestImplement_AC1_activityのリトライでは同じセッションをresu
 	}
 }
 
-func TestResume_AC3_指示を足してresumeする(t *testing.T) {
+func TestResume_AC1_指示を足してresumeする(t *testing.T) {
 	runner := &recordingRunner{}
 
-	err := ClaudeAdapter{Runner: runner}.Resume(context.Background(), port.ResumeRequest{
+	err := Adapter{Runner: runner}.Resume(context.Background(), port.ResumeRequest{
 		Workdir: "/cells/12", Issue: "12", Model: "opus", SessionID: "s-1",
 		Instructions: []string{"use the helper"},
 	})
@@ -85,9 +84,9 @@ func TestResume_AC3_指示を足してresumeする(t *testing.T) {
 	}
 }
 
-func TestClaudeAdapter_AC7_ImplementとResumeのプロンプトにマーカーもフィードバックの節もない(t *testing.T) {
+func TestAdapter_AC1_ImplementとResumeのプロンプトにマーカーもフィードバックの節もない(t *testing.T) {
 	runner := &recordingRunner{}
-	adapter := ClaudeAdapter{Runner: runner}
+	adapter := Adapter{Runner: runner}
 
 	implementErr := adapter.Implement(context.Background(), port.ImplementRequest{Workdir: "/cells/12", Issue: "12", SessionID: "s-1"})
 	resumeErr := adapter.Resume(context.Background(), port.ResumeRequest{Workdir: "/cells/12", Issue: "12", SessionID: "s-1", Instructions: []string{"use the helper"}})
@@ -106,10 +105,10 @@ func TestClaudeAdapter_AC7_ImplementとResumeのプロンプトにマーカー�
 	}
 }
 
-func TestImplement_AC3_モデルが空ならmodelを付けない(t *testing.T) {
+func TestImplement_AC1_モデルが空ならmodelを付けない(t *testing.T) {
 	runner := &recordingRunner{}
 
-	err := ClaudeAdapter{Runner: runner}.Implement(context.Background(), port.ImplementRequest{Workdir: "/cells/12", Issue: "12", SessionID: "s-1"})
+	err := Adapter{Runner: runner}.Implement(context.Background(), port.ImplementRequest{Workdir: "/cells/12", Issue: "12", SessionID: "s-1"})
 
 	if err != nil {
 		t.Fatal(err)
@@ -119,9 +118,9 @@ func TestImplement_AC3_モデルが空ならmodelを付けない(t *testing.T) {
 	}
 }
 
-func TestClaudeAdapter_AC3_claudeの失敗をissue付きで返す(t *testing.T) {
+func TestAdapter_AC1_claudeの失敗をissue付きで返す(t *testing.T) {
 	failure := errors.New("claude exited with status 1")
-	adapter := ClaudeAdapter{Runner: &recordingRunner{err: failure}, Root: "/project"}
+	adapter := Adapter{Runner: &recordingRunner{err: failure}, Root: "/project"}
 	calls := map[string]func() error{
 		"QueueTicket": func() error {
 			_, err := adapter.QueueTicket(context.Background(), "12")
@@ -141,21 +140,21 @@ func TestClaudeAdapter_AC3_claudeの失敗をissue付きで返す(t *testing.T) 
 	}
 }
 
-func TestQueueTicket_AC2_最後のRESULT行を結果としそれより前を理由として返す(t *testing.T) {
+func TestQueueTicket_AC1_最後のRESULT行を結果としそれより前を理由として返す(t *testing.T) {
 	cases := map[string]struct {
 		output string
-		want   ticket.QueueReport
+		want   port.QueueReport
 	}{
-		"登録した":      {"queued 12\nRESULT: queued\n", ticket.QueueReport{Result: ticket.QueueResultQueued, Message: "queued 12"}},
-		"中身で拒否した":   {"no target names internal/x\nname the files to change\n\nRESULT: rejected\n\n", ticket.QueueReport{Result: ticket.QueueResultRejected, Message: "no target names internal/x\nname the files to change"}},
-		"前提を待つ":     {"needs ticket 40 queued first\nRESULT: deferred", ticket.QueueReport{Result: ticket.QueueResultDeferred, Message: "needs ticket 40 queued first"}},
-		"RESULT行だけ": {"RESULT: rejected", ticket.QueueReport{Result: ticket.QueueResultRejected}},
+		"登録した":      {"queued 12\nRESULT: queued\n", port.QueueReport{Result: port.QueueResultQueued, Message: "queued 12"}},
+		"中身で拒否した":   {"no target names internal/x\nname the files to change\n\nRESULT: rejected\n\n", port.QueueReport{Result: port.QueueResultRejected, Message: "no target names internal/x\nname the files to change"}},
+		"前提を待つ":     {"needs ticket 40 queued first\nRESULT: deferred", port.QueueReport{Result: port.QueueResultDeferred, Message: "needs ticket 40 queued first"}},
+		"RESULT行だけ": {"RESULT: rejected", port.QueueReport{Result: port.QueueResultRejected}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			runner := &recordingRunner{output: tc.output}
 
-			report, err := ClaudeAdapter{Runner: runner, Root: "/project"}.QueueTicket(context.Background(), "12")
+			report, err := Adapter{Runner: runner, Root: "/project"}.QueueTicket(context.Background(), "12")
 
 			if err != nil || report != tc.want {
 				t.Fatalf("QueueTicket = %+v, %v; want %+v", report, err, tc.want)
@@ -164,11 +163,11 @@ func TestQueueTicket_AC2_最後のRESULT行を結果としそれより前を理�
 	}
 }
 
-func TestQueueTicket_AC2_RESULT行がないか未知の結果ならエラーにする(t *testing.T) {
+func TestQueueTicket_AC1_RESULT行がないか未知の結果ならエラーにする(t *testing.T) {
 	for _, output := range []string{"", "queued 12", "RESULT: queued\nlater text", "RESULT: maybe"} {
 		runner := &recordingRunner{output: output}
 
-		_, err := ClaudeAdapter{Runner: runner, Root: "/project"}.QueueTicket(context.Background(), "12")
+		_, err := Adapter{Runner: runner, Root: "/project"}.QueueTicket(context.Background(), "12")
 
 		if err == nil || !strings.Contains(err.Error(), "issue 12") {
 			t.Errorf("QueueTicket with output %q = %v, want an error", output, err)

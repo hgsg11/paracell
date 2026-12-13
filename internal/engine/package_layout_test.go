@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -92,19 +93,73 @@ func TestEngine_AC3_AC5_internal_factory以下のパッケージはinternal_engi
 	}
 }
 
-func TestFactory_AC5_factoryのdomainはTemporalもfactoryのほかのパッケージもimportしない(t *testing.T) {
+func TestFactory_AC2_factoryのdomainの下はportパッケージだけ(t *testing.T) {
+	entries, err := os.ReadDir(filepath.Join("..", "factory", "domain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+
+	if len(names) != 1 || names[0] != "port" {
+		t.Fatalf("internal/factory/domain holds %v, want only port", names)
+	}
+}
+
+func TestFactory_AC2_factoryのdomainは標準ライブラリだけをimportする(t *testing.T) {
 	imports := goFileImports(t, filepath.Join("..", "factory", "domain"))
 	if len(imports) == 0 {
 		t.Fatal("no Go files were parsed under internal/factory/domain")
 	}
 	for path, imported := range imports {
 		for _, packagePath := range imported {
-			if importsUnder(packagePath, temporalImportPath) {
-				t.Errorf("%s imports %s; the factory domain must not depend on Temporal", path, packagePath)
+			if first, _, _ := strings.Cut(packagePath, "/"); strings.Contains(first, ".") {
+				t.Errorf("%s imports %s; the factory domain must import only the standard library", path, packagePath)
 			}
-			if importsUnder(packagePath, factoryImportPath) && !importsUnder(packagePath, factoryImportPath+"/domain") {
-				t.Errorf("%s imports %s; the factory domain must not depend on the rest of internal/factory", path, packagePath)
+		}
+	}
+}
+
+func TestFactory_AC3_状態を持つ型とSearch_Attributeとqueryがfactoryのコードにない(t *testing.T) {
+	removedTypes := map[string]bool{"Ticket": true, "TicketStatus": true, "BoardColumns": true, "Issues": true, "ImplementingSlots": true}
+	removedCalls := map[string]bool{"UpsertTypedSearchAttributes": true, "SetQueryHandler": true}
+	parsed := 0
+	err := filepath.WalkDir(filepath.Join("..", "factory"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
+			return err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			return err
+		}
+		parsed++
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.TypeSpec:
+				if removedTypes[n.Name.Name] {
+					t.Errorf("%s declares type %s", path, n.Name.Name)
+				}
+			case *ast.Ident:
+				if removedCalls[n.Name] {
+					t.Errorf("%s uses %s", path, n.Name)
+				}
 			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed == 0 {
+		t.Fatal("no Go files were parsed under internal/factory")
+	}
+	for _, removed := range []string{filepath.Join("domain", "ticket"), "port"} {
+		if _, err := os.Stat(filepath.Join("..", "factory", removed)); !os.IsNotExist(err) {
+			t.Errorf("internal/factory/%s exists (stat error: %v)", removed, err)
 		}
 	}
 }
