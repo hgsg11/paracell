@@ -1,6 +1,19 @@
-package ticket
+package port
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
+
+type CodeReviewPort interface {
+	FindPullRequest(ctx context.Context, workdir string) (PullRequestLookup, error)
+	PullRequestState(ctx context.Context, number int) (PullRequestState, error)
+}
+
+type PullRequestLookup struct {
+	Found  bool
+	Number int
+}
 
 type PullRequestState string
 

@@ -1,4 +1,4 @@
-package agent
+package claude
 
 import (
 	"context"
@@ -7,8 +7,7 @@ import (
 	"strings"
 
 	"github.com/hgsg11/paracell/internal/factory/adapter/command"
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 )
 
 const resultPrefix = "RESULT:"
@@ -17,28 +16,28 @@ type Runner interface {
 	Output(ctx context.Context, command command.Command) (string, error)
 }
 
-type ClaudeAdapter struct {
+type Adapter struct {
 	Runner Runner
 	Root   string
 }
 
-var _ port.AgentPort = ClaudeAdapter{}
+var _ port.AgentPort = Adapter{}
 
-func (a ClaudeAdapter) QueueTicket(ctx context.Context, issue string) (ticket.QueueReport, error) {
+func (a Adapter) QueueTicket(ctx context.Context, issue string) (port.QueueReport, error) {
 	prompt := fmt.Sprintf("Queue the approved development ticket %s with the paracell-queue skill.", issue)
 	output, err := a.Runner.Output(ctx, command.Command{Dir: a.Root, Name: "claude", Args: []string{"-p", prompt, "--allowedTools", queueAllowedTools(a.Root)}, UnsetEnv: []string{"PARACELL_CELL"}})
 	if err != nil {
-		return ticket.QueueReport{}, fmt.Errorf("queue agent for issue %s: %w", issue, err)
+		return port.QueueReport{}, fmt.Errorf("queue agent for issue %s: %w", issue, err)
 	}
 	message, value, found := splitResultLine(output)
 	if !found {
-		return ticket.QueueReport{}, fmt.Errorf("queue agent for issue %s ended without a %q line", issue, resultPrefix)
+		return port.QueueReport{}, fmt.Errorf("queue agent for issue %s ended without a %q line", issue, resultPrefix)
 	}
-	result, err := ticket.NewQueueResult(value)
+	result, err := port.NewQueueResult(value)
 	if err != nil {
-		return ticket.QueueReport{}, fmt.Errorf("queue agent for issue %s: %w", issue, err)
+		return port.QueueReport{}, fmt.Errorf("queue agent for issue %s: %w", issue, err)
 	}
-	return ticket.QueueReport{Result: result, Message: message}, nil
+	return port.QueueReport{Result: result, Message: message}, nil
 }
 
 func splitResultLine(output string) (string, string, bool) {
@@ -63,7 +62,7 @@ func queueAllowedTools(root string) string {
 	}, " ")
 }
 
-func (a ClaudeAdapter) Implement(ctx context.Context, request port.ImplementRequest) error {
+func (a Adapter) Implement(ctx context.Context, request port.ImplementRequest) error {
 	prompt := fmt.Sprintf("Implement development ticket %s as the single source of truth using the paracell-implement skill, "+
 		"verify its acceptance criteria, commit, push, and create a PR referencing it with the provider's supported syntax.", request.Issue)
 	session := []string{"--session-id", request.SessionID}
@@ -77,7 +76,7 @@ func (a ClaudeAdapter) Implement(ctx context.Context, request port.ImplementRequ
 	return nil
 }
 
-func (a ClaudeAdapter) Resume(ctx context.Context, request port.ResumeRequest) error {
+func (a Adapter) Resume(ctx context.Context, request port.ResumeRequest) error {
 	args := append([]string{"-p", resumePrompt(request), "--resume", request.SessionID}, modelArgs(request.Model)...)
 	if _, err := a.Runner.Output(ctx, command.Command{Dir: request.Workdir, Name: "claude", Args: args}); err != nil {
 		return fmt.Errorf("resumed agent for issue %s: %w", request.Issue, err)

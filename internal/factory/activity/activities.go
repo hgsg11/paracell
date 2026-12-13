@@ -5,70 +5,98 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
+	"github.com/hgsg11/paracell/internal/factory/workflow/event"
 	"go.temporal.io/sdk/activity"
 )
 
 type Activities struct {
-	Engine            port.EnginePort
-	Board             port.TicketBoardPort
-	Tickets           port.TicketSourcePort
+	Paracell          port.ParacellPort
+	TicketTracker     port.TicketTrackerPort
+	CodeReview        port.CodeReviewPort
 	Agent             port.AgentPort
-	Events            port.EventPort
+	Events            event.Port
 	HeartbeatInterval time.Duration
 }
 
-func (a *Activities) QueuedTickets(ctx context.Context) (ticket.RegisteredTickets, error) {
-	return a.Engine.QueuedTickets(ctx)
+func (a *Activities) QueuedTickets(ctx context.Context) (port.QueuedTickets, error) {
+	return a.Paracell.QueuedTickets(ctx)
 }
 
-func (a *Activities) StartTicket(ctx context.Context, issue string) (ticket.StartResult, error) {
-	return a.Engine.StartTicket(ctx, issue)
+func (a *Activities) StartTicket(ctx context.Context, issue string) (port.StartResult, error) {
+	return a.Paracell.StartTicket(ctx, issue)
 }
 
 func (a *Activities) TicketWorkdir(ctx context.Context, issue string) (string, error) {
-	return a.Engine.TicketWorkdir(ctx, issue)
+	return a.Paracell.TicketWorkdir(ctx, issue)
 }
 
 func (a *Activities) FinishTicket(ctx context.Context, issue string) error {
-	return a.Engine.FinishTicket(ctx, issue)
+	return a.Paracell.FinishTicket(ctx, issue)
 }
 
-func (a *Activities) AbandonTicket(ctx context.Context, issue string) (ticket.AbandonResult, error) {
-	return a.Engine.AbandonTicket(ctx, issue)
+func (a *Activities) AbandonTicket(ctx context.Context, issue string) (port.AbandonResult, error) {
+	return a.Paracell.AbandonTicket(ctx, issue)
 }
 
 func (a *Activities) DropTicket(ctx context.Context, issue string) error {
-	return a.Engine.DropTicket(ctx, issue)
+	return a.Paracell.DropTicket(ctx, issue)
 }
 
-func (a *Activities) BoardIssues(ctx context.Context) (ticket.Issues, error) {
-	return a.Board.BoardIssues(ctx)
+func (a *Activities) ReadyTickets(ctx context.Context, registered []string) ([]string, error) {
+	return a.TicketTracker.ReadyTickets(ctx, registered)
 }
 
-func (a *Activities) IssueLabels(ctx context.Context, issue string) (ticket.Labels, error) {
-	return a.Board.IssueLabels(ctx, issue)
+func (a *Activities) WithdrawnTickets(ctx context.Context, waiting []string) ([]string, error) {
+	return a.TicketTracker.WithdrawnTickets(ctx, waiting)
 }
 
-func (a *Activities) MoveCard(ctx context.Context, issue string, column string) error {
-	return a.Board.MoveCard(ctx, issue, column)
+func (a *Activities) NotPlannedTickets(ctx context.Context, registered []string) ([]string, error) {
+	return a.TicketTracker.NotPlannedTickets(ctx, registered)
 }
 
-func (a *Activities) ReportFailure(ctx context.Context, issue string, stage string, message string) error {
-	return a.Board.ReportFailure(ctx, issue, stage, message)
+func (a *Activities) NotPlannedCards(ctx context.Context, registered []string) ([]string, error) {
+	return a.TicketTracker.NotPlannedCards(ctx, registered)
+}
+
+func (a *Activities) HasFailure(ctx context.Context, issue string) (bool, error) {
+	return a.TicketTracker.HasFailure(ctx, issue)
+}
+
+func (a *Activities) MarkQueued(ctx context.Context, issue string) error {
+	return a.TicketTracker.MarkQueued(ctx, issue)
+}
+
+func (a *Activities) MarkImplementing(ctx context.Context, issue string) error {
+	return a.TicketTracker.MarkImplementing(ctx, issue)
+}
+
+func (a *Activities) MarkInReview(ctx context.Context, issue string) error {
+	return a.TicketTracker.MarkInReview(ctx, issue)
+}
+
+func (a *Activities) MarkDone(ctx context.Context, issue string) error {
+	return a.TicketTracker.MarkDone(ctx, issue)
+}
+
+func (a *Activities) MarkNotPlanned(ctx context.Context, issue string) error {
+	return a.TicketTracker.MarkNotPlanned(ctx, issue)
+}
+
+func (a *Activities) ReportFailure(ctx context.Context, issue string, message string) error {
+	return a.TicketTracker.ReportFailure(ctx, issue, message)
 }
 
 func (a *Activities) FindPullRequest(ctx context.Context, workdir string) (port.PullRequestLookup, error) {
-	return a.Tickets.FindPullRequest(ctx, workdir)
+	return a.CodeReview.FindPullRequest(ctx, workdir)
 }
 
-func (a *Activities) PullRequestState(ctx context.Context, number int) (string, error) {
-	return a.Tickets.PullRequestState(ctx, number)
+func (a *Activities) PullRequestState(ctx context.Context, number int) (port.PullRequestState, error) {
+	return a.CodeReview.PullRequestState(ctx, number)
 }
 
-func (a *Activities) QueueTicket(ctx context.Context, issue string) (ticket.QueueReport, error) {
-	return whileHeartbeating(ctx, a.HeartbeatInterval, func(ctx context.Context) (ticket.QueueReport, error) {
+func (a *Activities) QueueTicket(ctx context.Context, issue string) (port.QueueReport, error) {
+	return whileHeartbeating(ctx, a.HeartbeatInterval, func(ctx context.Context) (port.QueueReport, error) {
 		return a.Agent.QueueTicket(ctx, issue)
 	})
 }
@@ -88,7 +116,7 @@ func (a *Activities) Resume(ctx context.Context, request port.ResumeRequest) err
 	return err
 }
 
-func (a *Activities) Publish(ctx context.Context, deliveries []port.Delivery) error {
+func (a *Activities) Publish(ctx context.Context, deliveries []event.Delivery) error {
 	for _, delivery := range deliveries {
 		if err := a.Events.Deliver(ctx, delivery); err != nil {
 			return fmt.Errorf("deliver %s to %s: %w", delivery.Event.Name, delivery.WorkflowID, err)

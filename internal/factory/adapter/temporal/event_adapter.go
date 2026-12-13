@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/workflow/event"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 )
@@ -21,9 +21,9 @@ type EventAdapter struct {
 	TaskQueue string
 }
 
-var _ port.EventPort = EventAdapter{}
+var _ event.Port = EventAdapter{}
 
-func (a EventAdapter) Deliver(ctx context.Context, delivery port.Delivery) error {
+func (a EventAdapter) Deliver(ctx context.Context, delivery event.Delivery) error {
 	if delivery.WorkflowType == "" {
 		return a.signalRunning(ctx, delivery)
 	}
@@ -34,7 +34,7 @@ func (a EventAdapter) Deliver(ctx context.Context, delivery port.Delivery) error
 	return nil
 }
 
-func (a EventAdapter) signalRunning(ctx context.Context, delivery port.Delivery) error {
+func (a EventAdapter) signalRunning(ctx context.Context, delivery event.Delivery) error {
 	err := a.Client.SignalWorkflow(ctx, delivery.WorkflowID, "", delivery.Signal, delivery.Event)
 	var notFound *serviceerror.NotFound
 	if errors.As(err, &notFound) {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
+	"github.com/hgsg11/paracell/internal/factory/adapter/githubproject"
 )
 
 const minimalTickets = "tickets:\n  provider: github\n  repository: hgsg11/paracell\n  project:\n    owner: hgsg11\n    number: 1\n"
@@ -21,17 +21,13 @@ func writeConfig(t *testing.T, content string) string {
 	return path
 }
 
-func columnsOf(t *testing.T, columns ticket.BoardColumns) []string {
+func newColumns(t *testing.T, planning, ready, queued, implementing, inReview, done, notPlanned string) githubproject.Columns {
 	t.Helper()
-	names := []string{columns.Ready()}
-	for _, status := range []ticket.TicketStatus{ticket.StatusQueued, ticket.StatusImplementing, ticket.StatusInReview, ticket.StatusDone} {
-		column, err := columns.ColumnOf(status)
-		if err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, column)
+	columns, err := githubproject.NewColumns(planning, ready, queued, implementing, inReview, done, notPlanned)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return append(names, columns.NotPlanned())
+	return columns
 }
 
 func TestLoad_AC6_すべての項目を読む(t *testing.T) {
@@ -66,11 +62,8 @@ implement:
 	if cfg.Tickets.Repository != "hgsg11/paracell" || cfg.Tickets.Project != (Project{Owner: "hgsg11", Number: 1}) || cfg.Tickets.StatusField != "Stage" || cfg.Tickets.FailureLabel != "needs-human" {
 		t.Fatalf("tickets = %+v", cfg.Tickets)
 	}
-	if got, want := strings.Join(columnsOf(t, cfg.Tickets.Columns), ","), "Ready,Queued,Implementing,In review,Shipped,Won't do"; got != want {
-		t.Fatalf("columns = %s, want %s", got, want)
-	}
-	if !cfg.Tickets.Columns.IsWithdrawal("Planning") {
-		t.Fatal("the planning column is not Planning")
+	if want := newColumns(t, "Planning", "Ready", "Queued", "Implementing", "In review", "Shipped", "Won't do"); cfg.Tickets.Columns != want {
+		t.Fatalf("columns = %+v, want %+v", cfg.Tickets.Columns, want)
 	}
 	if cfg.Dispatch.MaxImplementing != 5 || cfg.Implement.Model != "opus" || cfg.Implement.ReviewPollInterval != 90*time.Second {
 		t.Fatalf("dispatch = %+v, implement = %+v", cfg.Dispatch, cfg.Implement)
@@ -88,11 +81,8 @@ func TestLoad_AC6_省略した項目は既定値になる(t *testing.T) {
 	if cfg.Tickets.FailureLabel != "要対応" || cfg.Tickets.StatusField != "Status" {
 		t.Fatalf("failureLabel = %q, status field = %q; want 要対応 and Status", cfg.Tickets.FailureLabel, cfg.Tickets.StatusField)
 	}
-	if got, want := strings.Join(columnsOf(t, cfg.Tickets.Columns), ","), "実装待ち,キュー済み,実装中,PRレビュー中,Done,実装対象外"; got != want {
-		t.Fatalf("columns = %s, want %s", got, want)
-	}
-	if !cfg.Tickets.Columns.IsWithdrawal("計画中") {
-		t.Fatal("the planning column is not 計画中")
+	if want := newColumns(t, "計画中", "実装待ち", "キュー済み", "実装中", "PRレビュー中", "Done", "実装対象外"); cfg.Tickets.Columns != want {
+		t.Fatalf("columns = %+v, want %+v", cfg.Tickets.Columns, want)
 	}
 	if cfg.Dispatch.MaxImplementing != 3 || cfg.Implement.ReviewPollInterval != 3*time.Minute {
 		t.Fatalf("defaults = %+v, %+v; want maxImplementing 3 and reviewPollInterval 3m", cfg.Dispatch, cfg.Implement)

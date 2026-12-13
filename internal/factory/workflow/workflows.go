@@ -1,14 +1,8 @@
 package workflow
 
-import (
-	"time"
-
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
-)
+import "time"
 
 type Settings struct {
-	Columns             ticket.BoardColumns
-	FailureLabel        string
 	MaxImplementing     int
 	Model               string
 	ReviewPollInterval  time.Duration

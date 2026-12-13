@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
+	"github.com/hgsg11/paracell/internal/factory/workflow/event"
 	"go.temporal.io/sdk/workflow"
 )
 
-func (w Workflows) Dispatch(ctx workflow.Context, _ port.Event) error {
+func (w Workflows) Dispatch(ctx workflow.Context, _ event.Event) error {
 	triggers := []workflow.ReceiveChannel{
 		workflow.GetSignalChannel(ctx, EventTicketEnqueued),
 		workflow.GetSignalChannel(ctx, EventTicketFinished),
@@ -31,34 +31,30 @@ func (w Workflows) DispatchTick(ctx workflow.Context) error {
 }
 
 func (w Workflows) startWaitingTickets(ctx workflow.Context) error {
-	var registered ticket.RegisteredTickets
-	if err := workflow.ExecuteActivity(portContext(ctx), activities.QueuedTickets).Get(ctx, &registered); err != nil {
+	var queued port.QueuedTickets
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.QueuedTickets).Get(ctx, &queued); err != nil {
 		return err
 	}
-	started := registered.StartedIssues()
-	for _, issue := range started {
+	for _, issue := range queued.Started {
 		if err := signalRunningTicket(ctx, EventTicketStarted, issue); err != nil {
 			return err
 		}
 	}
-	slots, err := ticket.NewImplementingSlots(w.Settings.MaxImplementing, len(started))
-	if err != nil {
-		return err
-	}
+	free := w.Settings.MaxImplementing - len(queued.Started)
 	var failures []error
-	for _, issue := range registered.WaitingIssues() {
-		if !slots.HasFree() {
+	for _, issue := range queued.Waiting {
+		if free <= 0 {
 			break
 		}
-		var result ticket.StartResult
+		var result port.StartResult
 		if err := workflow.ExecuteActivity(portContext(ctx), activities.StartTicket, issue).Get(ctx, &result); err != nil {
 			failures = append(failures, fmt.Errorf("start ticket %s: %w", issue, err))
 			continue
 		}
-		if !result.HasCell() {
+		if result == port.StartResultWaiting {
 			continue
 		}
-		slots = slots.Take()
+		free--
 		if err := publish(ctx, EventTicketStarted, issue); err != nil {
 			return err
 		}
@@ -69,8 +65,8 @@ func (w Workflows) startWaitingTickets(ctx workflow.Context) error {
 func receivedTriggers(triggers []workflow.ReceiveChannel) bool {
 	received := false
 	for _, trigger := range triggers {
-		var event port.Event
-		for trigger.ReceiveAsync(&event) {
+		var signaled event.Event
+		for trigger.ReceiveAsync(&signaled) {
 			received = true
 		}
 	}

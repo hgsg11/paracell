@@ -8,87 +8,53 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 	factoryworkflow "github.com/hgsg11/paracell/internal/factory/workflow"
-	"github.com/stretchr/testify/mock"
+	"github.com/hgsg11/paracell/internal/factory/workflow/event"
 	temporalactivity "go.temporal.io/sdk/activity"
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 )
 
-func enqueuedEvent(issue string) port.Event {
-	return port.Event{Name: factoryworkflow.EventTicketEnqueued, Issue: issue}
+func enqueuedEvent(issue string) event.Event {
+	return event.Event{Name: factoryworkflow.EventTicketEnqueued, Issue: issue}
 }
 
 func openPullRequest(fakes factoryFakes) {
-	fakes.tickets.lookup = port.PullRequestLookup{Found: true, Number: 77}
-}
-
-func ticketStatus(t *testing.T, env *testsuite.TestWorkflowEnvironment) ticket.TicketStatus {
-	t.Helper()
-	encoded, err := env.QueryWorkflow(factoryworkflow.QueryTicketStatus)
-	if err != nil {
-		t.Fatalf("query status: %v", err)
-	}
-	var status string
-	if err := encoded.Get(&status); err != nil {
-		t.Fatalf("decode status: %v", err)
-	}
-	return ticket.TicketStatus(status)
+	fakes.codeReview.lookup = port.PullRequestLookup{Found: true, Number: 77}
 }
 
 func signalStarted(env *testsuite.TestWorkflowEnvironment, issue string) {
 	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(factoryworkflow.EventTicketStarted, port.Event{Name: factoryworkflow.EventTicketStarted, Issue: issue})
+		env.SignalWorkflow(factoryworkflow.EventTicketStarted, event.Event{Name: factoryworkflow.EventTicketStarted, Issue: issue})
 	}, time.Minute)
 }
 
-func TestTicket_AC3_開始前にカードを戻されたらdequeueしてDroppedにしカードは動かさない(t *testing.T) {
-	fakes := newFakes()
-	env := newEnvironment(t, testSettings(), fakes)
-	var observed ticket.TicketStatus
-	env.RegisterDelayedCallback(func() {
-		observed = ticketStatus(t, env)
-		env.SignalWorkflow(factoryworkflow.SignalWithdraw, nil)
-	}, time.Hour)
-
-	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("30"))
-
-	requireCompleted(t, env)
-	if observed != ticket.StatusQueued {
-		t.Fatalf("status while waiting = %s, want Queued", observed)
-	}
-	if len(fakes.agent.implements) != 0 {
-		t.Fatalf("agent ran while Queued: %+v", fakes.agent.implements)
-	}
-	if ticketStatus(t, env) != ticket.StatusDropped || !slices.Equal(fakes.engine.dropped, []string{"30"}) {
-		t.Fatalf("status = %s, dropped = %v; want Dropped and issue 30 dequeued", ticketStatus(t, env), fakes.engine.dropped)
-	}
-	if want := []string{"キュー済み"}; !slices.Equal(fakes.board.columns("30"), want) {
-		t.Fatalf("board moves = %v, want only %v", fakes.board.columns("30"), want)
-	}
-}
-
-func TestTicket_AC3_startedで開始しセルのworktreeでagentを動かしてPRをレビューに出す(t *testing.T) {
+func TestTicket_AC4_正常に進むとMarkQueuedからMarkDoneまでをこの順に呼ぶ(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"OPEN"}
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestOpen}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "31")
-	var observed ticket.TicketStatus
+	var beforeStart, inReview []string
 	env.RegisterDelayedCallback(func() {
-		observed = ticketStatus(t, env)
-		fakes.tickets.mu.Lock()
-		fakes.tickets.states = []string{"MERGED"}
-		fakes.tickets.mu.Unlock()
+		beforeStart = fakes.tracker.statuses("31")
+	}, 30*time.Second)
+	env.RegisterDelayedCallback(func() {
+		inReview = fakes.tracker.statuses("31")
+		fakes.codeReview.setStates(port.PullRequestMerged)
 	}, 2*time.Minute)
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("31"))
 
 	requireCompleted(t, env)
-	if observed != ticket.StatusInReview {
-		t.Fatalf("status after the PR opened = %s, want InReview", observed)
+	if want := []string{"Queued"}; !slices.Equal(beforeStart, want) {
+		t.Fatalf("marks before the start = %v, want %v", beforeStart, want)
+	}
+	if want := []string{"Queued", "Implementing", "InReview"}; !slices.Equal(inReview, want) {
+		t.Fatalf("marks after the PR opened = %v, want %v", inReview, want)
+	}
+	if want := []string{"Queued", "Implementing", "InReview", "Done"}; !slices.Equal(fakes.tracker.statuses("31"), want) {
+		t.Fatalf("marks = %v, want %v", fakes.tracker.statuses("31"), want)
 	}
 	if len(fakes.agent.implements) != 1 {
 		t.Fatalf("implement calls = %+v, want 1", fakes.agent.implements)
@@ -97,87 +63,118 @@ func TestTicket_AC3_startedで開始しセルのworktreeでagentを動かしてP
 	if request.Workdir != "/project/.paracell/cells/31" || request.Issue != "31" || request.Model != "opus" || request.SessionID == "" {
 		t.Fatalf("implement request = %+v", request)
 	}
-}
-
-func TestTicket_AC3_PRがmergedならengineで終えてDoneになりticket_finishedを発行する(t *testing.T) {
-	fakes := newFakes()
-	openPullRequest(fakes)
-	fakes.tickets.states = []string{"MERGED"}
-	env := newEnvironment(t, testSettings(), fakes)
-	signalStarted(env, "32")
-
-	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("32"))
-
-	requireCompleted(t, env)
-	if ticketStatus(t, env) != ticket.StatusDone || !slices.Equal(fakes.engine.finished, []string{"32"}) {
-		t.Fatalf("status = %s, finished = %v; want Done and issue 32 finished", ticketStatus(t, env), fakes.engine.finished)
+	if !slices.Equal(fakes.paracell.finished, []string{"31"}) {
+		t.Fatalf("finished = %v, want issue 31 finished", fakes.paracell.finished)
 	}
 	if want := []string{"dispatch ticket.finished"}; !slices.Equal(fakes.events.targets(), want) {
 		t.Fatalf("deliveries = %v, want %v", fakes.events.targets(), want)
 	}
 }
 
-func TestTicket_AC3_PRがclosedならengineで中止してAbandonedになる(t *testing.T) {
+func TestTicket_AC4_Queuedでwithdrawを受けたらDropTicketだけを呼びMarkを呼ばない(t *testing.T) {
+	fakes := newFakes()
+	env := newEnvironment(t, testSettings(), fakes)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(factoryworkflow.SignalWithdraw, nil)
+	}, time.Hour)
+
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("30"))
+
+	requireCompleted(t, env)
+	if len(fakes.agent.implements) != 0 {
+		t.Fatalf("agent ran while Queued: %+v", fakes.agent.implements)
+	}
+	if !slices.Equal(fakes.paracell.dropped, []string{"30"}) {
+		t.Fatalf("dropped = %v, want issue 30 dequeued", fakes.paracell.dropped)
+	}
+	if want := []string{"Queued"}; !slices.Equal(fakes.tracker.statuses("30"), want) {
+		t.Fatalf("marks = %v, want only %v from the enqueue", fakes.tracker.statuses("30"), want)
+	}
+}
+
+func TestTicket_AC4_Queuedでnot_plannedを受けたらDropTicketとMarkNotPlannedを呼ぶ(t *testing.T) {
+	fakes := newFakes()
+	env := newEnvironment(t, testSettings(), fakes)
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(factoryworkflow.SignalNotPlanned, nil)
+	}, time.Hour)
+
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("60"))
+
+	requireCompleted(t, env)
+	if !slices.Equal(fakes.paracell.dropped, []string{"60"}) || len(fakes.paracell.abandoned) != 0 {
+		t.Fatalf("dropped = %v, abandoned = %v; want issue 60 dequeued only", fakes.paracell.dropped, fakes.paracell.abandoned)
+	}
+	if want := []string{"Queued", "NotPlanned"}; !slices.Equal(fakes.tracker.statuses("60"), want) {
+		t.Fatalf("marks = %v, want %v", fakes.tracker.statuses("60"), want)
+	}
+}
+
+func TestTicket_AC4_PRがCLOSEDならabandonしてMarkNotPlannedを呼ぶ(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"CLOSED"}
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestClosed}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "33")
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("33"))
 
 	requireCompleted(t, env)
-	if ticketStatus(t, env) != ticket.StatusAbandoned || !slices.Equal(fakes.engine.abandoned, []string{"33"}) {
-		t.Fatalf("status = %s, abandoned = %v; want Abandoned and issue 33 abandoned", ticketStatus(t, env), fakes.engine.abandoned)
+	if !slices.Equal(fakes.paracell.abandoned, []string{"33"}) || len(fakes.paracell.finished) != 0 {
+		t.Fatalf("abandoned = %v, finished = %v; want issue 33 abandoned", fakes.paracell.abandoned, fakes.paracell.finished)
+	}
+	if want := []string{"Queued", "Implementing", "InReview", "NotPlanned"}; !slices.Equal(fakes.tracker.statuses("33"), want) {
+		t.Fatalf("marks = %v, want %v", fakes.tracker.statuses("33"), want)
 	}
 	if want := []string{"dispatch ticket.finished"}; !slices.Equal(fakes.events.targets(), want) {
 		t.Fatalf("deliveries = %v, want %v", fakes.events.targets(), want)
 	}
 }
 
-func TestTicket_AC3_依存でabandonが拒否されたら要対応とコメントを依頼しカードを止めた列に残す(t *testing.T) {
+func TestTicket_AC4_依存でabandonが拒否されたらReportFailureを1回呼びHasFailureがfalseになってからやり直す(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"CLOSED"}
-	fakes.engine.abandonResult = []ticket.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestClosed}
+	fakes.paracell.abandonResult = []port.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "34")
-	var observed ticket.TicketStatus
-	var reportedBeforeRemoval []failureReport
-	var abandonCallsBeforeRemoval int
+	var reportedBeforeClear []failureReport
+	var abandonCallsBeforeClear int
+	var marksBeforeClear []string
 	env.RegisterDelayedCallback(func() {
-		observed = ticketStatus(t, env)
-		reportedBeforeRemoval = fakes.board.reported()
-		fakes.engine.mu.Lock()
-		abandonCallsBeforeRemoval = len(fakes.engine.abandoned)
-		fakes.engine.mu.Unlock()
-		fakes.board.removeLabels("34")
+		reportedBeforeClear = fakes.tracker.reported()
+		abandonCallsBeforeClear = fakes.paracell.abandonCalls()
+		marksBeforeClear = fakes.tracker.statuses("34")
+		fakes.tracker.clearFailure("34")
 	}, 5*time.Hour)
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("34"))
 
 	requireCompleted(t, env)
-	if observed != ticket.StatusInReview {
-		t.Fatalf("status after the rejected abandon = %s, want InReview", observed)
+	if want := []failureReport{{issue: "34", message: "issues 40 modify the files it creates"}}; !slices.Equal(reportedBeforeClear, want) {
+		t.Fatalf("failures while labeled = %+v, want %+v", reportedBeforeClear, want)
 	}
-	if want := []failureReport{{issue: "34", stage: "PRレビュー中", message: "issues 40 modify the files it creates"}}; !slices.Equal(reportedBeforeRemoval, want) {
-		t.Fatalf("failures while labeled = %+v, want %+v", reportedBeforeRemoval, want)
+	if abandonCallsBeforeClear != 1 {
+		t.Fatalf("abandon calls while labeled = %d, want 1", abandonCallsBeforeClear)
 	}
-	if abandonCallsBeforeRemoval != 1 {
-		t.Fatalf("abandon calls while labeled = %d, want 1", abandonCallsBeforeRemoval)
+	if want := []string{"Queued", "Implementing", "InReview"}; !slices.Equal(marksBeforeClear, want) {
+		t.Fatalf("marks while labeled = %v, want the card left at %v", marksBeforeClear, want)
 	}
-	if ticketStatus(t, env) != ticket.StatusAbandoned || len(fakes.engine.abandoned) != 2 || len(fakes.board.reported()) != 1 {
-		t.Fatalf("status = %s, abandon calls = %v, failures = %+v; want Abandoned after the retry without another comment", ticketStatus(t, env), fakes.engine.abandoned, fakes.board.reported())
+	if fakes.tracker.hasFailureCalls < 2 {
+		t.Fatalf("HasFailure calls = %d, want polls until the label is removed", fakes.tracker.hasFailureCalls)
 	}
-	if want := []string{"キュー済み", "実装中", "PRレビュー中", "実装対象外"}; !slices.Equal(fakes.board.columns("34"), want) {
-		t.Fatalf("board moves = %v, want %v", fakes.board.columns("34"), want)
+	if len(fakes.paracell.abandoned) != 2 || len(fakes.tracker.reported()) != 1 {
+		t.Fatalf("abandon calls = %v, failures = %+v; want a retry without another report", fakes.paracell.abandoned, fakes.tracker.reported())
+	}
+	if want := []string{"Queued", "Implementing", "InReview", "NotPlanned"}; !slices.Equal(fakes.tracker.statuses("34"), want) {
+		t.Fatalf("marks = %v, want %v", fakes.tracker.statuses("34"), want)
 	}
 }
 
-func TestTicket_AC3_InReviewでPRがOPENのままポーリングを何回過ぎてもagentを再開しない(t *testing.T) {
+func TestTicket_AC4_InReviewでPRがOPENのままポーリングを何回過ぎてもagentを再開しない(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"OPEN", "OPEN", "OPEN", "MERGED"}
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestOpen, port.PullRequestOpen, port.PullRequestOpen, port.PullRequestMerged}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "35")
 
@@ -187,15 +184,15 @@ func TestTicket_AC3_InReviewでPRがOPENのままポーリングを何回過ぎ�
 	if len(fakes.agent.resumes) != 0 {
 		t.Fatalf("resume calls = %+v, want none while the pull request stays OPEN", fakes.agent.resumes)
 	}
-	if fakes.tickets.stateCalls != 4 || ticketStatus(t, env) != ticket.StatusDone {
-		t.Fatalf("state calls = %d, status = %s; want 4 polls and Done", fakes.tickets.stateCalls, ticketStatus(t, env))
+	if fakes.codeReview.stateCalls != 4 || !slices.Equal(fakes.paracell.finished, []string{"35"}) {
+		t.Fatalf("state calls = %d, finished = %v; want 4 polls and issue 35 finished", fakes.codeReview.stateCalls, fakes.paracell.finished)
 	}
 }
 
-func TestTicket_AC3_実装中の指示は実行中のagentをキャンセルし指示を足してresumeする(t *testing.T) {
+func TestTicket_AC4_実装中の指示は実行中のagentをキャンセルし指示を足してresumeする(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"MERGED"}
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestMerged}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "36")
 	canceled := false
@@ -215,15 +212,15 @@ func TestTicket_AC3_実装中の指示は実行中のagentをキャンセルし�
 	if len(fakes.agent.resumes) != 1 || !slices.Equal(fakes.agent.resumes[0].Instructions, []string{"use the existing helper"}) {
 		t.Fatalf("resume calls = %+v, want one with the instruction", fakes.agent.resumes)
 	}
-	if len(fakes.board.reported()) != 0 || ticketStatus(t, env) != ticket.StatusDone {
-		t.Fatalf("failures = %+v, status = %s; an interrupt is not a failure", fakes.board.reported(), ticketStatus(t, env))
+	if len(fakes.tracker.reported()) != 0 || !slices.Equal(fakes.paracell.finished, []string{"36"}) {
+		t.Fatalf("failures = %+v, finished = %v; an interrupt is not a failure", fakes.tracker.reported(), fakes.paracell.finished)
 	}
 }
 
-func TestTicket_AC1_agentの失敗はactivityのリトライで同じセッションを続け人に渡さない(t *testing.T) {
+func TestTicket_AC4_agentの失敗はactivityのリトライで同じセッションを続け人に渡さない(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"MERGED"}
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestMerged}
 	fakes.agent.failures = 2
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "37")
@@ -241,12 +238,12 @@ func TestTicket_AC1_agentの失敗はactivityのリトライで同じセッシ�
 	if want := []int32{1, 2, 3}; !slices.Equal(attempts, want) || len(fakes.agent.resumes) != 0 {
 		t.Fatalf("implement attempts = %v, resume calls = %d; want %v by the activity retry and no resume", attempts, len(fakes.agent.resumes), want)
 	}
-	if len(fakes.board.reported()) != 0 || ticketStatus(t, env) != ticket.StatusDone {
-		t.Fatalf("failures = %+v, status = %s; want no report and Done", fakes.board.reported(), ticketStatus(t, env))
+	if len(fakes.tracker.reported()) != 0 || !slices.Equal(fakes.paracell.finished, []string{"37"}) {
+		t.Fatalf("failures = %+v, finished = %v; want no report and issue 37 finished", fakes.tracker.reported(), fakes.paracell.finished)
 	}
 }
 
-func TestTicket_AC1_agentがリトライでも失敗し続けたらworkflowをエラーにする(t *testing.T) {
+func TestTicket_AC4_agentがリトライでも失敗し続けたらworkflowをエラーにする(t *testing.T) {
 	fakes := newFakes()
 	fakes.agent.failures = 10
 	env := newEnvironment(t, testSettings(), fakes)
@@ -263,12 +260,12 @@ func TestTicket_AC1_agentがリトライでも失敗し続けたらworkflowを�
 	if len(fakes.agent.implements) != 3 || len(fakes.agent.resumes) != 0 {
 		t.Fatalf("implement calls = %d, resume calls = %d; want only the 3 attempts of the retry policy", len(fakes.agent.implements), len(fakes.agent.resumes))
 	}
-	if len(fakes.board.reported()) != 0 {
-		t.Fatalf("failures = %+v, want no report", fakes.board.reported())
+	if len(fakes.tracker.reported()) != 0 {
+		t.Fatalf("failures = %+v, want no report", fakes.tracker.reported())
 	}
 }
 
-func TestTicket_AC1_agentがPRを作らなければworkflowをエラーにする(t *testing.T) {
+func TestTicket_AC4_agentがPRを作らなければworkflowをエラーにする(t *testing.T) {
 	fakes := newFakes()
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "38")
@@ -281,62 +278,14 @@ func TestTicket_AC1_agentがPRを作らなければworkflowをエラーにする
 	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "without opening a pull request") {
 		t.Fatalf("workflow error = %v, want the missing pull request", err)
 	}
-	if len(fakes.board.reported()) != 0 {
-		t.Fatalf("failures = %+v, want no report", fakes.board.reported())
+	if len(fakes.tracker.reported()) != 0 {
+		t.Fatalf("failures = %+v, want no report", fakes.tracker.reported())
 	}
 }
 
-func TestTicket_AC3_遷移のたびにSearch_AttributeのTicketStatusを更新する(t *testing.T) {
+func TestTicket_AC4_Markに失敗したら要対応にせずworkflowをエラーにする(t *testing.T) {
 	fakes := newFakes()
-	openPullRequest(fakes)
-	fakes.tickets.states = []string{"MERGED"}
-	env := newEnvironment(t, testSettings(), fakes)
-	signalStarted(env, "39")
-	var recorded []string
-	env.OnUpsertTypedSearchAttributes(mock.Anything).Run(func(args mock.Arguments) {
-		attributes := args.Get(0).(temporal.SearchAttributes)
-		status, _ := attributes.GetKeyword(temporal.NewSearchAttributeKeyKeyword(factoryworkflow.TicketStatusAttribute))
-		recorded = append(recorded, status)
-	}).Return(nil)
-
-	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("39"))
-
-	requireCompleted(t, env)
-	if want := []string{"Queued", "Implementing", "InReview", "Done"}; !slices.Equal(recorded, want) {
-		t.Fatalf("recorded TicketStatus = %v, want %v", recorded, want)
-	}
-}
-
-func TestTicket_AC3_遷移のたびにボードのStatusを更新する(t *testing.T) {
-	fakes := newFakes()
-	openPullRequest(fakes)
-	fakes.tickets.states = []string{"OPEN"}
-	env := newEnvironment(t, testSettings(), fakes)
-	signalStarted(env, "46")
-	var queuedColumns []string
-	env.RegisterDelayedCallback(func() {
-		queuedColumns = fakes.board.columns("46")
-	}, 30*time.Second)
-	env.RegisterDelayedCallback(func() {
-		fakes.tickets.mu.Lock()
-		fakes.tickets.states = []string{"MERGED"}
-		fakes.tickets.mu.Unlock()
-	}, 2*time.Minute)
-
-	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("46"))
-
-	requireCompleted(t, env)
-	if want := []string{"キュー済み"}; !slices.Equal(queuedColumns, want) {
-		t.Fatalf("board moves before the start = %v, want %v", queuedColumns, want)
-	}
-	if want := []string{"キュー済み", "実装中", "PRレビュー中", "Done"}; !slices.Equal(fakes.board.columns("46"), want) {
-		t.Fatalf("board moves = %v, want %v", fakes.board.columns("46"), want)
-	}
-}
-
-func TestTicket_AC3_ボードの更新に失敗したら要対応にせずworkflowをエラーにする(t *testing.T) {
-	fakes := newFakes()
-	fakes.board.moveErrs["48"] = errors.New("gh: missing the project scope")
+	fakes.tracker.markErrs[mark{issue: "48", status: "Queued"}] = errors.New("gh: missing the project scope")
 	env := newEnvironment(t, testSettings(), fakes)
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("48"))
@@ -344,83 +293,91 @@ func TestTicket_AC3_ボードの更新に失敗したら要対応にせずworkfl
 	if !env.IsWorkflowCompleted() {
 		t.Fatal("workflow did not complete")
 	}
-	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "show issue 48 as キュー済み on the board") || !strings.Contains(err.Error(), "missing the project scope") {
-		t.Fatalf("workflow error = %v, want the failed move of issue 48", err)
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "mark issue 48 as queued on the board") || !strings.Contains(err.Error(), "missing the project scope") {
+		t.Fatalf("workflow error = %v, want the failed mark of issue 48", err)
 	}
-	if len(fakes.board.reported()) != 0 {
-		t.Fatalf("failures = %+v, want no report", fakes.board.reported())
+	if len(fakes.tracker.reported()) != 0 {
+		t.Fatalf("failures = %+v, want no report", fakes.tracker.reported())
 	}
 }
 
-func TestTicket_AC3_開始後に届いたticket_startedは無視する(t *testing.T) {
+func TestTicket_AC4_開始後に届いたticket_startedは無視する(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"OPEN"}
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestOpen}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "45")
-	var observed ticket.TicketStatus
 	env.RegisterDelayedCallback(func() {
-		observed = ticketStatus(t, env)
-		env.SignalWorkflow(factoryworkflow.EventTicketStarted, port.Event{Name: factoryworkflow.EventTicketStarted, Issue: "45"})
+		env.SignalWorkflow(factoryworkflow.EventTicketStarted, event.Event{Name: factoryworkflow.EventTicketStarted, Issue: "45"})
 	}, 2*time.Minute)
 	env.RegisterDelayedCallback(func() {
-		fakes.tickets.mu.Lock()
-		fakes.tickets.states = []string{"CLOSED"}
-		fakes.tickets.mu.Unlock()
+		fakes.codeReview.setStates(port.PullRequestClosed)
 	}, 3*time.Minute)
-	var recorded []string
-	env.OnUpsertTypedSearchAttributes(mock.Anything).Run(func(args mock.Arguments) {
-		attributes := args.Get(0).(temporal.SearchAttributes)
-		status, _ := attributes.GetKeyword(temporal.NewSearchAttributeKeyKeyword(factoryworkflow.TicketStatusAttribute))
-		recorded = append(recorded, status)
-	}).Return(nil)
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("45"))
 
 	requireCompleted(t, env)
-	if observed != ticket.StatusInReview {
-		t.Fatalf("status when the second ticket.started arrived = %s, want InReview", observed)
-	}
 	if len(fakes.agent.implements) != 1 {
 		t.Fatalf("implement calls = %+v, want 1", fakes.agent.implements)
 	}
-	if want := []string{"Queued", "Implementing", "InReview", "Abandoned"}; !slices.Equal(recorded, want) {
-		t.Fatalf("recorded TicketStatus = %v, want %v", recorded, want)
+	if want := []string{"Queued", "Implementing", "InReview", "NotPlanned"}; !slices.Equal(fakes.tracker.statuses("45"), want) {
+		t.Fatalf("marks = %v, want %v", fakes.tracker.statuses("45"), want)
 	}
 }
 
-func TestTicket_AC1_portのエラーは人に渡さずに理由を添えてworkflowをエラーにする(t *testing.T) {
+func TestTicket_AC4_portのエラーは人に渡さずに理由を添えてworkflowをエラーにする(t *testing.T) {
 	cases := map[string]struct {
 		arrange func(fakes factoryFakes)
+		signal  string
 		reason  string
 	}{
-		"Cellのディレクトリが読めない": {func(f factoryFakes) { f.engine.workdirErr = errors.New("cell not found") }, "cell not found"},
-		"PRを探せない":          {func(f factoryFakes) { f.tickets.lookupErr = errors.New("gh lookup failed") }, "gh lookup failed"},
+		"開始前に取り下げを受けてdequeueできない": {func(f factoryFakes) { f.paracell.dropErr = errors.New("queue is locked") }, factoryworkflow.SignalWithdraw, "dequeue issue 50"},
+		"カードを実装中にできない": {func(f factoryFakes) {
+			f.tracker.markErrs[mark{issue: "50", status: "Implementing"}] = errors.New("gh: missing the project scope")
+		}, "", "mark issue 50 as implementing on the board"},
+		"カードをPRレビュー中にできない": {func(f factoryFakes) {
+			openPullRequest(f)
+			f.tracker.markErrs[mark{issue: "50", status: "InReview"}] = errors.New("gh: missing the project scope")
+		}, "", "mark issue 50 as in review on the board"},
+		"カードをDoneにできない": {func(f factoryFakes) {
+			openPullRequest(f)
+			f.codeReview.states = []port.PullRequestState{port.PullRequestMerged}
+			f.tracker.markErrs[mark{issue: "50", status: "Done"}] = errors.New("gh: missing the project scope")
+		}, "", "mark issue 50 as done on the board"},
+		"カードを実装対象外にできない": {func(f factoryFakes) {
+			openPullRequest(f)
+			f.codeReview.states = []port.PullRequestState{port.PullRequestClosed}
+			f.tracker.markErrs[mark{issue: "50", status: "NotPlanned"}] = errors.New("gh: missing the project scope")
+		}, "", "mark issue 50 as not planned on the board"},
+		"Cellのディレクトリが読めない": {func(f factoryFakes) { f.paracell.workdirErr = errors.New("cell not found") }, "", "cell not found"},
+		"PRを探せない":          {func(f factoryFakes) { f.codeReview.lookupErr = errors.New("gh lookup failed") }, "", "gh lookup failed"},
 		"PRの状態が読めない": {func(f factoryFakes) {
 			openPullRequest(f)
-			f.tickets.stateErr = errors.New("gh state failed")
-		}, "gh state failed"},
-		"PRの状態が未知": {func(f factoryFakes) {
+			f.codeReview.stateErr = errors.New("gh state failed")
+		}, "", "gh state failed"},
+		"paracellで終えられない": {func(f factoryFakes) {
 			openPullRequest(f)
-			f.tickets.states = []string{"DRAFT"}
-		}, "DRAFT"},
-		"engineで終えられない": {func(f factoryFakes) {
+			f.codeReview.states = []port.PullRequestState{port.PullRequestMerged}
+			f.paracell.finishErr = errors.New("done failed")
+		}, "", "done failed"},
+		"paracellで中止できない": {func(f factoryFakes) {
 			openPullRequest(f)
-			f.tickets.states = []string{"MERGED"}
-			f.engine.finishErr = errors.New("done failed")
-		}, "done failed"},
-		"engineで中止できない": {func(f factoryFakes) {
-			openPullRequest(f)
-			f.tickets.states = []string{"CLOSED"}
-			f.engine.abandonErr = errors.New("state is locked")
-		}, "state is locked"},
+			f.codeReview.states = []port.PullRequestState{port.PullRequestClosed}
+			f.paracell.abandonErr = errors.New("state is locked")
+		}, "", "state is locked"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			fakes := newFakes()
 			tc.arrange(fakes)
 			env := newEnvironment(t, testSettings(), fakes)
-			signalStarted(env, "50")
+			if tc.signal == "" {
+				signalStarted(env, "50")
+			} else {
+				env.RegisterDelayedCallback(func() {
+					env.SignalWorkflow(tc.signal, nil)
+				}, time.Minute)
+			}
 
 			env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("50"))
 
@@ -430,19 +387,44 @@ func TestTicket_AC1_portのエラーは人に渡さずに理由を添えてworkf
 			if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), tc.reason) || !strings.Contains(err.Error(), "50") {
 				t.Fatalf("workflow error = %v, want it to mention %q and the issue", err, tc.reason)
 			}
-			if len(fakes.board.reported()) != 0 {
-				t.Fatalf("failures = %+v, want no report", fakes.board.reported())
+			if len(fakes.tracker.reported()) != 0 {
+				t.Fatalf("failures = %+v, want no report", fakes.tracker.reported())
 			}
 		})
 	}
 }
 
-func TestTicket_AC3_要対応の依頼に失敗したらworkflowをエラーにする(t *testing.T) {
+func TestTicket_AC4_依存で拒否された後に要対応ラベルが読めなければReportFailureを重ねずworkflowをエラーにする(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"CLOSED"}
-	fakes.engine.abandonResult = []ticket.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
-	fakes.board.reportErr = errors.New("gh comment failed")
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestClosed}
+	fakes.paracell.abandonResult = []port.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
+	fakes.tracker.hasFailureErr = errors.New("gh labels failed")
+	env := newEnvironment(t, testSettings(), fakes)
+	signalStarted(env, "51")
+
+	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("51"))
+
+	if !env.IsWorkflowCompleted() {
+		t.Fatal("workflow did not complete")
+	}
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "read the failure label of issue 51") || !strings.Contains(err.Error(), "gh labels failed") {
+		t.Fatalf("workflow error = %v, want the failed label read of issue 51", err)
+	}
+	if want := []failureReport{{issue: "51", message: "issues 40 modify the files it creates"}}; !slices.Equal(fakes.tracker.reported(), want) {
+		t.Fatalf("failures = %+v, want only the dependents rejection %+v", fakes.tracker.reported(), want)
+	}
+	if want := []string{"Queued", "Implementing", "InReview"}; !slices.Equal(fakes.tracker.statuses("51"), want) {
+		t.Fatalf("marks = %v, want the card left at %v", fakes.tracker.statuses("51"), want)
+	}
+}
+
+func TestTicket_AC4_ReportFailureに失敗したらworkflowをエラーにする(t *testing.T) {
+	fakes := newFakes()
+	openPullRequest(fakes)
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestClosed}
+	fakes.paracell.abandonResult = []port.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
+	fakes.tracker.reportErr = errors.New("gh comment failed")
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "52")
 
@@ -456,10 +438,10 @@ func TestTicket_AC3_要対応の依頼に失敗したらworkflowをエラーに�
 	}
 }
 
-func TestTicket_AC3_レビュー待ち中の指示はすぐresumeでagentに渡す(t *testing.T) {
+func TestTicket_AC4_レビュー待ち中の指示はすぐresumeでagentに渡す(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"MERGED"}
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestMerged}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "53")
 	env.RegisterDelayedCallback(func() {
@@ -477,30 +459,12 @@ func TestTicket_AC3_レビュー待ち中の指示はすぐresumeでagentに渡�
 	if resumed.Workdir != want.Workdir || resumed.Issue != want.Issue || resumed.Model != want.Model || resumed.SessionID != want.SessionID || !slices.Equal(resumed.Instructions, want.Instructions) {
 		t.Fatalf("resume request = %+v, want %+v", resumed, want)
 	}
-	if fakes.tickets.stateCalls != 1 || ticketStatus(t, env) != ticket.StatusDone {
-		t.Fatalf("state calls = %d, status = %s; want the resume before the first poll and Done", fakes.tickets.stateCalls, ticketStatus(t, env))
+	if fakes.codeReview.stateCalls != 1 || !slices.Equal(fakes.paracell.finished, []string{"53"}) {
+		t.Fatalf("state calls = %d, finished = %v; want the resume before the first poll and issue 53 finished", fakes.codeReview.stateCalls, fakes.paracell.finished)
 	}
 }
 
-func TestTicket_AC4_Queuedでnot_plannedならdequeueしてDroppedにし実装対象外にする(t *testing.T) {
-	fakes := newFakes()
-	env := newEnvironment(t, testSettings(), fakes)
-	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(factoryworkflow.SignalNotPlanned, nil)
-	}, time.Hour)
-
-	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("60"))
-
-	requireCompleted(t, env)
-	if ticketStatus(t, env) != ticket.StatusDropped || !slices.Equal(fakes.engine.dropped, []string{"60"}) {
-		t.Fatalf("status = %s, dropped = %v; want Dropped and issue 60 dequeued", ticketStatus(t, env), fakes.engine.dropped)
-	}
-	if want := []string{"キュー済み", "実装対象外"}; !slices.Equal(fakes.board.columns("60"), want) {
-		t.Fatalf("board moves = %v, want %v", fakes.board.columns("60"), want)
-	}
-}
-
-func TestTicket_AC4_Implementingでnot_plannedなら動いているagentを止めてabandonし実装対象外にする(t *testing.T) {
+func TestTicket_AC4_Implementingでnot_plannedを受けたら動いているagentを止めてabandonしMarkNotPlannedを呼ぶ(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
 	env := newEnvironment(t, testSettings(), fakes)
@@ -524,18 +488,18 @@ func TestTicket_AC4_Implementingでnot_plannedなら動いているagentを止�
 	if len(fakes.agent.resumes) != 0 {
 		t.Fatalf("resume calls = %d, want the agent not resumed", len(fakes.agent.resumes))
 	}
-	if ticketStatus(t, env) != ticket.StatusAbandoned || !slices.Equal(fakes.engine.abandoned, []string{"61"}) {
-		t.Fatalf("status = %s, abandoned = %v; want Abandoned and issue 61 abandoned", ticketStatus(t, env), fakes.engine.abandoned)
+	if !slices.Equal(fakes.paracell.abandoned, []string{"61"}) {
+		t.Fatalf("abandoned = %v, want issue 61 abandoned", fakes.paracell.abandoned)
 	}
-	if want := []string{"キュー済み", "実装中", "実装対象外"}; !slices.Equal(fakes.board.columns("61"), want) {
-		t.Fatalf("board moves = %v, want %v", fakes.board.columns("61"), want)
+	if want := []string{"Queued", "Implementing", "NotPlanned"}; !slices.Equal(fakes.tracker.statuses("61"), want) {
+		t.Fatalf("marks = %v, want %v", fakes.tracker.statuses("61"), want)
 	}
 }
 
-func TestTicket_AC4_InReviewでnot_plannedならabandonし実装対象外にする(t *testing.T) {
+func TestTicket_AC4_InReviewでnot_plannedを受けたらabandonしMarkNotPlannedを呼ぶ(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.states = []string{"OPEN"}
+	fakes.codeReview.states = []port.PullRequestState{port.PullRequestOpen}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "62")
 	env.RegisterDelayedCallback(func() {
@@ -545,21 +509,21 @@ func TestTicket_AC4_InReviewでnot_plannedならabandonし実装対象外にす�
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("62"))
 
 	requireCompleted(t, env)
-	if ticketStatus(t, env) != ticket.StatusAbandoned || !slices.Equal(fakes.engine.abandoned, []string{"62"}) {
-		t.Fatalf("status = %s, abandoned = %v; want Abandoned and issue 62 abandoned", ticketStatus(t, env), fakes.engine.abandoned)
+	if !slices.Equal(fakes.paracell.abandoned, []string{"62"}) {
+		t.Fatalf("abandoned = %v, want issue 62 abandoned", fakes.paracell.abandoned)
 	}
-	if want := []string{"キュー済み", "実装中", "PRレビュー中", "実装対象外"}; !slices.Equal(fakes.board.columns("62"), want) {
-		t.Fatalf("board moves = %v, want %v", fakes.board.columns("62"), want)
+	if want := []string{"Queued", "Implementing", "InReview", "NotPlanned"}; !slices.Equal(fakes.tracker.statuses("62"), want) {
+		t.Fatalf("marks = %v, want %v", fakes.tracker.statuses("62"), want)
 	}
 	if want := []string{"dispatch ticket.finished"}; !slices.Equal(fakes.events.targets(), want) {
 		t.Fatalf("deliveries = %v, want %v", fakes.events.targets(), want)
 	}
 }
 
-func TestTicket_AC4_Implementingでnot_plannedのabandonが依存で拒否されたらagentを再開せず実装中の列で要対応にする(t *testing.T) {
+func TestTicket_AC4_Implementingでnot_plannedのabandonが依存で拒否されたらagentを再開せずReportFailureを呼ぶ(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.engine.abandonResult = []ticket.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
+	fakes.paracell.abandonResult = []port.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "63")
 	fakes.agent.onImplement = func(ctx context.Context) error {
@@ -568,19 +532,22 @@ func TestTicket_AC4_Implementingでnot_plannedのabandonが依存で拒否され
 		return ctx.Err()
 	}
 	env.RegisterDelayedCallback(func() {
-		fakes.board.removeLabels("63")
+		fakes.tracker.clearFailure("63")
 	}, 5*time.Hour)
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("63"))
 
 	requireCompleted(t, env)
-	if want := []failureReport{{issue: "63", stage: "実装中", message: "issues 40 modify the files it creates"}}; !slices.Equal(fakes.board.reported(), want) {
-		t.Fatalf("failures = %+v, want %+v", fakes.board.reported(), want)
+	if want := []failureReport{{issue: "63", message: "issues 40 modify the files it creates"}}; !slices.Equal(fakes.tracker.reported(), want) {
+		t.Fatalf("failures = %+v, want %+v", fakes.tracker.reported(), want)
 	}
 	if len(fakes.agent.implements) != 1 || len(fakes.agent.resumes) != 0 {
 		t.Fatalf("implement calls = %d, resume calls = %d; want the agent not restarted", len(fakes.agent.implements), len(fakes.agent.resumes))
 	}
-	if ticketStatus(t, env) != ticket.StatusAbandoned || len(fakes.engine.abandoned) != 2 {
-		t.Fatalf("status = %s, abandon calls = %v; want Abandoned after the label was removed", ticketStatus(t, env), fakes.engine.abandoned)
+	if len(fakes.paracell.abandoned) != 2 {
+		t.Fatalf("abandon calls = %v, want a retry after the label was removed", fakes.paracell.abandoned)
+	}
+	if want := []string{"Queued", "Implementing", "NotPlanned"}; !slices.Equal(fakes.tracker.statuses("63"), want) {
+		t.Fatalf("marks = %v, want %v", fakes.tracker.statuses("63"), want)
 	}
 }

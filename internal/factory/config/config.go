@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
+	"github.com/hgsg11/paracell/internal/factory/adapter/githubproject"
 	"gopkg.in/yaml.v3"
 )
 
@@ -39,7 +39,7 @@ type Tickets struct {
 	Repository   string
 	Project      Project
 	StatusField  string
-	Columns      ticket.BoardColumns
+	Columns      githubproject.Columns
 	FailureLabel string
 }
 
@@ -113,8 +113,8 @@ func newConfig(raw file) (Config, error) {
 	if raw.Dispatch.MaxImplementing != nil {
 		maxImplementing = *raw.Dispatch.MaxImplementing
 	}
-	if _, err := ticket.NewImplementingSlots(maxImplementing, 0); err != nil {
-		return Config{}, fmt.Errorf("dispatch.maxImplementing: %w", err)
+	if maxImplementing < 1 {
+		return Config{}, fmt.Errorf("dispatch.maxImplementing must be at least 1, got %d", maxImplementing)
 	}
 	pollInterval := DefaultReviewPollInterval
 	if raw.Implement.ReviewPollInterval != "" {
@@ -149,7 +149,7 @@ func newTickets(raw file) (Tickets, error) {
 		return Tickets{}, fmt.Errorf("tickets.project.number must be at least 1, got %d", raw.Tickets.Project.Number)
 	}
 	status := raw.Tickets.Status
-	columns, err := ticket.NewBoardColumns(
+	columns, err := githubproject.NewColumns(
 		withDefault(status.Planning, DefaultPlanningColumn),
 		withDefault(status.Ready, DefaultReadyColumn),
 		withDefault(status.Queued, DefaultQueuedColumn),

@@ -435,23 +435,24 @@ paracell --version
 | --- | --- | --- | --- |
 | enqueue | Schedule `paracell-enqueue` | 5 分ごと（前の回が動いていれば飛ばす） | ボードを読む。Status が「実装待ち」で、engine に未登録で失敗ラベルの付いていない open な issue を古い順に、headless の `claude -p` が paracell-queue スキルでキューに登録し、登録できたら `ticket.enqueued` を発行する。カードを「計画中」か「実装対象外」に戻された開始前のチケットには `ticket.withdraw` を、not planned で閉じられたチケットには `ticket.not-planned` を送り、Ticket でない not planned の issue はカードを「実装対象外」にする |
 | dispatch | `dispatch` | `ticket.enqueued`・`ticket.finished` と、Schedule `paracell-dispatch`（1 時間ごと） | 待っているチケットを `maxImplementing` まで `paracell start --headless` と同じく開始し、`ticket.started` を発行する |
-| ticket | `ticket-<issue>` | `ticket.enqueued` / `ticket.started` | Cell の worktree で `claude -p` に実装から PR 作成までを任せ、`reviewPollInterval` ごとに PR の状態を読む。PR のコメントとレビューは読まず、agent を `--resume` で再開するのは `ticket.instruct` の指示だけ。merged なら `paracell done`、closed なら `paracell abandon` と同じく終える。遷移のたびにボードの Status を書く |
+| ticket | `ticket-<issue>` | `ticket.enqueued` / `ticket.started` | Cell の worktree で `claude -p` に実装から PR 作成までを任せ、`reviewPollInterval` ごとに PR の状態を読む。PR のコメントとレビューは読まず、agent を `--resume` で再開するのは `ticket.instruct` の指示だけ。merged なら `paracell done`、closed なら `paracell abandon` と同じく終える。手順の節目でボードの Status を書く |
 
-チケットの状態（`Queued`・`Implementing`・`InReview`・`Done`・`Abandoned`・`Dropped`）は `ticket-<issue>` の query `status` と Search Attribute `TicketStatus` で読めます。状態の持ち主は Temporal の Ticket で、ボードの Status はその写しです。factory が置く列を手で動かしても、次の遷移で書き戻します。
+チケットの状態はボードの Status 列で見ます。状態の正本はボードのカードで、Temporal の workflow は状態を持ちません（query `status` と Search Attribute `TicketStatus` はありません）。factory は手順の節目でカードを次の列に置き、すでにその列なら書きません。人がカードを動かしても factory は書き戻さず、動かした先がそのまま状態になります。
 
-| Status | 置く人 | Ticket |
+| Status | 置く人 | factory が置くとき |
 | --- | --- | --- |
-| 計画中 | 人 | Ticket にしない |
-| 実装待ち | 人 | factory がここから拾う |
-| キュー済み | factory | `Queued` |
-| 実装中 | factory | `Implementing` |
-| PRレビュー中 | factory | `InReview` |
-| Done | factory | `Done` |
-| 実装対象外 | 人または factory | `Abandoned` / `Dropped` |
+| 計画中 | 人 | 置かない（チケットにしない） |
+| 実装待ち | 人 | 置かない（factory がここから拾う） |
+| キュー済み | factory | `ticket-<issue>` が始まったとき |
+| 実装中 | factory | dispatch が開始したとき |
+| PRレビュー中 | factory | agent が PR を作ったとき |
+| Done | factory | PR が merged になり `paracell done` で終えたとき |
+| 実装対象外 | 人または factory | not planned で閉じられたとき、PR が closed で `paracell abandon` したとき |
+
+動いている `ticket-<issue>` は Temporal で一覧できます。
 
 ```sh
-temporal workflow query --workflow-id ticket-212 --name status
-temporal workflow list --query 'TicketStatus = "InReview"'
+temporal workflow list --query 'WorkflowType = "ticket" AND ExecutionStatus = "Running"'
 ```
 
 ### 起動する
@@ -502,7 +503,7 @@ temporal workflow list --query 'TicketStatus = "InReview"'
    | `--namespace` | `TEMPORAL_NAMESPACE` | `default` |
    | `--task-queue` | `PARACELL_FACTORY_TASK_QUEUE` | `paracell-factory` |
 
-   起動すると Search Attribute `TicketStatus` がなければ namespace に足し、Schedule `paracell-enqueue` と `paracell-dispatch` がなければ作ります。
+   起動すると Schedule `paracell-enqueue` と `paracell-dispatch` がなければ作ります。
 
 ### 人が手を入れる
 
@@ -522,7 +523,26 @@ temporal workflow list --query 'TicketStatus = "InReview"'
   temporal workflow list --query 'WorkflowType = "ticket" AND ExecutionStatus = "Failed"'
   temporal workflow show --workflow-id ticket-212
   ```
-- issue を not planned で閉じると、どの段階でもカードを「実装対象外」にします。`Queued` なら `paracell dequeue` と同じく取り消し、`Implementing`・`InReview` なら動いている agent を止めて `paracell abandon` と同じく中止します。Cell は残すので、片付けは `paracell clean` で行います。
+- issue を not planned で閉じると、どの段階でもカードを「実装対象外」にします。開始前（キュー済み）なら `paracell dequeue` と同じく取り消し、実装中・PRレビュー中なら動いている agent を止めて `paracell abandon` と同じく中止します。Cell は残すので、片付けは `paracell clean` で行います。
+
+### 状態を Temporal に持っていた factory から移る
+
+#226 で `ticket-<issue>` は状態を持たなくなり、ボードの Status 列が状態の正本になりました。workflow のコードが変わったので、動いている `ticket-<issue>` は新しい worker で replay できません（nondeterminism で失敗します）。新しい worker を起動する前に、動いている `ticket-<issue>` をなくします。
+
+1. 古い worker を動かしたまま、動いている `ticket-<issue>` を一覧する。
+
+   ```sh
+   temporal workflow list --query 'WorkflowType = "ticket" AND ExecutionStatus = "Running"'
+   ```
+
+2. 一覧が空になるまで古い worker で終わるのを待つ。待たない場合は、古い worker を止めてから残りを終了させる。
+
+   ```sh
+   temporal workflow terminate --query 'WorkflowType = "ticket" AND ExecutionStatus = "Running"' --reason "factory board status migration"
+   ```
+
+3. 終了させたチケットのうち、まだ開始していないものは、dispatch が開始するときに `ticket.started` で `ticket-<issue>` を作り直します。開始済みのものは engine に開始したまま残り、拾い直されないので、PR が merged なら `paracell done`、closed なら `paracell abandon` で手で終え、ボードのカードを「Done」か「実装対象外」に動かす。
+4. 古い worker を止め、新しい worker を起動する。namespace に残った Search Attribute `TicketStatus` は使わなくなるだけなので、消さなくてかまいません。
 
 ### #212 の factory から移る
 

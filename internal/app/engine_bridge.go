@@ -10,8 +10,7 @@ import (
 	"github.com/hgsg11/paracell/internal/engine/domain/plan"
 	"github.com/hgsg11/paracell/internal/engine/query"
 	"github.com/hgsg11/paracell/internal/engine/usecase"
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 )
 
 type ticketStarter interface {
@@ -39,7 +38,7 @@ type EngineBridge struct {
 	Dequeue ticketDequeuer
 }
 
-var _ port.EnginePort = EngineBridge{}
+var _ port.ParacellPort = EngineBridge{}
 
 func NewEngineBridge(root string, engine Engine) EngineBridge {
 	return EngineBridge{
@@ -52,32 +51,37 @@ func NewEngineBridge(root string, engine Engine) EngineBridge {
 	}
 }
 
-func (b EngineBridge) QueuedTickets(ctx context.Context) (ticket.RegisteredTickets, error) {
+func (b EngineBridge) QueuedTickets(ctx context.Context) (port.QueuedTickets, error) {
 	views, err := b.Tickets.ListTicketViews(ctx)
 	if err != nil {
-		return nil, err
+		return port.QueuedTickets{}, err
 	}
-	var registered ticket.RegisteredTickets
+	var queued port.QueuedTickets
 	for _, view := range views {
-		if view.HasTicket() {
-			registered = append(registered, ticket.RegisteredTicket{Issue: view.Issue, Started: view.IsStarted()})
+		if !view.HasTicket() {
+			continue
+		}
+		if view.IsStarted() {
+			queued.Started = append(queued.Started, view.Issue)
+		} else {
+			queued.Waiting = append(queued.Waiting, view.Issue)
 		}
 	}
-	return registered, nil
+	return queued, nil
 }
 
-func (b EngineBridge) StartTicket(ctx context.Context, issue string) (ticket.StartResult, error) {
+func (b EngineBridge) StartTicket(ctx context.Context, issue string) (port.StartResult, error) {
 	output, err := b.Start.Execute(ctx, usecase.StartTicketInput{Issue: issue, Headless: true})
 	if errors.Is(err, plan.ErrBlocked) {
-		return ticket.StartResultWaiting, nil
+		return port.StartResultWaiting, nil
 	}
 	if err != nil {
 		return "", err
 	}
 	if !output.Started {
-		return ticket.StartResultAlreadyStarted, nil
+		return port.StartResultAlreadyStarted, nil
 	}
-	return ticket.StartResultStarted, nil
+	return port.StartResultStarted, nil
 }
 
 func (b EngineBridge) TicketWorkdir(ctx context.Context, issue string) (string, error) {
@@ -97,12 +101,12 @@ func (b EngineBridge) FinishTicket(ctx context.Context, issue string) error {
 	return b.Finish.Execute(ctx, usecase.DoneTicketInput{Issue: issue})
 }
 
-func (b EngineBridge) AbandonTicket(ctx context.Context, issue string) (ticket.AbandonResult, error) {
+func (b EngineBridge) AbandonTicket(ctx context.Context, issue string) (port.AbandonResult, error) {
 	err := b.Abandon.Execute(ctx, usecase.AbandonTicketInput{Issue: issue})
 	if errors.Is(err, plan.ErrHasDependents) {
-		return ticket.AbandonResult{RejectedReason: err.Error()}, nil
+		return port.AbandonResult{RejectedReason: err.Error()}, nil
 	}
-	return ticket.AbandonResult{}, err
+	return port.AbandonResult{}, err
 }
 
 func (b EngineBridge) DropTicket(ctx context.Context, issue string) error {

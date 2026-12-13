@@ -9,23 +9,29 @@ import (
 	"time"
 
 	"github.com/hgsg11/paracell/internal/factory/activity"
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 	factoryworkflow "github.com/hgsg11/paracell/internal/factory/workflow"
+	"github.com/hgsg11/paracell/internal/factory/workflow/event"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 )
 
-type fakeEngine struct {
+type registeredTicket struct {
+	issue   string
+	started bool
+}
+
+type fakeParacell struct {
 	mu            sync.Mutex
-	tickets       ticket.RegisteredTickets
-	startResults  map[string]ticket.StartResult
+	tickets       []registeredTicket
+	startResults  map[string]port.StartResult
 	startErrs     map[string]error
 	workdirErr    error
 	finishErr     error
 	abandonErr    error
+	dropErr       error
 	onStart       func(issue string)
-	abandonResult []ticket.AbandonResult
+	abandonResult []port.AbandonResult
 	queuedCalls   int
 	started       []string
 	finished      []string
@@ -33,197 +39,264 @@ type fakeEngine struct {
 	dropped       []string
 }
 
-func (e *fakeEngine) QueuedTickets(context.Context) (ticket.RegisteredTickets, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.queuedCalls++
-	return append(ticket.RegisteredTickets(nil), e.tickets...), nil
+func (p *fakeParacell) QueuedTickets(context.Context) (port.QueuedTickets, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.queuedCalls++
+	var queued port.QueuedTickets
+	for _, ticket := range p.tickets {
+		if ticket.started {
+			queued.Started = append(queued.Started, ticket.issue)
+		} else {
+			queued.Waiting = append(queued.Waiting, ticket.issue)
+		}
+	}
+	return queued, nil
 }
 
-func (e *fakeEngine) StartTicket(_ context.Context, issue string) (ticket.StartResult, error) {
-	e.mu.Lock()
-	e.started = append(e.started, issue)
-	if err := e.startErrs[issue]; err != nil {
-		e.mu.Unlock()
+func (p *fakeParacell) StartTicket(_ context.Context, issue string) (port.StartResult, error) {
+	p.mu.Lock()
+	p.started = append(p.started, issue)
+	if err := p.startErrs[issue]; err != nil {
+		p.mu.Unlock()
 		return "", err
 	}
-	result, ok := e.startResults[issue]
+	result, ok := p.startResults[issue]
 	if !ok {
-		result = ticket.StartResultStarted
+		result = port.StartResultStarted
 	}
-	if result == ticket.StartResultStarted {
-		for i := range e.tickets {
-			if e.tickets[i].Issue == issue {
-				e.tickets[i].Started = true
+	if result == port.StartResultStarted {
+		for i := range p.tickets {
+			if p.tickets[i].issue == issue {
+				p.tickets[i].started = true
 			}
 		}
 	}
-	hook := e.onStart
-	e.onStart = nil
-	e.mu.Unlock()
+	hook := p.onStart
+	p.onStart = nil
+	p.mu.Unlock()
 	if hook != nil {
 		hook(issue)
 	}
 	return result, nil
 }
 
-func (e *fakeEngine) TicketWorkdir(_ context.Context, issue string) (string, error) {
-	if e.workdirErr != nil {
-		return "", e.workdirErr
+func (p *fakeParacell) TicketWorkdir(_ context.Context, issue string) (string, error) {
+	if p.workdirErr != nil {
+		return "", p.workdirErr
 	}
 	return "/project/.paracell/cells/" + issue, nil
 }
 
-func (e *fakeEngine) FinishTicket(_ context.Context, issue string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.finished = append(e.finished, issue)
-	return e.finishErr
+func (p *fakeParacell) FinishTicket(_ context.Context, issue string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.finished = append(p.finished, issue)
+	return p.finishErr
 }
 
-func (e *fakeEngine) AbandonTicket(_ context.Context, issue string) (ticket.AbandonResult, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.abandoned = append(e.abandoned, issue)
-	if e.abandonErr != nil {
-		return ticket.AbandonResult{}, e.abandonErr
+func (p *fakeParacell) AbandonTicket(_ context.Context, issue string) (port.AbandonResult, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.abandoned = append(p.abandoned, issue)
+	if p.abandonErr != nil {
+		return port.AbandonResult{}, p.abandonErr
 	}
-	if len(e.abandonResult) == 0 {
-		return ticket.AbandonResult{}, nil
+	if len(p.abandonResult) == 0 {
+		return port.AbandonResult{}, nil
 	}
-	result := e.abandonResult[0]
-	e.abandonResult = e.abandonResult[1:]
+	result := p.abandonResult[0]
+	p.abandonResult = p.abandonResult[1:]
 	return result, nil
 }
 
-func (e *fakeEngine) DropTicket(_ context.Context, issue string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.dropped = append(e.dropped, issue)
-	return nil
+func (p *fakeParacell) DropTicket(_ context.Context, issue string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.dropped = append(p.dropped, issue)
+	return p.dropErr
 }
 
-func (e *fakeEngine) register(issue string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.tickets = append(e.tickets, ticket.RegisteredTicket{Issue: issue})
+func (p *fakeParacell) register(issue string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.tickets = append(p.tickets, registeredTicket{issue: issue})
+}
+
+func (p *fakeParacell) abandonCalls() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.abandoned)
 }
 
 type failureReport struct {
 	issue   string
-	stage   string
 	message string
 }
 
-type cardMove struct {
+type mark struct {
 	issue  string
-	column string
+	status string
 }
 
-type fakeBoard struct {
-	mu        sync.Mutex
-	issues    ticket.Issues
-	labels    map[string][]string
-	moves     []cardMove
-	moveErrs  map[string]error
-	failures  []failureReport
-	reportErr error
+type fakeTracker struct {
+	mu                sync.Mutex
+	ready             []string
+	withdrawn         []string
+	notPlannedTickets []string
+	notPlannedCards   []string
+	failed            map[string]bool
+	queryArgs         map[string][]string
+	marks             []mark
+	markErrs          map[mark]error
+	failures          []failureReport
+	reportErr         error
+	hasFailureErr     error
+	hasFailureCalls   int
 }
 
-func (b *fakeBoard) BoardIssues(context.Context) (ticket.Issues, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var issues ticket.Issues
-	for _, issue := range b.issues {
-		issue.Labels = append(slices.Clone(issue.Labels), b.labels[issue.Number]...)
-		issues = append(issues, issue)
+func (t *fakeTracker) ReadyTickets(_ context.Context, registered []string) ([]string, error) {
+	return t.answer("ReadyTickets", registered, t.ready), nil
+}
+
+func (t *fakeTracker) WithdrawnTickets(_ context.Context, waiting []string) ([]string, error) {
+	return t.answer("WithdrawnTickets", waiting, t.withdrawn), nil
+}
+
+func (t *fakeTracker) NotPlannedTickets(_ context.Context, registered []string) ([]string, error) {
+	return t.answer("NotPlannedTickets", registered, t.notPlannedTickets), nil
+}
+
+func (t *fakeTracker) NotPlannedCards(_ context.Context, registered []string) ([]string, error) {
+	return t.answer("NotPlannedCards", registered, t.notPlannedCards), nil
+}
+
+func (t *fakeTracker) answer(query string, issues []string, configured []string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.queryArgs[query] = slices.Clone(issues)
+	return slices.Clone(configured)
+}
+
+func (t *fakeTracker) argsOf(query string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.queryArgs[query])
+}
+
+func (t *fakeTracker) HasFailure(_ context.Context, issue string) (bool, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.hasFailureCalls++
+	if t.hasFailureErr != nil {
+		return false, t.hasFailureErr
 	}
-	return issues, nil
+	return t.failed[issue], nil
 }
 
-func (b *fakeBoard) IssueLabels(_ context.Context, issue string) (ticket.Labels, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.labels[issue]), nil
+func (t *fakeTracker) MarkQueued(_ context.Context, issue string) error {
+	return t.record(issue, "Queued")
 }
 
-func (b *fakeBoard) MoveCard(_ context.Context, issue string, column string) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := b.moveErrs[issue]; err != nil {
+func (t *fakeTracker) MarkImplementing(_ context.Context, issue string) error {
+	return t.record(issue, "Implementing")
+}
+
+func (t *fakeTracker) MarkInReview(_ context.Context, issue string) error {
+	return t.record(issue, "InReview")
+}
+
+func (t *fakeTracker) MarkDone(_ context.Context, issue string) error {
+	return t.record(issue, "Done")
+}
+
+func (t *fakeTracker) MarkNotPlanned(_ context.Context, issue string) error {
+	return t.record(issue, "NotPlanned")
+}
+
+func (t *fakeTracker) record(issue string, status string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err := t.markErrs[mark{issue: issue, status: status}]; err != nil {
 		return err
 	}
-	b.moves = append(b.moves, cardMove{issue: issue, column: column})
+	t.marks = append(t.marks, mark{issue: issue, status: status})
 	return nil
 }
 
-func (b *fakeBoard) ReportFailure(_ context.Context, issue string, stage string, message string) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.reportErr != nil {
-		return b.reportErr
+func (t *fakeTracker) ReportFailure(_ context.Context, issue string, message string) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.reportErr != nil {
+		return t.reportErr
 	}
-	b.labels[issue] = append(b.labels[issue], "要対応")
-	b.failures = append(b.failures, failureReport{issue: issue, stage: stage, message: message})
+	t.failed[issue] = true
+	t.failures = append(t.failures, failureReport{issue: issue, message: message})
 	return nil
 }
 
-func (b *fakeBoard) removeLabels(issue string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	delete(b.labels, issue)
+func (t *fakeTracker) clearFailure(issue string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.failed, issue)
 }
 
-func (b *fakeBoard) reported() []failureReport {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.Clone(b.failures)
+func (t *fakeTracker) reported() []failureReport {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.failures)
 }
 
-func (b *fakeBoard) columns(issue string) []string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var columns []string
-	for _, move := range b.moves {
-		if move.issue == issue {
-			columns = append(columns, move.column)
+func (t *fakeTracker) statuses(issue string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var statuses []string
+	for _, recorded := range t.marks {
+		if recorded.issue == issue {
+			statuses = append(statuses, recorded.status)
 		}
 	}
-	return columns
+	return statuses
 }
 
-type fakeTickets struct {
+type fakeCodeReview struct {
 	mu         sync.Mutex
 	lookup     port.PullRequestLookup
 	lookupErr  error
-	states     []string
+	states     []port.PullRequestState
 	stateErr   error
 	stateCalls int
 }
 
-func (s *fakeTickets) FindPullRequest(context.Context, string) (port.PullRequestLookup, error) {
-	return s.lookup, s.lookupErr
+func (c *fakeCodeReview) FindPullRequest(context.Context, string) (port.PullRequestLookup, error) {
+	return c.lookup, c.lookupErr
 }
 
-func (s *fakeTickets) PullRequestState(context.Context, int) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.stateCalls++
-	if s.stateErr != nil {
-		return "", s.stateErr
+func (c *fakeCodeReview) PullRequestState(context.Context, int) (port.PullRequestState, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stateCalls++
+	if c.stateErr != nil {
+		return "", c.stateErr
 	}
-	state := s.states[0]
-	if len(s.states) > 1 {
-		s.states = s.states[1:]
+	state := c.states[0]
+	if len(c.states) > 1 {
+		c.states = c.states[1:]
 	}
 	return state, nil
 }
 
+func (c *fakeCodeReview) setStates(states ...port.PullRequestState) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.states = states
+}
+
 type fakeAgent struct {
 	mu          sync.Mutex
-	engine      *fakeEngine
+	paracell    *fakeParacell
 	accepts     map[string]bool
-	queueReport ticket.QueueReport
+	queueReport port.QueueReport
 	queueErr    error
 	failures    int
 	onImplement func(ctx context.Context) error
@@ -232,13 +305,13 @@ type fakeAgent struct {
 	resumes     []port.ResumeRequest
 }
 
-func (a *fakeAgent) QueueTicket(_ context.Context, issue string) (ticket.QueueReport, error) {
+func (a *fakeAgent) QueueTicket(_ context.Context, issue string) (port.QueueReport, error) {
 	a.mu.Lock()
 	a.queued = append(a.queued, issue)
 	a.mu.Unlock()
 	if a.accepts[issue] {
-		a.engine.register(issue)
-		return ticket.QueueReport{Result: ticket.QueueResultQueued}, nil
+		a.paracell.register(issue)
+		return port.QueueReport{Result: port.QueueResultQueued}, nil
 	}
 	return a.queueReport, a.queueErr
 }
@@ -274,11 +347,11 @@ func (a *fakeAgent) nextResult() error {
 
 type fakeEvents struct {
 	mu          sync.Mutex
-	deliveries  []port.Delivery
+	deliveries  []event.Delivery
 	deliverErrs map[string]error
 }
 
-func (e *fakeEvents) Deliver(_ context.Context, delivery port.Delivery) error {
+func (e *fakeEvents) Deliver(_ context.Context, delivery event.Delivery) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.deliverErrs[delivery.WorkflowID]; err != nil {
@@ -309,30 +382,26 @@ func (e *fakeEvents) workflowTypes() []string {
 }
 
 type factoryFakes struct {
-	engine  *fakeEngine
-	board   *fakeBoard
-	tickets *fakeTickets
-	agent   *fakeAgent
-	events  *fakeEvents
+	paracell   *fakeParacell
+	tracker    *fakeTracker
+	codeReview *fakeCodeReview
+	agent      *fakeAgent
+	events     *fakeEvents
 }
 
 func newFakes() factoryFakes {
-	engine := &fakeEngine{startResults: map[string]ticket.StartResult{}, startErrs: map[string]error{}}
+	paracell := &fakeParacell{startResults: map[string]port.StartResult{}, startErrs: map[string]error{}}
 	return factoryFakes{
-		engine:  engine,
-		board:   &fakeBoard{labels: map[string][]string{}, moveErrs: map[string]error{}},
-		tickets: &fakeTickets{},
-		agent:   &fakeAgent{engine: engine, accepts: map[string]bool{}},
-		events:  &fakeEvents{deliverErrs: map[string]error{}},
+		paracell:   paracell,
+		tracker:    &fakeTracker{failed: map[string]bool{}, queryArgs: map[string][]string{}, markErrs: map[mark]error{}},
+		codeReview: &fakeCodeReview{},
+		agent:      &fakeAgent{paracell: paracell, accepts: map[string]bool{}},
+		events:     &fakeEvents{deliverErrs: map[string]error{}},
 	}
 }
 
 func testSettings() factoryworkflow.Settings {
-	columns, err := ticket.NewBoardColumns("計画中", "実装待ち", "キュー済み", "実装中", "PRレビュー中", "Done", "実装対象外")
-	if err != nil {
-		panic(err)
-	}
-	return factoryworkflow.Settings{Columns: columns, FailureLabel: "要対応", MaxImplementing: 3, Model: "opus", ReviewPollInterval: 3 * time.Minute, FailurePollInterval: 5 * time.Minute}
+	return factoryworkflow.Settings{MaxImplementing: 3, Model: "opus", ReviewPollInterval: 3 * time.Minute, FailurePollInterval: 5 * time.Minute}
 }
 
 func newEnvironment(t *testing.T, settings factoryworkflow.Settings, fakes factoryFakes) *testsuite.TestWorkflowEnvironment {
@@ -345,9 +414,9 @@ func newEnvironment(t *testing.T, settings factoryworkflow.Settings, fakes facto
 	env.RegisterWorkflowWithOptions(flows.DispatchTick, workflow.RegisterOptions{Name: factoryworkflow.DispatchTickWorkflowName})
 	env.RegisterWorkflowWithOptions(flows.Ticket, workflow.RegisterOptions{Name: factoryworkflow.TicketWorkflowName})
 	env.RegisterActivity(&activity.Activities{
-		Engine:            fakes.engine,
-		Board:             fakes.board,
-		Tickets:           fakes.tickets,
+		Paracell:          fakes.paracell,
+		TicketTracker:     fakes.tracker,
+		CodeReview:        fakes.codeReview,
 		Agent:             fakes.agent,
 		Events:            fakes.events,
 		HeartbeatInterval: 10 * time.Millisecond,

@@ -1,4 +1,4 @@
-package github
+package githubpr
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/hgsg11/paracell/internal/factory/adapter/command"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
 )
 
 const noPullRequestMessage = "no pull requests found"
@@ -22,7 +22,7 @@ type Adapter struct {
 	Repository string
 }
 
-var _ port.TicketSourcePort = Adapter{}
+var _ port.CodeReviewPort = Adapter{}
 
 type pullRequestRecord struct {
 	Number int    `json:"number"`
@@ -44,7 +44,7 @@ func (a Adapter) FindPullRequest(ctx context.Context, workdir string) (port.Pull
 	return port.PullRequestLookup{Found: true, Number: record.Number}, nil
 }
 
-func (a Adapter) PullRequestState(ctx context.Context, number int) (string, error) {
+func (a Adapter) PullRequestState(ctx context.Context, number int) (port.PullRequestState, error) {
 	output, err := a.Runner.Output(ctx, command.Command{Name: "gh", Args: []string{"pr", "view", strconv.Itoa(number), "--repo", a.Repository, "--json", "state"}})
 	if err != nil {
 		return "", fmt.Errorf("view pull request %d: %w", number, err)
@@ -53,5 +53,9 @@ func (a Adapter) PullRequestState(ctx context.Context, number int) (string, erro
 	if err := json.Unmarshal([]byte(output), &record); err != nil {
 		return "", fmt.Errorf("read pull request %d: %w", number, err)
 	}
-	return record.State, nil
+	state, err := port.NewPullRequestState(record.State)
+	if err != nil {
+		return "", fmt.Errorf("read pull request %d: %w", number, err)
+	}
+	return state, nil
 }

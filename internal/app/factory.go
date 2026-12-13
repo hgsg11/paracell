@@ -10,9 +10,10 @@ import (
 
 	"github.com/hgsg11/paracell/internal/engine/adapter/system"
 	"github.com/hgsg11/paracell/internal/factory"
-	"github.com/hgsg11/paracell/internal/factory/adapter/agent"
+	"github.com/hgsg11/paracell/internal/factory/adapter/claude"
 	"github.com/hgsg11/paracell/internal/factory/adapter/command"
-	"github.com/hgsg11/paracell/internal/factory/adapter/github"
+	"github.com/hgsg11/paracell/internal/factory/adapter/githubpr"
+	"github.com/hgsg11/paracell/internal/factory/adapter/githubproject"
 	factoryconfig "github.com/hgsg11/paracell/internal/factory/config"
 	"github.com/hgsg11/paracell/internal/factory/workflow"
 	"go.temporal.io/sdk/client"
@@ -65,28 +66,26 @@ func runFactory(ctx context.Context, root string, flags FactoryConnection, runne
 	defer stop()
 	execRunner := command.ExecRunner{}
 	factoryWorker, err := factory.NewWorker(ctx, temporalClient, factory.Options{
-		Namespace: connection.Namespace,
 		TaskQueue: connection.TaskQueue,
 		Settings: workflow.Settings{
-			Columns:             cfg.Tickets.Columns,
-			FailureLabel:        cfg.Tickets.FailureLabel,
 			MaxImplementing:     cfg.Dispatch.MaxImplementing,
 			Model:               cfg.Implement.Model,
 			ReviewPollInterval:  cfg.Implement.ReviewPollInterval,
 			FailurePollInterval: factoryconfig.FailurePollInterval,
 		},
 	}, factory.Ports{
-		Engine: NewEngineBridge(root, NewEngine(root, runner)),
-		Board: github.BoardAdapter{
+		Paracell: NewEngineBridge(root, NewEngine(root, runner)),
+		TicketTracker: githubproject.Adapter{
 			Runner:        execRunner,
 			Repository:    cfg.Tickets.Repository,
 			Owner:         cfg.Tickets.Project.Owner,
 			ProjectNumber: cfg.Tickets.Project.Number,
 			StatusField:   cfg.Tickets.StatusField,
+			Columns:       cfg.Tickets.Columns,
 			FailureLabel:  cfg.Tickets.FailureLabel,
 		},
-		Tickets: github.Adapter{Runner: execRunner, Repository: cfg.Tickets.Repository},
-		Agent:   agent.ClaudeAdapter{Runner: execRunner, Root: root},
+		CodeReview: githubpr.Adapter{Runner: execRunner, Repository: cfg.Tickets.Repository},
+		Agent:      claude.Adapter{Runner: execRunner, Root: root},
 	})
 	if err != nil {
 		return err

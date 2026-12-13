@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
-	"github.com/hgsg11/paracell/internal/factory/port"
+	"github.com/hgsg11/paracell/internal/factory/domain/port"
+	"github.com/hgsg11/paracell/internal/factory/workflow/event"
 	sdkactivity "go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/testsuite"
@@ -20,8 +20,8 @@ type heartbeatWaitingAgent struct {
 	result    error
 }
 
-func (a heartbeatWaitingAgent) QueueTicket(context.Context, string) (ticket.QueueReport, error) {
-	return ticket.QueueReport{Result: ticket.QueueResultQueued}, a.wait()
+func (a heartbeatWaitingAgent) QueueTicket(context.Context, string) (port.QueueReport, error) {
+	return port.QueueReport{Result: port.QueueResultQueued}, a.wait()
 }
 
 func (a heartbeatWaitingAgent) Implement(context.Context, port.ImplementRequest) error {
@@ -85,8 +85,8 @@ func TestActivities_AC2_QueueTicketはagentの報告を返す(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var report ticket.QueueReport
-	if err := encoded.Get(&report); err != nil || report.Result != ticket.QueueResultQueued {
+	var report port.QueueReport
+	if err := encoded.Get(&report); err != nil || report.Result != port.QueueResultQueued {
 		t.Fatalf("QueueTicket = %+v, %v; want the queued report", report, err)
 	}
 }
@@ -135,7 +135,7 @@ type failingEvents struct {
 	delivered []string
 }
 
-func (e *failingEvents) Deliver(_ context.Context, delivery port.Delivery) error {
+func (e *failingEvents) Deliver(_ context.Context, delivery event.Delivery) error {
 	e.delivered = append(e.delivered, delivery.WorkflowID)
 	return e.err
 }
@@ -146,9 +146,9 @@ func TestActivities_AC3_Publishは配信に失敗したらそこで止めてエ�
 	events := &failingEvents{err: errors.New("temporal unavailable")}
 	activities := &Activities{Events: events}
 	env.RegisterActivity(activities)
-	deliveries := []port.Delivery{
-		{WorkflowID: "ticket-1", Event: port.Event{Name: "ticket.started", Issue: "1"}},
-		{WorkflowID: "dispatch", Event: port.Event{Name: "ticket.started", Issue: "1"}},
+	deliveries := []event.Delivery{
+		{WorkflowID: "ticket-1", Event: event.Event{Name: "ticket.started", Issue: "1"}},
+		{WorkflowID: "dispatch", Event: event.Event{Name: "ticket.started", Issue: "1"}},
 	}
 
 	_, err := env.ExecuteActivity(activities.Publish, deliveries)
