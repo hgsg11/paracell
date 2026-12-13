@@ -11,8 +11,8 @@ The interactive `paracell` skill prepares tickets with a person and dispatches w
 
 ## Apply the Gate First
 
-- If `PARACELL_CELL` is non-empty, do nothing: print why on one line, then `RESULT: rejected`.
-- Resolve the project root from `$PARACELL_ROOT` or the nearest ancestor containing `paracell.yaml`. If there is none, report it and end with `RESULT: rejected`.
+- If `PARACELL_CELL` is non-empty, do nothing: print why on one line, then `RESULT: deferred`.
+- Resolve the project root from `$PARACELL_ROOT` or the nearest ancestor containing `paracell.yaml`. If there is none, report it and end with `RESULT: deferred`.
 
 ## Never Do These
 
@@ -26,6 +26,7 @@ The interactive `paracell` skill prepares tickets with a person and dispatches w
 1. **Read the ticket** with its comments through the provider's CLI (for GitHub Issues, `gh issue view <id> --comments`). The body is the source of truth; comments add context but do not override it.
 2. **Select the template and branch prefix.** Read the complete root `paracell.yaml`. Select the template and the branch prefix by the rules in the `paracell` skill's "Select an Existing Template" section (`../paracell/SKILL.md`); follow that section instead of restating it here. Where that section would stop and explain, reject instead.
 3. **Read the other declarations** with `paracell planned` (columns `KIND`, `PATH`, `ISSUE`, `TITLE` for the plan of every registered ticket, started or not). When you declare a file another plan already declares, spell its path exactly the same way.
+   - When the ticket names another open ticket it must come after, and `paracell planned` does not list that ticket, do not queue: print which ticket it waits for, then end with `RESULT: deferred`. The caller tries again later; this is not a rejection.
 4. **Find the files to change.** Start from the files the ticket names. Search the code for the other files the ticket cannot be completed without changing: callers of a function whose signature changes, tests, documentation, and configuration. Add a file only when the code shows it must change; do not add files on a guess.
 5. **Write each path** relative to the directory containing `paracell.yaml`, separated by `/`. Declare files only: no absolute path, no `..`, no directory or trailing `/`, and no glob characters (`*?[]{}`).
 6. **Classify each path.** A file that exists on disk now is `modify`, including a file the ticket deletes. A file that does not exist is `create`. A file an earlier plan declares as create is `modify`.
@@ -53,12 +54,14 @@ The interactive `paracell` skill prepares tickets with a person and dispatches w
 10. **Retry once, only for classification.** When `queue` rejects the ticket only with `issue <id>: plan has invalid paths:` lines of the forms `modify "<path>": does not exist on disk and no earlier plan creates it` or `create "<path>": already exists on disk`, change the kind of each listed path in the declaration file to the other kind, then run `queue` once more. Do not retry any other error, including `create "<path>": already declared as create by ticket <ticket>`, an unknown template or prefix, a path format or declaration file format error, an empty title, or an open ticket or existing cell for the ticket.
 11. **Comment on the ticket** through the provider.
     - Queued: the selected template and why, the prefix, the declared `modify` and `create` paths, and the `queue` output (ready for `paracell start`, or which tickets it waits for).
-    - Rejected: the error, and what a person should fix in the ticket (for example, name the files to change, or name a target that a template provides) before labeling it again.
-12. **End with the result line.** The very last line of your output is exactly one of the following, and appears nowhere else; the calling script relabels the ticket from it:
+    - Rejected: do not comment. Print the error and what a person should fix in the ticket (for example, name the files to change, or name a target that a template provides) before the result line; the caller reports the rejection on the ticket.
+    - Deferred: do not comment. Print the error or what the ticket waits for before the result line; the caller tries again later.
+12. **End with the result line.** The very last line of your output is exactly one of the following, and appears nowhere else; the caller reads the outcome from it:
 
     ```text
     RESULT: queued
     RESULT: rejected
+    RESULT: deferred
     ```
 
-    Print `RESULT: queued` only when `paracell queue` succeeded. Every other ending, including a failed comment after a successful queue, still uses the line that matches the queue outcome.
+    Print `RESULT: queued` only when `paracell queue` succeeded. Print `RESULT: rejected` only when the ticket's content causes the rejection: the template or prefix cannot be selected in step 2, the files to change cannot be identified in step 4, or `queue` rejects the declared paths, the title, or the plan. Print `RESULT: deferred` for every other ending that does not queue: the gate, the waiting ticket in step 3, a failure of the provider's CLI or `paracell planned`, and a `queue` error not caused by the ticket, such as a version conflict. A failed comment after a successful queue still ends with `RESULT: queued`.

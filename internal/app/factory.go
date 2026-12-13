@@ -68,22 +68,25 @@ func runFactory(ctx context.Context, root string, flags FactoryConnection, runne
 		Namespace: connection.Namespace,
 		TaskQueue: connection.TaskQueue,
 		Settings: workflow.Settings{
-			FailedLabel:        cfg.Tickets.FailedLabel,
-			MaxImplementing:    cfg.Dispatch.MaxImplementing,
-			Model:              cfg.Implement.Model,
-			ReviewPollInterval: cfg.Implement.ReviewPollInterval,
+			Columns:             cfg.Tickets.Columns,
+			FailureLabel:        cfg.Tickets.FailureLabel,
+			MaxImplementing:     cfg.Dispatch.MaxImplementing,
+			Model:               cfg.Implement.Model,
+			ReviewPollInterval:  cfg.Implement.ReviewPollInterval,
+			FailurePollInterval: factoryconfig.FailurePollInterval,
 		},
 	}, factory.Ports{
 		Engine: NewEngineBridge(root, NewEngine(root, runner)),
-		Tickets: github.Adapter{
-			Runner:       execRunner,
-			Repository:   cfg.Tickets.Repository,
-			Authors:      cfg.Tickets.Select.Authors,
-			Labels:       cfg.Tickets.Select.Labels,
-			CreatedSince: cfg.Tickets.Select.CreatedSince,
-			FailedLabel:  cfg.Tickets.FailedLabel,
+		Board: github.BoardAdapter{
+			Runner:        execRunner,
+			Repository:    cfg.Tickets.Repository,
+			Owner:         cfg.Tickets.Project.Owner,
+			ProjectNumber: cfg.Tickets.Project.Number,
+			StatusField:   cfg.Tickets.StatusField,
+			FailureLabel:  cfg.Tickets.FailureLabel,
 		},
-		Agent: agent.ClaudeAdapter{Runner: execRunner, Root: root},
+		Tickets: github.Adapter{Runner: execRunner, Repository: cfg.Tickets.Repository},
+		Agent:   agent.ClaudeAdapter{Runner: execRunner, Root: root},
 	})
 	if err != nil {
 		return err

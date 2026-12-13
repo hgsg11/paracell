@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
 	"github.com/hgsg11/paracell/internal/factory/port"
 	sdkactivity "go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
@@ -19,7 +20,9 @@ type heartbeatWaitingAgent struct {
 	result    error
 }
 
-func (a heartbeatWaitingAgent) QueueTicket(context.Context, string) error { return a.wait() }
+func (a heartbeatWaitingAgent) QueueTicket(context.Context, string) (ticket.QueueReport, error) {
+	return ticket.QueueReport{Result: ticket.QueueResultQueued}, a.wait()
+}
 
 func (a heartbeatWaitingAgent) Implement(context.Context, port.ImplementRequest) error {
 	return a.wait()
@@ -72,6 +75,22 @@ func TestActivities_AC3_agentの実行中はheartbeatを記録する(t *testing.
 	}
 }
 
+func TestActivities_AC2_QueueTicketはagentの報告を返す(t *testing.T) {
+	env, heartbeat := newHeartbeatEnvironment()
+	activities := &Activities{Agent: heartbeatWaitingAgent{heartbeat: heartbeat}, HeartbeatInterval: time.Millisecond}
+	env.RegisterActivity(activities)
+
+	encoded, err := env.ExecuteActivity(activities.QueueTicket, "7")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report ticket.QueueReport
+	if err := encoded.Get(&report); err != nil || report.Result != ticket.QueueResultQueued {
+		t.Fatalf("QueueTicket = %+v, %v; want the queued report", report, err)
+	}
+}
+
 func TestActivities_AC3_agentのエラーを返す(t *testing.T) {
 	env, heartbeat := newHeartbeatEnvironment()
 	activities := &Activities{Agent: heartbeatWaitingAgent{heartbeat: heartbeat, result: errors.New("claude exited with status 1")}, HeartbeatInterval: time.Millisecond}
@@ -81,6 +100,33 @@ func TestActivities_AC3_agentのエラーを返す(t *testing.T) {
 
 	if err == nil || !strings.Contains(err.Error(), "claude exited with status 1") {
 		t.Fatalf("Implement error = %v, want the agent error", err)
+	}
+}
+
+type recordingAgent struct {
+	heartbeatWaitingAgent
+	implements []port.ImplementRequest
+}
+
+func (a *recordingAgent) Implement(_ context.Context, request port.ImplementRequest) error {
+	a.implements = append(a.implements, request)
+	return nil
+}
+
+func TestActivities_AC1_Implementはactivityの試行回数をagentに渡す(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	agent := &recordingAgent{}
+	activities := &Activities{Agent: agent, HeartbeatInterval: time.Hour}
+	env.RegisterActivity(activities)
+
+	_, err := env.ExecuteActivity(activities.Implement, port.ImplementRequest{Issue: "7", SessionID: "s-1"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agent.implements) != 1 || agent.implements[0].Attempt != 1 || agent.implements[0].SessionID != "s-1" {
+		t.Fatalf("implements = %+v, want one request with attempt 1", agent.implements)
 	}
 }
 

@@ -9,13 +9,14 @@ import (
 
 var ErrTransitionRejected = errors.New("ticket transition rejected")
 
-var escalatableStatuses = []TicketStatus{StatusImplementing, StatusInReview}
+var abandonableStatuses = []TicketStatus{StatusImplementing, StatusInReview}
 
 type Ticket struct {
-	issue           string
-	status          TicketStatus
-	pullRequest     int
-	handledFeedback []string
+	issue            string
+	status           TicketStatus
+	pullRequest      int
+	handledFeedback  []string
+	abandonRequested bool
 }
 
 func NewTicket(issue string) (Ticket, error) {
@@ -32,9 +33,7 @@ func (t Ticket) Status() TicketStatus { return t.status }
 
 func (t Ticket) PullRequest() int { return t.pullRequest }
 
-func (t Ticket) CanEscalate() bool {
-	return slices.Contains(escalatableStatuses, t.status)
-}
+func (t Ticket) IsAbandonRequested() bool { return t.abandonRequested }
 
 func (t *Ticket) Start() error {
 	return t.move(StatusImplementing, StatusQueued)
@@ -59,16 +58,16 @@ func (t *Ticket) Complete() error {
 	return t.move(StatusDone, StatusInReview)
 }
 
+func (t *Ticket) RequestAbandon() error {
+	if !slices.Contains(abandonableStatuses, t.status) {
+		return fmt.Errorf("ticket %s cannot be abandoned in %s: %w", t.issue, t.status, ErrTransitionRejected)
+	}
+	t.abandonRequested = true
+	return nil
+}
+
 func (t *Ticket) Abandon() error {
-	return t.move(StatusAbandoned, StatusInReview, StatusNeedsHuman)
-}
-
-func (t *Ticket) Escalate() error {
-	return t.move(StatusNeedsHuman, escalatableStatuses...)
-}
-
-func (t *Ticket) Retry() error {
-	return t.move(StatusImplementing, StatusNeedsHuman)
+	return t.move(StatusAbandoned, abandonableStatuses...)
 }
 
 func (t Ticket) UnhandledFeedback(items []Feedback) []Feedback {

@@ -429,19 +429,29 @@ paracell --version
 
 ## ソフトウェアファクトリー
 
-`paracell factory` は、issue の取得からキュー登録、開始、実装、レビュー対応、完了までを Temporal で回す worker を起動します。Temporal サーバーは別に起動しておきます。
+`paracell factory` は、GitHub Projects のボードからのチケットの取得、キュー登録、開始、実装、レビュー対応、完了までを Temporal で回す worker を起動します。Temporal サーバーは別に起動しておきます。
 
 | workflow | ID | 起動 | すること |
 | --- | --- | --- | --- |
-| enqueue | Schedule `paracell-enqueue` | 5 分ごと（前の回が動いていれば飛ばす） | 選択条件に合い、engine に未登録で `failedLabel` の付いていない issue を古い順に、headless の `claude -p` が paracell-queue スキルでキューに登録する。登録できたら `ticket.enqueued` を発行し、できなければ issue にコメントして `failedLabel` を付ける |
+| enqueue | Schedule `paracell-enqueue` | 5 分ごと（前の回が動いていれば飛ばす） | ボードを読む。Status が「実装待ち」で、engine に未登録で失敗ラベルの付いていない open な issue を古い順に、headless の `claude -p` が paracell-queue スキルでキューに登録し、登録できたら `ticket.enqueued` を発行する。カードを「計画中」か「実装対象外」に戻された開始前のチケットには `ticket.withdraw` を、not planned で閉じられたチケットには `ticket.not-planned` を送り、Ticket でない not planned の issue はカードを「実装対象外」にする |
 | dispatch | `dispatch` | `ticket.enqueued`・`ticket.finished` と、Schedule `paracell-dispatch`（1 時間ごと） | 待っているチケットを `maxImplementing` まで `paracell start --headless` と同じく開始し、`ticket.started` を発行する |
-| ticket | `ticket-<issue>` | `ticket.enqueued` / `ticket.started` | Cell の worktree で `claude -p` に実装から PR 作成までを任せ、`reviewPollInterval` ごとに PR を見て新しいコメントとレビューに `--resume` で対応させる。merged なら `paracell done`、closed なら `paracell abandon` と同じく終える |
+| ticket | `ticket-<issue>` | `ticket.enqueued` / `ticket.started` | Cell の worktree で `claude -p` に実装から PR 作成までを任せ、`reviewPollInterval` ごとに PR を見て新しいコメントとレビューに `--resume` で対応させる。merged なら `paracell done`、closed なら `paracell abandon` と同じく終える。遷移のたびにボードの Status を書く |
 
-チケットの状態（`Queued`・`Implementing`・`InReview`・`NeedsHuman`・`Done`・`Abandoned`・`Dropped`）は `ticket-<issue>` の query `status` と Search Attribute `TicketStatus` で読めます。
+チケットの状態（`Queued`・`Implementing`・`InReview`・`Done`・`Abandoned`・`Dropped`）は `ticket-<issue>` の query `status` と Search Attribute `TicketStatus` で読めます。状態の持ち主は Temporal の Ticket で、ボードの Status はその写しです。factory が置く列を手で動かしても、次の遷移で書き戻します。
+
+| Status | 置く人 | Ticket |
+| --- | --- | --- |
+| 計画中 | 人 | Ticket にしない |
+| 実装待ち | 人 | factory がここから拾う |
+| キュー済み | factory | `Queued` |
+| 実装中 | factory | `Implementing` |
+| PRレビュー中 | factory | `InReview` |
+| Done | factory | `Done` |
+| 実装対象外 | 人または factory | `Abandoned` / `Dropped` |
 
 ```sh
 temporal workflow query --workflow-id ticket-212 --name status
-temporal workflow list --query 'TicketStatus = "NeedsHuman"'
+temporal workflow list --query 'TicketStatus = "InReview"'
 ```
 
 ### 起動する
@@ -458,11 +468,19 @@ temporal workflow list --query 'TicketStatus = "NeedsHuman"'
    tickets:
      provider: github              # github のみ
      repository: hgsg11/paracell   # 必須
-     select:
-       authors: [hgsg11]           # 省略時はすべての作者
-       createdSince: "2026-12-01"  # 省略時は日付で絞らない
-       labels: [ready]             # すべてを持つ issue だけ
-     failedLabel: factory-failed   # 必須。キュー登録に失敗した issue に付ける。付いている issue は選ばない
+     project:                      # 必須。個人アカウントのボード
+       owner: hgsg11
+       number: 1
+     status:                       # 省略した値は次の既定値
+       field: Status
+       planning: 計画中
+       ready: 実装待ち
+       queued: キュー済み
+       implementing: 実装中
+       inReview: PRレビュー中
+       done: Done
+       notPlanned: 実装対象外
+     failureLabel: 要対応           # 省略時 要対応
    dispatch:
      maxImplementing: 3            # 同時に開始しておくチケットの上限。省略時 3
    implement:
@@ -470,7 +488,7 @@ temporal workflow list --query 'TicketStatus = "NeedsHuman"'
      reviewPollInterval: 3m        # PR を見る間隔。省略時 3m
    ```
 
-3. project root で worker を起動する。`gh` と Claude Code にはログインしておきます。秘密情報は設定ファイルに書きません。
+3. project root で worker を起動する。`gh` と Claude Code にはログインしておきます。ボードを読み書きするので、`gh` のトークンに `project` の権限を足します（`gh auth refresh -s project`）。秘密情報は設定ファイルに書きません。
 
    ```sh
    paracell factory
@@ -494,20 +512,43 @@ temporal workflow list --query 'TicketStatus = "NeedsHuman"'
   temporal workflow signal --workflow-id ticket-212 --name ticket.instruct --input '"既存のヘルパーを使って"'
   ```
 
-- agent が 2 回続けて失敗したとき、PR を作らずに終わったとき、後ろの Plan が依存していて abandon できないときは、`NeedsHuman` にして issue にコメントし、人の signal を待ちます。`ticket.retry` で実装からやり直し、`ticket.abandon` で中止します。開始前（`Queued`）の `ticket.abandon` はチケットを `paracell dequeue` と同じく取り消します。
+- 失敗は状態にせず、失敗ラベル（既定 `要対応`）と issue への 1 回のコメントで知らせます。カードは止まった列に残ります。コメントには止まった段階、engine やスキルが返したエラー、人がすることを書きます。issue を直してラベルを外すと再試行します。ラベルを付けるのは次の 2 つだけです。
+  - チケットの中身が原因でキューに登録できなかったとき（変更範囲が特定できない、宣言が既存のファイルや plan と矛盾する）。カードは「実装待ち」のままです。
+  - 後ろの Plan が依存していて abandon できないとき。5 分ごとに issue のラベルを読み、ラベルが外れると abandon をやり直します。
+- 前提のチケットがまだキューにないときと enqueue の一時的なエラーはラベルを付けず、次の回に再試行します。
+- `ticket-<issue>` の中のエラー（agent の失敗、PR がない、Cell や PR が読めない、`paracell done` や `abandon` やボードの書き込みの失敗）は Temporal の activity のリトライに任せます。リトライでも失敗すると、その workflow はエラーで終わり（Failed）、ラベルもコメントも付けません。カードは止まった列に、engine のチケットは開始したまま残り、enqueue はそれを拾い直しません。Failed の workflow を定期的に確かめ、エラーを読んで原因を直してから、`paracell done`・`paracell abandon` とボードのカードで手で終えます。
 
   ```sh
-  temporal workflow signal --workflow-id ticket-212 --name ticket.retry
-  temporal workflow signal --workflow-id ticket-212 --name ticket.abandon
+  temporal workflow list --query 'WorkflowType = "ticket" AND ExecutionStatus = "Failed"'
+  temporal workflow show --workflow-id ticket-212
   ```
+- issue を not planned で閉じると、どの段階でもカードを「実装対象外」にします。`Queued` なら `paracell dequeue` と同じく取り消し、`Implementing`・`InReview` なら動いている agent を止めて `paracell abandon` と同じく中止します。Cell は残すので、片付けは `paracell clean` で行います。
 
 - agent が GitHub に書くコメントは先頭に `<!-- paracell-factory -->` を付け、レビュー対応の対象から外します。
+
+### #212 の factory から移る
+
+#212 の factory からは、チケットの取り方、状態、signal、activity が変わり、動いている `ticket-<issue>` を新しい worker で続けられません（replay が nondeterminism で失敗します）。新しい worker を起動する前に次を行います。
+
+1. 古い worker を止め、動いている `ticket-<issue>` を一覧して終了させる。`NeedsHuman` の状態と `ticket.retry`・`ticket.abandon` の signal はなくなりました。
+
+   ```sh
+   temporal workflow list --query 'WorkflowType = "ticket" AND ExecutionStatus = "Running"'
+   temporal workflow terminate --query 'WorkflowType = "ticket" AND ExecutionStatus = "Running"' --reason "factory board migration"
+   ```
+
+2. 終了させたチケットのうち、まだ開始していないものは、dispatch が開始するときに `ticket.started` で `ticket-<issue>` を作り直します。開始済みのものは engine に開始したまま残り、拾い直されないので、`paracell done`・`paracell abandon` で手で終える。
+3. `paracell-factory.yaml` を新しい形に直す。古いファイルは `field select not found` のような YAML のエラーで拒否されます。
+   - `tickets.select` を消す。ボードの「実装待ち」から取ります。
+   - `tickets.failedLabel` を `tickets.failureLabel` に改名する。省略すると `要対応` です。
+   - `tickets.project.owner` と `tickets.project.number` を足す。Status の名前がボードと違えば `tickets.status` に書く。
+4. `gh auth refresh -s project` で `gh` のトークンに `project` の権限を足し、新しい worker を起動する。
 
 ### `run.sh` と launchd から移る
 
 1. launchd のジョブを止めて外す（`launchctl bootout gui/$(id -u)/<label>`、`~/Library/LaunchAgents/<label>.plist` を消す）。
-2. `run.sh` が選んでいた issue の条件（リポジトリ、ラベル、作者）と失敗時に付けていたラベルを、`paracell-factory.yaml` の `tickets` に移す。
-3. `run.sh` が付けていたキュー登録済みや失敗のラベルは、factory では engine の登録と `failedLabel` で見分けるので、`failedLabel` 以外は外してよい。
+2. `run.sh` が選んでいた issue をボードに載せて Status を「実装待ち」にし、`paracell-factory.yaml` の `tickets` にリポジトリとボードを書く。
+3. `run.sh` が付けていたキュー登録済み（`paracell-queued`）や失敗（`paracell-failed`）のラベルは、factory では engine の登録と `要対応` で見分けるので外してよい。
 4. Temporal サーバーを起動し、`paracell factory` を起動する。常駐させるときは、launchd のジョブの `ProgramArguments` を `paracell factory` に置き換え、`WorkingDirectory` を project root にする。
 5. `run.sh` を消す。
 

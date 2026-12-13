@@ -22,6 +22,6 @@ func agentContext(ctx workflow.Context) workflow.Context {
 		StartToCloseTimeout: 6 * time.Hour,
 		HeartbeatTimeout:    2 * time.Minute,
 		WaitForCancellation: true,
-		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 1},
+		RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 3},
 	})
 }

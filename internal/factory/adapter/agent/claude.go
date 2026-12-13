@@ -11,6 +11,8 @@ import (
 	"github.com/hgsg11/paracell/internal/factory/port"
 )
 
+const resultPrefix = "RESULT:"
+
 type Runner interface {
 	Output(ctx context.Context, command command.Command) (string, error)
 }
@@ -22,12 +24,32 @@ type ClaudeAdapter struct {
 
 var _ port.AgentPort = ClaudeAdapter{}
 
-func (a ClaudeAdapter) QueueTicket(ctx context.Context, issue string) error {
+func (a ClaudeAdapter) QueueTicket(ctx context.Context, issue string) (ticket.QueueReport, error) {
 	prompt := fmt.Sprintf("Queue the approved development ticket %s with the paracell-queue skill.", issue)
-	if _, err := a.Runner.Output(ctx, command.Command{Dir: a.Root, Name: "claude", Args: []string{"-p", prompt, "--allowedTools", queueAllowedTools(a.Root)}, UnsetEnv: []string{"PARACELL_CELL"}}); err != nil {
-		return fmt.Errorf("queue agent for issue %s: %w", issue, err)
+	output, err := a.Runner.Output(ctx, command.Command{Dir: a.Root, Name: "claude", Args: []string{"-p", prompt, "--allowedTools", queueAllowedTools(a.Root)}, UnsetEnv: []string{"PARACELL_CELL"}})
+	if err != nil {
+		return ticket.QueueReport{}, fmt.Errorf("queue agent for issue %s: %w", issue, err)
 	}
-	return nil
+	message, value, found := splitResultLine(output)
+	if !found {
+		return ticket.QueueReport{}, fmt.Errorf("queue agent for issue %s ended without a %q line", issue, resultPrefix)
+	}
+	result, err := ticket.NewQueueResult(value)
+	if err != nil {
+		return ticket.QueueReport{}, fmt.Errorf("queue agent for issue %s: %w", issue, err)
+	}
+	return ticket.QueueReport{Result: result, Message: message}, nil
+}
+
+func splitResultLine(output string) (string, string, bool) {
+	trimmed := strings.TrimSpace(output)
+	cut := strings.LastIndex(trimmed, "\n")
+	last := strings.TrimSpace(trimmed[cut+1:])
+	value, found := strings.CutPrefix(last, resultPrefix)
+	if !found {
+		return "", "", false
+	}
+	return strings.TrimSpace(trimmed[:max(cut, 0)]), strings.TrimSpace(value), true
 }
 
 func queueAllowedTools(root string) string {
@@ -45,7 +67,11 @@ func (a ClaudeAdapter) Implement(ctx context.Context, request port.ImplementRequ
 	prompt := fmt.Sprintf("Implement development ticket %s as the single source of truth using the paracell-implement skill, "+
 		"verify its acceptance criteria, commit, push, and create a PR referencing it with the provider's supported syntax. "+
 		"Start every comment you post on GitHub with %s.", request.Issue, ticket.AgentMarker)
-	args := append([]string{"-p", prompt, "--session-id", request.SessionID}, modelArgs(request.Model)...)
+	session := []string{"--session-id", request.SessionID}
+	if request.Attempt > 1 {
+		session = []string{"--resume", request.SessionID}
+	}
+	args := append(append([]string{"-p", prompt}, session...), modelArgs(request.Model)...)
 	if _, err := a.Runner.Output(ctx, command.Command{Dir: request.Workdir, Name: "claude", Args: args}); err != nil {
 		return fmt.Errorf("implementation agent for issue %s: %w", request.Issue, err)
 	}

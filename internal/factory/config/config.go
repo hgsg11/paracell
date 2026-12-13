@@ -15,9 +15,18 @@ import (
 const (
 	FileName                  = "paracell-factory.yaml"
 	ProviderGitHub            = "github"
+	DefaultStatusField        = "Status"
+	DefaultPlanningColumn     = "計画中"
+	DefaultReadyColumn        = "実装待ち"
+	DefaultQueuedColumn       = "キュー済み"
+	DefaultImplementingColumn = "実装中"
+	DefaultInReviewColumn     = "PRレビュー中"
+	DefaultDoneColumn         = "Done"
+	DefaultNotPlannedColumn   = "実装対象外"
+	DefaultFailureLabel       = "要対応"
 	DefaultMaxImplementing    = 3
 	DefaultReviewPollInterval = 3 * time.Minute
-	createdSinceLayout        = "2006-01-02"
+	FailurePollInterval       = 5 * time.Minute
 )
 
 type Config struct {
@@ -27,15 +36,16 @@ type Config struct {
 }
 
 type Tickets struct {
-	Repository  string
-	Select      Selection
-	FailedLabel string
+	Repository   string
+	Project      Project
+	StatusField  string
+	Columns      ticket.BoardColumns
+	FailureLabel string
 }
 
-type Selection struct {
-	Authors      []string
-	CreatedSince string
-	Labels       []string
+type Project struct {
+	Owner  string
+	Number int
 }
 
 type Dispatch struct {
@@ -51,12 +61,21 @@ type file struct {
 	Tickets struct {
 		Provider   string `yaml:"provider"`
 		Repository string `yaml:"repository"`
-		Select     struct {
-			Authors      []string `yaml:"authors"`
-			CreatedSince string   `yaml:"createdSince"`
-			Labels       []string `yaml:"labels"`
-		} `yaml:"select"`
-		FailedLabel string `yaml:"failedLabel"`
+		Project    struct {
+			Owner  string `yaml:"owner"`
+			Number int    `yaml:"number"`
+		} `yaml:"project"`
+		Status struct {
+			Field        string `yaml:"field"`
+			Planning     string `yaml:"planning"`
+			Ready        string `yaml:"ready"`
+			Queued       string `yaml:"queued"`
+			Implementing string `yaml:"implementing"`
+			InReview     string `yaml:"inReview"`
+			Done         string `yaml:"done"`
+			NotPlanned   string `yaml:"notPlanned"`
+		} `yaml:"status"`
+		FailureLabel string `yaml:"failureLabel"`
 	} `yaml:"tickets"`
 	Dispatch struct {
 		MaxImplementing *int `yaml:"maxImplementing"`
@@ -122,23 +141,38 @@ func newTickets(raw file) (Tickets, error) {
 	if repository == "" {
 		return Tickets{}, errors.New("tickets.repository is required")
 	}
-	failedLabel := strings.TrimSpace(raw.Tickets.FailedLabel)
-	if failedLabel == "" {
-		return Tickets{}, errors.New("tickets.failedLabel is required")
+	owner := strings.TrimSpace(raw.Tickets.Project.Owner)
+	if owner == "" {
+		return Tickets{}, errors.New("tickets.project.owner is required")
 	}
-	createdSince := strings.TrimSpace(raw.Tickets.Select.CreatedSince)
-	if createdSince != "" {
-		if _, err := time.Parse(createdSinceLayout, createdSince); err != nil {
-			return Tickets{}, fmt.Errorf("tickets.select.createdSince must be a date like 2026-01-31: %w", err)
-		}
+	if raw.Tickets.Project.Number < 1 {
+		return Tickets{}, fmt.Errorf("tickets.project.number must be at least 1, got %d", raw.Tickets.Project.Number)
+	}
+	status := raw.Tickets.Status
+	columns, err := ticket.NewBoardColumns(
+		withDefault(status.Planning, DefaultPlanningColumn),
+		withDefault(status.Ready, DefaultReadyColumn),
+		withDefault(status.Queued, DefaultQueuedColumn),
+		withDefault(status.Implementing, DefaultImplementingColumn),
+		withDefault(status.InReview, DefaultInReviewColumn),
+		withDefault(status.Done, DefaultDoneColumn),
+		withDefault(status.NotPlanned, DefaultNotPlannedColumn),
+	)
+	if err != nil {
+		return Tickets{}, fmt.Errorf("tickets.status: %w", err)
 	}
 	return Tickets{
-		Repository: repository,
-		Select: Selection{
-			Authors:      raw.Tickets.Select.Authors,
-			CreatedSince: createdSince,
-			Labels:       raw.Tickets.Select.Labels,
-		},
-		FailedLabel: failedLabel,
+		Repository:   repository,
+		Project:      Project{Owner: owner, Number: raw.Tickets.Project.Number},
+		StatusField:  withDefault(status.Field, DefaultStatusField),
+		Columns:      columns,
+		FailureLabel: withDefault(raw.Tickets.FailureLabel, DefaultFailureLabel),
 	}, nil
+}
+
+func withDefault(value string, fallback string) string {
+	if trimmed := strings.TrimSpace(value); trimmed != "" {
+		return trimmed
+	}
+	return fallback
 }
