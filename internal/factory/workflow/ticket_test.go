@@ -73,14 +73,14 @@ func TestTicket_AC3_開始前にカードを戻されたらdequeueしてDropped�
 func TestTicket_AC3_startedで開始しセルのworktreeでagentを動かしてPRをレビューに出す(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "OPEN"}}
+	fakes.tickets.states = []string{"OPEN"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "31")
 	var observed ticket.TicketStatus
 	env.RegisterDelayedCallback(func() {
 		observed = ticketStatus(t, env)
 		fakes.tickets.mu.Lock()
-		fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
+		fakes.tickets.states = []string{"MERGED"}
 		fakes.tickets.mu.Unlock()
 	}, 2*time.Minute)
 
@@ -102,7 +102,7 @@ func TestTicket_AC3_startedで開始しセルのworktreeでagentを動かしてP
 func TestTicket_AC3_PRがmergedならengineで終えてDoneになりticket_finishedを発行する(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
+	fakes.tickets.states = []string{"MERGED"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "32")
 
@@ -120,7 +120,7 @@ func TestTicket_AC3_PRがmergedならengineで終えてDoneになりticket_finis
 func TestTicket_AC3_PRがclosedならengineで中止してAbandonedになる(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "CLOSED"}}
+	fakes.tickets.states = []string{"CLOSED"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "33")
 
@@ -138,7 +138,7 @@ func TestTicket_AC3_PRがclosedならengineで中止してAbandonedになる(t *
 func TestTicket_AC3_依存でabandonが拒否されたら要対応とコメントを依頼しカードを止めた列に残す(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "CLOSED"}}
+	fakes.tickets.states = []string{"CLOSED"}
 	fakes.engine.abandonResult = []ticket.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "34")
@@ -174,39 +174,28 @@ func TestTicket_AC3_依存でabandonが拒否されたら要対応とコメン�
 	}
 }
 
-func TestTicket_AC3_新しいレビューコメントだけをresumeでagentに対応させる(t *testing.T) {
+func TestTicket_AC3_InReviewでPRがOPENのままポーリングを何回過ぎてもagentを再開しない(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	comment := ticket.Feedback{ID: "c1", Author: "owner", Body: "rename this"}
-	reply := ticket.Feedback{ID: "c2", Author: "owner", Body: ticket.AgentMarker + "\nrenamed"}
-	fakes.tickets.reports = []port.PullRequestReport{
-		{State: "OPEN"},
-		{State: "OPEN", Feedback: []ticket.Feedback{comment}},
-		{State: "OPEN", Feedback: []ticket.Feedback{comment, reply}},
-		{State: "MERGED", Feedback: []ticket.Feedback{comment, reply}},
-	}
+	fakes.tickets.states = []string{"OPEN", "OPEN", "OPEN", "MERGED"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "35")
 
 	env.ExecuteWorkflow(factoryworkflow.TicketWorkflowName, enqueuedEvent("35"))
 
 	requireCompleted(t, env)
-	if len(fakes.agent.resumes) != 1 {
-		t.Fatalf("resume calls = %+v, want 1", fakes.agent.resumes)
+	if len(fakes.agent.resumes) != 0 {
+		t.Fatalf("resume calls = %+v, want none while the pull request stays OPEN", fakes.agent.resumes)
 	}
-	resumed := fakes.agent.resumes[0]
-	if !slices.Equal(resumed.Feedback, []ticket.Feedback{comment}) || resumed.SessionID != fakes.agent.implements[0].SessionID || resumed.Workdir != "/project/.paracell/cells/35" {
-		t.Fatalf("resume request = %+v", resumed)
-	}
-	if fakes.tickets.reportCalls != 4 || ticketStatus(t, env) != ticket.StatusDone {
-		t.Fatalf("report calls = %d, status = %s; want 4 polls and Done", fakes.tickets.reportCalls, ticketStatus(t, env))
+	if fakes.tickets.stateCalls != 4 || ticketStatus(t, env) != ticket.StatusDone {
+		t.Fatalf("state calls = %d, status = %s; want 4 polls and Done", fakes.tickets.stateCalls, ticketStatus(t, env))
 	}
 }
 
 func TestTicket_AC3_実装中の指示は実行中のagentをキャンセルし指示を足してresumeする(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
+	fakes.tickets.states = []string{"MERGED"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "36")
 	canceled := false
@@ -234,7 +223,7 @@ func TestTicket_AC3_実装中の指示は実行中のagentをキャンセルし�
 func TestTicket_AC1_agentの失敗はactivityのリトライで同じセッションを続け人に渡さない(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
+	fakes.tickets.states = []string{"MERGED"}
 	fakes.agent.failures = 2
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "37")
@@ -300,7 +289,7 @@ func TestTicket_AC1_agentがPRを作らなければworkflowをエラーにする
 func TestTicket_AC3_遷移のたびにSearch_AttributeのTicketStatusを更新する(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
+	fakes.tickets.states = []string{"MERGED"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "39")
 	var recorded []string
@@ -321,7 +310,7 @@ func TestTicket_AC3_遷移のたびにSearch_AttributeのTicketStatusを更新�
 func TestTicket_AC3_遷移のたびにボードのStatusを更新する(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "OPEN"}}
+	fakes.tickets.states = []string{"OPEN"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "46")
 	var queuedColumns []string
@@ -330,7 +319,7 @@ func TestTicket_AC3_遷移のたびにボードのStatusを更新する(t *testi
 	}, 30*time.Second)
 	env.RegisterDelayedCallback(func() {
 		fakes.tickets.mu.Lock()
-		fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
+		fakes.tickets.states = []string{"MERGED"}
 		fakes.tickets.mu.Unlock()
 	}, 2*time.Minute)
 
@@ -366,7 +355,7 @@ func TestTicket_AC3_ボードの更新に失敗したら要対応にせずworkfl
 func TestTicket_AC3_開始後に届いたticket_startedは無視する(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "OPEN"}}
+	fakes.tickets.states = []string{"OPEN"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "45")
 	var observed ticket.TicketStatus
@@ -376,7 +365,7 @@ func TestTicket_AC3_開始後に届いたticket_startedは無視する(t *testin
 	}, 2*time.Minute)
 	env.RegisterDelayedCallback(func() {
 		fakes.tickets.mu.Lock()
-		fakes.tickets.reports = []port.PullRequestReport{{State: "CLOSED"}}
+		fakes.tickets.states = []string{"CLOSED"}
 		fakes.tickets.mu.Unlock()
 	}, 3*time.Minute)
 	var recorded []string
@@ -409,20 +398,20 @@ func TestTicket_AC1_portのエラーは人に渡さずに理由を添えてworkf
 		"PRを探せない":          {func(f factoryFakes) { f.tickets.lookupErr = errors.New("gh lookup failed") }, "gh lookup failed"},
 		"PRの状態が読めない": {func(f factoryFakes) {
 			openPullRequest(f)
-			f.tickets.reportErr = errors.New("gh report failed")
-		}, "gh report failed"},
+			f.tickets.stateErr = errors.New("gh state failed")
+		}, "gh state failed"},
 		"PRの状態が未知": {func(f factoryFakes) {
 			openPullRequest(f)
-			f.tickets.reports = []port.PullRequestReport{{State: "DRAFT"}}
+			f.tickets.states = []string{"DRAFT"}
 		}, "DRAFT"},
 		"engineで終えられない": {func(f factoryFakes) {
 			openPullRequest(f)
-			f.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
+			f.tickets.states = []string{"MERGED"}
 			f.engine.finishErr = errors.New("done failed")
 		}, "done failed"},
 		"engineで中止できない": {func(f factoryFakes) {
 			openPullRequest(f)
-			f.tickets.reports = []port.PullRequestReport{{State: "CLOSED"}}
+			f.tickets.states = []string{"CLOSED"}
 			f.engine.abandonErr = errors.New("state is locked")
 		}, "state is locked"},
 	}
@@ -451,7 +440,7 @@ func TestTicket_AC1_portのエラーは人に渡さずに理由を添えてworkf
 func TestTicket_AC3_要対応の依頼に失敗したらworkflowをエラーにする(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "CLOSED"}}
+	fakes.tickets.states = []string{"CLOSED"}
 	fakes.engine.abandonResult = []ticket.AbandonResult{{RejectedReason: "issues 40 modify the files it creates"}}
 	fakes.board.reportErr = errors.New("gh comment failed")
 	env := newEnvironment(t, testSettings(), fakes)
@@ -470,7 +459,7 @@ func TestTicket_AC3_要対応の依頼に失敗したらworkflowをエラーに�
 func TestTicket_AC3_レビュー待ち中の指示はすぐresumeでagentに渡す(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "MERGED"}}
+	fakes.tickets.states = []string{"MERGED"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "53")
 	env.RegisterDelayedCallback(func() {
@@ -484,11 +473,12 @@ func TestTicket_AC3_レビュー待ち中の指示はすぐresumeでagentに渡�
 		t.Fatalf("resume calls = %+v, want 1", fakes.agent.resumes)
 	}
 	resumed := fakes.agent.resumes[0]
-	if !slices.Equal(resumed.Instructions, []string{"split the commit"}) || len(resumed.Feedback) != 0 {
-		t.Fatalf("resume request = %+v, want the instruction without feedback", resumed)
+	want := port.ResumeRequest{Workdir: "/project/.paracell/cells/53", Issue: "53", Model: "opus", SessionID: fakes.agent.implements[0].SessionID, Instructions: []string{"split the commit"}}
+	if resumed.Workdir != want.Workdir || resumed.Issue != want.Issue || resumed.Model != want.Model || resumed.SessionID != want.SessionID || !slices.Equal(resumed.Instructions, want.Instructions) {
+		t.Fatalf("resume request = %+v, want %+v", resumed, want)
 	}
-	if fakes.tickets.reportCalls != 1 || ticketStatus(t, env) != ticket.StatusDone {
-		t.Fatalf("report calls = %d, status = %s; want the resume before the first poll and Done", fakes.tickets.reportCalls, ticketStatus(t, env))
+	if fakes.tickets.stateCalls != 1 || ticketStatus(t, env) != ticket.StatusDone {
+		t.Fatalf("state calls = %d, status = %s; want the resume before the first poll and Done", fakes.tickets.stateCalls, ticketStatus(t, env))
 	}
 }
 
@@ -545,7 +535,7 @@ func TestTicket_AC4_Implementingでnot_plannedなら動いているagentを止�
 func TestTicket_AC4_InReviewでnot_plannedならabandonし実装対象外にする(t *testing.T) {
 	fakes := newFakes()
 	openPullRequest(fakes)
-	fakes.tickets.reports = []port.PullRequestReport{{State: "OPEN"}}
+	fakes.tickets.states = []string{"OPEN"}
 	env := newEnvironment(t, testSettings(), fakes)
 	signalStarted(env, "62")
 	env.RegisterDelayedCallback(func() {

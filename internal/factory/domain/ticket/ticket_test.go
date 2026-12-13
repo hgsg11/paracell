@@ -134,32 +134,6 @@ func TestTicket_AC4_RequestAbandonは中止を求められた印を付けて状�
 	}
 }
 
-func TestTicket_AC3_UnhandledFeedbackは対応済みとagentのものを除く(t *testing.T) {
-	subject := ticketIn(t, StatusInReview)
-	first := Feedback{ID: "c1", Author: "owner", Body: "rename this"}
-	fromAgent := Feedback{ID: "c2", Author: "owner", Body: AgentMarker + "\ndone"}
-	second := Feedback{ID: "c3", Author: "reviewer", Body: "add a test"}
-	subject.HandleFeedback([]Feedback{first})
-
-	got := subject.UnhandledFeedback([]Feedback{first, fromAgent, second})
-
-	if len(got) != 1 || got[0] != second {
-		t.Fatalf("UnhandledFeedback = %+v, want only %+v", got, second)
-	}
-}
-
-func TestTicket_AC3_HandleFeedbackは元のTicketの対応済みを共有しない(t *testing.T) {
-	original := ticketIn(t, StatusInReview)
-	original.HandleFeedback([]Feedback{{ID: "c1"}})
-	copied := original
-
-	copied.HandleFeedback([]Feedback{{ID: "c2"}})
-
-	if got := original.UnhandledFeedback([]Feedback{{ID: "c2"}}); len(got) != 1 {
-		t.Fatalf("original ticket saw c2 as handled: %+v", got)
-	}
-}
-
 func TestTicketStatus_AC2_NewTicketStatusは既知の状態だけを受け付ける(t *testing.T) {
 	for _, status := range allStatuses() {
 		if got, err := NewTicketStatus(string(status)); err != nil || got != status {

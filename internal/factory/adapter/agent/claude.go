@@ -65,8 +65,7 @@ func queueAllowedTools(root string) string {
 
 func (a ClaudeAdapter) Implement(ctx context.Context, request port.ImplementRequest) error {
 	prompt := fmt.Sprintf("Implement development ticket %s as the single source of truth using the paracell-implement skill, "+
-		"verify its acceptance criteria, commit, push, and create a PR referencing it with the provider's supported syntax. "+
-		"Start every comment you post on GitHub with %s.", request.Issue, ticket.AgentMarker)
+		"verify its acceptance criteria, commit, push, and create a PR referencing it with the provider's supported syntax.", request.Issue)
 	session := []string{"--session-id", request.SessionID}
 	if request.Attempt > 1 {
 		session = []string{"--resume", request.SessionID}
@@ -95,13 +94,7 @@ func resumePrompt(request port.ResumeRequest) string {
 			fmt.Fprintf(&prompt, "- %s\n", instruction)
 		}
 	}
-	if len(request.Feedback) > 0 {
-		prompt.WriteString("\n\nNew feedback on your pull request:\n")
-		for _, item := range request.Feedback {
-			fmt.Fprintf(&prompt, "- %s: %s\n", item.Author, item.Body)
-		}
-	}
-	fmt.Fprintf(&prompt, "\nAddress them, verify, commit, and push to the pull request. Start every comment you post on GitHub with %s.", ticket.AgentMarker)
+	prompt.WriteString("\nAddress them, verify, commit, and push to the pull request.")
 	return prompt.String()
 }
 

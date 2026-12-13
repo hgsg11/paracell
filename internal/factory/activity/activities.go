@@ -63,8 +63,8 @@ func (a *Activities) FindPullRequest(ctx context.Context, workdir string) (port.
 	return a.Tickets.FindPullRequest(ctx, workdir)
 }
 
-func (a *Activities) PullRequestReport(ctx context.Context, number int) (port.PullRequestReport, error) {
-	return a.Tickets.PullRequestReport(ctx, number)
+func (a *Activities) PullRequestState(ctx context.Context, number int) (string, error) {
+	return a.Tickets.PullRequestState(ctx, number)
 }
 
 func (a *Activities) QueueTicket(ctx context.Context, issue string) (ticket.QueueReport, error) {

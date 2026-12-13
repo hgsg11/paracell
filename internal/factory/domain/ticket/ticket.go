@@ -15,7 +15,6 @@ type Ticket struct {
 	issue            string
 	status           TicketStatus
 	pullRequest      int
-	handledFeedback  []string
 	abandonRequested bool
 }
 
@@ -68,27 +67,6 @@ func (t *Ticket) RequestAbandon() error {
 
 func (t *Ticket) Abandon() error {
 	return t.move(StatusAbandoned, abandonableStatuses...)
-}
-
-func (t Ticket) UnhandledFeedback(items []Feedback) []Feedback {
-	var unhandled []Feedback
-	for _, item := range items {
-		if item.IsFromAgent() || slices.Contains(t.handledFeedback, item.ID) {
-			continue
-		}
-		unhandled = append(unhandled, item)
-	}
-	return unhandled
-}
-
-func (t *Ticket) HandleFeedback(items []Feedback) {
-	handled := slices.Clone(t.handledFeedback)
-	for _, item := range items {
-		if !slices.Contains(handled, item.ID) {
-			handled = append(handled, item.ID)
-		}
-	}
-	t.handledFeedback = handled
 }
 
 func (t *Ticket) move(to TicketStatus, from ...TicketStatus) error {
