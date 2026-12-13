@@ -114,7 +114,7 @@ func (r *ticketRun) implement(ctx workflow.Context) error {
 			return fmt.Errorf("find the cell of issue %s: %w", r.ticket.Issue(), err)
 		}
 	}
-	if err := r.runAgent(ctx, nil); err != nil {
+	if err := r.runAgent(ctx); err != nil {
 		return err
 	}
 	if r.ticket.IsAbandonRequested() {
@@ -139,13 +139,13 @@ func (r *ticketRun) review(ctx workflow.Context) error {
 		return err
 	}
 	if instructed {
-		return r.runAgent(ctx, nil)
+		return r.runAgent(ctx)
 	}
-	var report port.PullRequestReport
-	if err := workflow.ExecuteActivity(portContext(ctx), activities.PullRequestReport, r.ticket.PullRequest()).Get(ctx, &report); err != nil {
+	var rawState string
+	if err := workflow.ExecuteActivity(portContext(ctx), activities.PullRequestState, r.ticket.PullRequest()).Get(ctx, &rawState); err != nil {
 		return fmt.Errorf("read pull request %d of issue %s: %w", r.ticket.PullRequest(), r.ticket.Issue(), err)
 	}
-	state, err := ticket.NewPullRequestState(report.State)
+	state, err := ticket.NewPullRequestState(rawState)
 	if err != nil {
 		return fmt.Errorf("read pull request %d of issue %s: %w", r.ticket.PullRequest(), r.ticket.Issue(), err)
 	}
@@ -155,7 +155,7 @@ func (r *ticketRun) review(ctx workflow.Context) error {
 	case ticket.PullRequestClosed:
 		return r.ticket.RequestAbandon()
 	default:
-		return r.answerFeedback(ctx, r.ticket.UnhandledFeedback(report.Feedback))
+		return nil
 	}
 }
 
@@ -176,17 +176,6 @@ func (r *ticketRun) waitForPoll(ctx workflow.Context) (bool, error) {
 	})
 	selector.Select(ctx)
 	return instructed, transition
-}
-
-func (r *ticketRun) answerFeedback(ctx workflow.Context, feedback []ticket.Feedback) error {
-	if len(feedback) == 0 {
-		return nil
-	}
-	if err := r.runAgent(ctx, feedback); err != nil {
-		return err
-	}
-	r.ticket.HandleFeedback(feedback)
-	return nil
 }
 
 func (r *ticketRun) complete(ctx workflow.Context) error {
@@ -231,10 +220,10 @@ func (r *ticketRun) waitForFailureCleared(ctx workflow.Context) error {
 	}
 }
 
-func (r *ticketRun) runAgent(ctx workflow.Context, feedback []ticket.Feedback) error {
+func (r *ticketRun) runAgent(ctx workflow.Context) error {
 	for {
 		agentCtx, cancelAgent := workflow.WithCancel(ctx)
-		future := r.startAgent(agentCtx, feedback)
+		future := r.startAgent(agentCtx)
 		r.resumable = true
 		interrupted := false
 		var transition error
@@ -273,7 +262,7 @@ func (r *ticketRun) runAgent(ctx workflow.Context, feedback []ticket.Feedback) e
 	}
 }
 
-func (r *ticketRun) startAgent(ctx workflow.Context, feedback []ticket.Feedback) workflow.Future {
+func (r *ticketRun) startAgent(ctx workflow.Context) workflow.Future {
 	if !r.resumable {
 		return workflow.ExecuteActivity(agentContext(ctx), activities.Implement, port.ImplementRequest{
 			Workdir: r.workdir, Issue: r.ticket.Issue(), Model: r.settings.Model, SessionID: r.sessionID,
@@ -281,7 +270,7 @@ func (r *ticketRun) startAgent(ctx workflow.Context, feedback []ticket.Feedback)
 	}
 	return workflow.ExecuteActivity(agentContext(ctx), activities.Resume, port.ResumeRequest{
 		Workdir: r.workdir, Issue: r.ticket.Issue(), Model: r.settings.Model, SessionID: r.sessionID,
-		Instructions: r.instructions, Feedback: feedback,
+		Instructions: r.instructions,
 	})
 }
 

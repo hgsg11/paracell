@@ -24,17 +24,12 @@ type TicketBoardPort interface {
 
 type TicketSourcePort interface {
 	FindPullRequest(ctx context.Context, workdir string) (PullRequestLookup, error)
-	PullRequestReport(ctx context.Context, number int) (PullRequestReport, error)
+	PullRequestState(ctx context.Context, number int) (string, error)
 }
 
 type PullRequestLookup struct {
 	Found  bool
 	Number int
-}
-
-type PullRequestReport struct {
-	State    string
-	Feedback []ticket.Feedback
 }
 
 type AgentPort interface {
@@ -57,7 +52,6 @@ type ResumeRequest struct {
 	Model        string
 	SessionID    string
 	Instructions []string
-	Feedback     []ticket.Feedback
 }
 
 type EventPort interface {

@@ -213,10 +213,23 @@ func TestReportFailure_AC2_要対応ラベルを付けてから段階と理由�
 		t.Fatalf("commands = %q", got)
 	}
 	body := runner.commands[1].Stdin
-	for _, part := range []string{ticket.AgentMarker, "実装待ち", "no target names internal/x", "remove the `要対応` label"} {
+	for _, part := range []string{"実装待ち", "no target names internal/x", "remove the `要対応` label"} {
 		if !strings.Contains(body, part) {
 			t.Errorf("comment does not contain %q:\n%s", part, body)
 		}
+	}
+}
+
+func TestReportFailure_AC7_失敗のコメントにマーカーを書かない(t *testing.T) {
+	runner := &fakeRunner{outputs: []string{"", ""}}
+
+	err := newBoardAdapter(runner).ReportFailure(context.Background(), "7", "実装待ち", "no target names internal/x")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := runner.commands[1].Stdin; strings.Contains(body, "<!--") || !strings.HasPrefix(body, "paracell factory stopped this ticket") {
+		t.Fatalf("comment carries a marker:\n%s", body)
 	}
 }
 

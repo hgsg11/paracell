@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/hgsg11/paracell/internal/factory/adapter/command"
-	"github.com/hgsg11/paracell/internal/factory/domain/ticket"
 )
 
 type fakeRunner struct {
@@ -67,39 +66,39 @@ func TestFindPullRequest_AC3_PRがなければ見つからないと返す(t *tes
 	}
 }
 
-func TestPullRequestReport_AC3_状態とコメントとレビューを読む(t *testing.T) {
-	runner := &fakeRunner{outputs: []string{`{"state":"OPEN","comments":[{"id":"c1","body":"fix","author":{"login":"owner"}}],"reviews":[{"id":"r1","body":"looks off","state":"CHANGES_REQUESTED","author":{"login":"rev"}}]}`}}
+func TestPullRequestState_AC6_gh_pr_viewで状態だけを読んで返す(t *testing.T) {
+	runner := &fakeRunner{outputs: []string{`{"state":"OPEN"}`}}
 	adapter := Adapter{Runner: runner, Repository: "o/r"}
 
-	report, err := adapter.PullRequestReport(context.Background(), 9)
+	state, err := adapter.PullRequestState(context.Background(), 9)
 
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || state != "OPEN" {
+		t.Fatalf("PullRequestState = %q, %v; want OPEN", state, err)
 	}
-	want := []ticket.Feedback{{ID: "c1", Author: "owner", Body: "fix"}, {ID: "r1", Author: "rev", Body: "CHANGES_REQUESTED\nlooks off"}}
-	if report.State != "OPEN" || !slices.Equal(report.Feedback, want) {
-		t.Fatalf("report = %+v", report)
+	want := []string{"pr", "view", "9", "--repo", "o/r", "--json", "state"}
+	if runner.commands[0].Name != "gh" || !slices.Equal(runner.commands[0].Args, want) {
+		t.Fatalf("command = %+v, want gh %v", runner.commands[0], want)
 	}
 }
 
-func TestPullRequestReport_AC3_ghの失敗をPR番号付きで返す(t *testing.T) {
+func TestPullRequestState_AC6_ghの失敗をPR番号付きで返す(t *testing.T) {
 	failure := errors.New("gh: not logged in")
 	adapter := Adapter{Runner: &fakeRunner{err: failure}, Repository: "o/r"}
 
-	_, err := adapter.PullRequestReport(context.Background(), 9)
+	_, err := adapter.PullRequestState(context.Background(), 9)
 
 	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "9") {
 		t.Fatalf("error = %v, want the gh error with PR 9", err)
 	}
 }
 
-func TestPullRequestReport_AC3_不正なJSONはエラーにする(t *testing.T) {
+func TestPullRequestState_AC6_不正なJSONはエラーにする(t *testing.T) {
 	adapter := Adapter{Runner: &fakeRunner{outputs: []string{"not json"}}, Repository: "o/r"}
 
-	_, err := adapter.PullRequestReport(context.Background(), 9)
+	_, err := adapter.PullRequestState(context.Background(), 9)
 
 	if err == nil {
-		t.Fatal("PullRequestReport accepted invalid JSON")
+		t.Fatal("PullRequestState accepted invalid JSON")
 	}
 }
 

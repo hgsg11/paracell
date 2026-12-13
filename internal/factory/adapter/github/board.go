@@ -169,9 +169,9 @@ func (a BoardAdapter) ReportFailure(ctx context.Context, issue string, stage str
 	if _, err := a.Runner.Output(ctx, command.Command{Name: "gh", Args: []string{"issue", "edit", issue, "--repo", a.Repository, "--add-label", a.FailureLabel}}); err != nil {
 		return fmt.Errorf("label issue %s as %s: %w", issue, a.FailureLabel, err)
 	}
-	body := fmt.Sprintf("%s\nparacell factory stopped this ticket at %s.\n\n```\n%s\n```\n\n"+
+	body := fmt.Sprintf("paracell factory stopped this ticket at %s.\n\n```\n%s\n```\n\n"+
 		"Fix the issue and remove the `%s` label. The factory then tries again.",
-		ticket.AgentMarker, stage, message, a.FailureLabel)
+		stage, message, a.FailureLabel)
 	if _, err := a.Runner.Output(ctx, command.Command{Name: "gh", Args: []string{"issue", "comment", issue, "--repo", a.Repository, "--body-file", "-"}, Stdin: body}); err != nil {
 		return fmt.Errorf("comment on issue %s: %w", issue, err)
 	}

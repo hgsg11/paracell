@@ -8,7 +8,7 @@ closed pull request. `package-layout.md` places it next to the engine and the ap
 
 - `domain/ticket` holds the `Ticket` aggregate, its statuses and
   transitions, and the values the ports return that carry factory meaning,
-  such as `Issue` and its `IssueState`, `RegisteredTicket`, `Feedback`, `StartResult`,
+  such as `Issue` and its `IssueState`, `RegisteredTicket`, `StartResult`,
   `QueueReport`, and `AbandonResult`, and `BoardColumns`, which maps each
   status to a column of the board.
 - `port` declares what the factory needs from outside: `EnginePort` for the
@@ -45,8 +45,7 @@ closed pull request. `package-layout.md` places it next to the engine and the ap
 
 - The domain decides: which transitions are allowed, which issues are queue
   candidates, which cards were moved back or closed as not planned, which
-  column shows each status, how many tickets may start, and which review
-  feedback is new.
+  column shows each status, and how many tickets may start.
 - A workflow runs steps and waits: it calls activities, calls the domain
   operation for each step, waits on signals and timers, and publishes
   events. It branches on what the domain returns, on signals, and on

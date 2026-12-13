@@ -429,13 +429,13 @@ paracell --version
 
 ## ソフトウェアファクトリー
 
-`paracell factory` は、GitHub Projects のボードからのチケットの取得、キュー登録、開始、実装、レビュー対応、完了までを Temporal で回す worker を起動します。Temporal サーバーは別に起動しておきます。
+`paracell factory` は、GitHub Projects のボードからのチケットの取得、キュー登録、開始、実装、完了までを Temporal で回す worker を起動します。Temporal サーバーは別に起動しておきます。
 
 | workflow | ID | 起動 | すること |
 | --- | --- | --- | --- |
 | enqueue | Schedule `paracell-enqueue` | 5 分ごと（前の回が動いていれば飛ばす） | ボードを読む。Status が「実装待ち」で、engine に未登録で失敗ラベルの付いていない open な issue を古い順に、headless の `claude -p` が paracell-queue スキルでキューに登録し、登録できたら `ticket.enqueued` を発行する。カードを「計画中」か「実装対象外」に戻された開始前のチケットには `ticket.withdraw` を、not planned で閉じられたチケットには `ticket.not-planned` を送り、Ticket でない not planned の issue はカードを「実装対象外」にする |
 | dispatch | `dispatch` | `ticket.enqueued`・`ticket.finished` と、Schedule `paracell-dispatch`（1 時間ごと） | 待っているチケットを `maxImplementing` まで `paracell start --headless` と同じく開始し、`ticket.started` を発行する |
-| ticket | `ticket-<issue>` | `ticket.enqueued` / `ticket.started` | Cell の worktree で `claude -p` に実装から PR 作成までを任せ、`reviewPollInterval` ごとに PR を見て新しいコメントとレビューに `--resume` で対応させる。merged なら `paracell done`、closed なら `paracell abandon` と同じく終える。遷移のたびにボードの Status を書く |
+| ticket | `ticket-<issue>` | `ticket.enqueued` / `ticket.started` | Cell の worktree で `claude -p` に実装から PR 作成までを任せ、`reviewPollInterval` ごとに PR の状態を読む。PR のコメントとレビューは読まず、agent を `--resume` で再開するのは `ticket.instruct` の指示だけ。merged なら `paracell done`、closed なら `paracell abandon` と同じく終える。遷移のたびにボードの Status を書く |
 
 チケットの状態（`Queued`・`Implementing`・`InReview`・`Done`・`Abandoned`・`Dropped`）は `ticket-<issue>` の query `status` と Search Attribute `TicketStatus` で読めます。状態の持ち主は Temporal の Ticket で、ボードの Status はその写しです。factory が置く列を手で動かしても、次の遷移で書き戻します。
 
@@ -485,7 +485,7 @@ temporal workflow list --query 'TicketStatus = "InReview"'
      maxImplementing: 3            # 同時に開始しておくチケットの上限。省略時 3
    implement:
      model: opus                   # claude -p の --model。省略時は claude の既定
-     reviewPollInterval: 3m        # PR を見る間隔。省略時 3m
+     reviewPollInterval: 3m        # PR の状態を読む間隔。省略時 3m
    ```
 
 3. project root で worker を起動する。`gh` と Claude Code にはログインしておきます。ボードを読み書きするので、`gh` のトークンに `project` の権限を足します（`gh auth refresh -s project`）。秘密情報は設定ファイルに書きません。
@@ -524,8 +524,6 @@ temporal workflow list --query 'TicketStatus = "InReview"'
   ```
 - issue を not planned で閉じると、どの段階でもカードを「実装対象外」にします。`Queued` なら `paracell dequeue` と同じく取り消し、`Implementing`・`InReview` なら動いている agent を止めて `paracell abandon` と同じく中止します。Cell は残すので、片付けは `paracell clean` で行います。
 
-- agent が GitHub に書くコメントは先頭に `<!-- paracell-factory -->` を付け、レビュー対応の対象から外します。
-
 ### #212 の factory から移る
 
 #212 の factory からは、チケットの取り方、状態、signal、activity が変わり、動いている `ticket-<issue>` を新しい worker で続けられません（replay が nondeterminism で失敗します）。新しい worker を起動する前に次を行います。
@@ -543,6 +541,20 @@ temporal workflow list --query 'TicketStatus = "InReview"'
    - `tickets.failedLabel` を `tickets.failureLabel` に改名する。省略すると `要対応` です。
    - `tickets.project.owner` と `tickets.project.number` を足す。Status の名前がボードと違えば `tickets.status` に書く。
 4. `gh auth refresh -s project` で `gh` のトークンに `project` の権限を足し、新しい worker を起動する。
+
+### PR のコメントを読んでいた factory から移る
+
+#225 で `ticket-<issue>` は PR のコメントとレビューを読まなくなり、PR を読む activity が `PullRequestReport` から `PullRequestState` に変わりました。`InReview` で動いている `ticket-<issue>` は新しい worker で replay できません（nondeterminism で失敗します）。新しい worker を起動する前に次を行います。
+
+1. 古い worker を止め、`InReview` で動いている `ticket-<issue>` を一覧して終了させる。
+
+   ```sh
+   temporal workflow list --query 'WorkflowType = "ticket" AND ExecutionStatus = "Running" AND TicketStatus = "InReview"'
+   temporal workflow terminate --query 'WorkflowType = "ticket" AND ExecutionStatus = "Running" AND TicketStatus = "InReview"' --reason "factory pull request state migration"
+   ```
+
+2. 終了させたチケットは engine に開始したまま残り、拾い直されないので、PR が merged なら `paracell done`、closed なら `paracell abandon` で手で終え、ボードのカードを動かす。
+3. 新しい worker を起動する。
 
 ### `run.sh` と launchd から移る
 

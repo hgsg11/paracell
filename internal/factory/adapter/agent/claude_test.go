@@ -68,20 +68,41 @@ func TestImplement_AC1_activityのリトライでは同じセッションをresu
 	}
 }
 
-func TestResume_AC3_指示とフィードバックを足してresumeする(t *testing.T) {
+func TestResume_AC3_指示を足してresumeする(t *testing.T) {
 	runner := &recordingRunner{}
 
 	err := ClaudeAdapter{Runner: runner}.Resume(context.Background(), port.ResumeRequest{
 		Workdir: "/cells/12", Issue: "12", Model: "opus", SessionID: "s-1",
-		Instructions: []string{"use the helper"}, Feedback: []ticket.Feedback{{ID: "c1", Author: "owner", Body: "rename it"}},
+		Instructions: []string{"use the helper"},
 	})
 
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := runner.commands[0]
-	if cmd.Dir != "/cells/12" || !slices.Equal(cmd.Args[2:], []string{"--resume", "s-1", "--model", "opus"}) || !strings.Contains(cmd.Args[1], "use the helper") || !strings.Contains(cmd.Args[1], "owner: rename it") {
+	if cmd.Dir != "/cells/12" || !slices.Equal(cmd.Args[2:], []string{"--resume", "s-1", "--model", "opus"}) || !strings.Contains(cmd.Args[1], "use the helper") || !strings.Contains(cmd.Args[1], "verify, commit, and push to the pull request") {
 		t.Fatalf("command = %+v", cmd)
+	}
+}
+
+func TestClaudeAdapter_AC7_ImplementとResumeのプロンプトにマーカーもフィードバックの節もない(t *testing.T) {
+	runner := &recordingRunner{}
+	adapter := ClaudeAdapter{Runner: runner}
+
+	implementErr := adapter.Implement(context.Background(), port.ImplementRequest{Workdir: "/cells/12", Issue: "12", SessionID: "s-1"})
+	resumeErr := adapter.Resume(context.Background(), port.ResumeRequest{Workdir: "/cells/12", Issue: "12", SessionID: "s-1", Instructions: []string{"use the helper"}})
+
+	if implementErr != nil || resumeErr != nil {
+		t.Fatalf("Implement = %v, Resume = %v", implementErr, resumeErr)
+	}
+	if len(runner.commands) != 2 {
+		t.Fatalf("commands = %d, want Implement and Resume", len(runner.commands))
+	}
+	for _, cmd := range runner.commands {
+		prompt := cmd.Args[1]
+		if strings.Contains(prompt, "<!--") || strings.Contains(prompt, "Start every comment") || strings.Contains(prompt, "feedback on your pull request") {
+			t.Errorf("prompt carries a marker or feedback section:\n%s", prompt)
+		}
 	}
 }
 

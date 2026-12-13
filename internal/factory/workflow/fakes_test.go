@@ -193,30 +193,30 @@ func (b *fakeBoard) columns(issue string) []string {
 }
 
 type fakeTickets struct {
-	mu          sync.Mutex
-	lookup      port.PullRequestLookup
-	lookupErr   error
-	reports     []port.PullRequestReport
-	reportErr   error
-	reportCalls int
+	mu         sync.Mutex
+	lookup     port.PullRequestLookup
+	lookupErr  error
+	states     []string
+	stateErr   error
+	stateCalls int
 }
 
 func (s *fakeTickets) FindPullRequest(context.Context, string) (port.PullRequestLookup, error) {
 	return s.lookup, s.lookupErr
 }
 
-func (s *fakeTickets) PullRequestReport(context.Context, int) (port.PullRequestReport, error) {
+func (s *fakeTickets) PullRequestState(context.Context, int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reportCalls++
-	if s.reportErr != nil {
-		return port.PullRequestReport{}, s.reportErr
+	s.stateCalls++
+	if s.stateErr != nil {
+		return "", s.stateErr
 	}
-	report := s.reports[0]
-	if len(s.reports) > 1 {
-		s.reports = s.reports[1:]
+	state := s.states[0]
+	if len(s.states) > 1 {
+		s.states = s.states[1:]
 	}
-	return report, nil
+	return state, nil
 }
 
 type fakeAgent struct {
