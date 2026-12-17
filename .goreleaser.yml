@@ -5,8 +5,6 @@ project_name: paracell
 before:
   hooks:
     - go mod tidy
-    - cmd: go mod tidy
-      dir: factory
 
 builds:
   - id: paracell
@@ -25,32 +23,11 @@ builds:
     goarch:
       - amd64
       - arm64
-  - id: paracell-factory
-    dir: factory
-    main: ./cmd/paracell-factory
-    binary: paracell-factory
-    env:
-      - CGO_ENABLED=0
-    ldflags:
-      - -s -w
-    goos:
-      - linux
-      - darwin
-    goarch:
-      - amd64
-      - arm64
 
 archives:
   - id: paracell
     ids:
       - paracell
-    formats:
-      - tar.gz
-    name_template: >-
-      {{ .Binary }}_{{ .Os }}_{{ .Arch }}
-  - id: paracell-factory
-    ids:
-      - paracell-factory
     formats:
       - tar.gz
     name_template: >-
