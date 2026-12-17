@@ -1,17 +1,20 @@
 # Package layout
 
-Rules for where code lives in the two Go modules of the repository.
+Rules for where code lives in the Go module of the repository.
 
-## Two modules
+## One module
 
-- The repository root is the paracell module, `github.com/hgsg11/paracell`.
-  It builds the `paracell` binary.
-- `factory/` is the software factory module,
-  `github.com/hgsg11/paracell/factory`. It builds the `paracell-factory`
-  binary, the Temporal worker. `factory.md` describes it.
-- Neither module requires the other, and there is no `go.work`. The
-  factory runs `paracell` as a command and does not import the paracell
-  module. The paracell module does not depend on Temporal.
+- The repository root is the paracell module, `github.com/hgsg11/paracell`,
+  and the only Go module of the repository. It builds the `paracell`
+  binary.
+- The software factory, the `paracell-factory` Temporal worker, lives in
+  its own repository, `hgsg11/paracell-factory`, with its own rules. It
+  runs `paracell` as a command and does not import the paracell module.
+  The paracell module does not depend on Temporal and does not mention the
+  factory.
+- The CI, release, Nix, and Dependabot settings build and update only the
+  paracell module. `cmd/paracell/build_config_test.go` checks that no
+  factory setting is left in them.
 
 ## The engine and the app
 

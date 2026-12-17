@@ -427,7 +427,7 @@ paracell --version
 
 ## ソフトウェアファクトリー
 
-ソフトウェアファクトリーは、GitHub Projects のボードからチケットを取り、キュー登録、開始、実装、完了までを Temporal で回す worker です。同じリポジトリの別モジュール [`factory/`](factory/README.md) にあり、別のバイナリ `paracell-factory` として動きます。paracell のコードは import せず、`paracell` コマンドを呼びます。起動のしかたと `paracell factory` からの移り方は [factory/README.md](factory/README.md) を見てください。
+ソフトウェアファクトリーは、GitHub Projects のボードからチケットを取り、キュー登録、開始、実装、完了までを Temporal で回す worker です。別のリポジトリ [hgsg11/paracell-factory](https://github.com/hgsg11/paracell-factory) にあり、バイナリ `paracell-factory` として動きます。paracell のコードは import せず、パラセルのワークスペース（`paracell.yaml` と `paracell-factory.yaml` のあるディレクトリ）で起動して `paracell` コマンドを呼びます。入れ方、設定、起動のしかたと、このリポジトリの `factory/` や `paracell factory` からの移り方は [paracell-factory の README](https://github.com/hgsg11/paracell-factory#readme) を見てください。
 
 ## 設定メモ
 
