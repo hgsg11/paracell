@@ -407,9 +407,32 @@ func TestRunはHelpでUsageを出力する(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|factory|version|help]\n"
+	want := "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
+	}
+}
+
+func TestRun_AC10_helpの一覧にfactoryがない(t *testing.T) {
+	dir := t.TempDir()
+
+	output, err := captureStdout(func() error {
+		return run(context.Background(), []string{"help"}, dir)
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output, "factory") {
+		t.Fatalf("help = %q, want no factory command", output)
+	}
+}
+
+func TestParseCommand_AC4_factoryは未対応のコマンドとして拒否する(t *testing.T) {
+	_, err := ParseCommand([]string{"factory"})
+
+	if err == nil || err.Error() != `unsupported command "factory"` {
+		t.Fatalf("error = %v, want the unsupported command error", err)
 	}
 }
 

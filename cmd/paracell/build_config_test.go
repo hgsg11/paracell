@@ -29,3 +29,24 @@ func TestBuildConfig_AC2_ldflagsはinternal_appパッケージのバージョン
 		}
 	}
 }
+
+func TestBuildConfig_AC11_CIとリリースは両方のモジュールをテストしparacell_factoryもビルドする(t *testing.T) {
+	expected := map[string][]string{
+		".github/workflows/test.yml":    {"working-directory: factory\n        run: go test ./..."},
+		".github/workflows/release.yml": {"working-directory: factory\n        run: go test ./..."},
+		".goreleaser.yml":               {"dir: factory", "main: ./cmd/paracell-factory", "binary: paracell-factory"},
+		"flake.nix":                     {`modRoot = "factory";`, `subPackages = [ "cmd/paracell-factory" ];`},
+		".github/dependabot.yml":        {"directory: /factory"},
+	}
+	for file, fragments := range expected {
+		content, err := os.ReadFile("../../" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range fragments {
+			if !strings.Contains(string(content), fragment) {
+				t.Errorf("%s does not contain %q", file, fragment)
+			}
+		}
+	}
+}

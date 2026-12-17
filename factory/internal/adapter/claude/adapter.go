@@ -1,0 +1,105 @@
+package claude
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/hgsg11/paracell/factory/internal/adapter/command"
+	"github.com/hgsg11/paracell/factory/internal/domain/port"
+)
+
+const resultPrefix = "RESULT:"
+
+type Runner interface {
+	Output(ctx context.Context, command command.Command) (string, error)
+}
+
+type Adapter struct {
+	Runner Runner
+	Root   string
+}
+
+var _ port.AgentPort = Adapter{}
+
+func (a Adapter) QueueTicket(ctx context.Context, issue string) (port.QueueReport, error) {
+	prompt := fmt.Sprintf("Queue the approved development ticket %s with the paracell-queue skill.", issue)
+	output, err := a.Runner.Output(ctx, command.Command{Dir: a.Root, Name: "claude", Args: []string{"-p", prompt, "--allowedTools", queueAllowedTools(a.Root)}, UnsetEnv: []string{"PARACELL_CELL"}})
+	if err != nil {
+		return port.QueueReport{}, fmt.Errorf("queue agent for issue %s: %w", issue, err)
+	}
+	message, value, found := splitResultLine(output)
+	if !found {
+		return port.QueueReport{}, fmt.Errorf("queue agent for issue %s ended without a %q line", issue, resultPrefix)
+	}
+	result, err := port.NewQueueResult(value)
+	if err != nil {
+		return port.QueueReport{}, fmt.Errorf("queue agent for issue %s: %w", issue, err)
+	}
+	return port.QueueReport{Result: result, Message: message}, nil
+}
+
+func splitResultLine(output string) (string, string, bool) {
+	trimmed := strings.TrimSpace(output)
+	cut := strings.LastIndex(trimmed, "\n")
+	last := strings.TrimSpace(trimmed[cut+1:])
+	value, found := strings.CutPrefix(last, resultPrefix)
+	if !found {
+		return "", "", false
+	}
+	return strings.TrimSpace(trimmed[:max(cut, 0)]), strings.TrimSpace(value), true
+}
+
+func queueAllowedTools(root string) string {
+	plans := "/" + filepath.Join(root, ".paracell", "plans") + "/**"
+	return strings.Join([]string{
+		"Skill", "Read", "Grep", "Glob",
+		"Write(" + plans + ")", "Edit(" + plans + ")",
+		"Bash(printenv PARACELL_CELL)", "Bash(printenv PARACELL_ROOT)",
+		"Bash(gh issue view:*)", "Bash(gh issue comment:*)",
+		"Bash(paracell planned:*)", "Bash(paracell queue:*)", "Bash(paracell ls:*)",
+	}, " ")
+}
+
+func (a Adapter) Implement(ctx context.Context, request port.ImplementRequest) error {
+	prompt := fmt.Sprintf("Implement development ticket %s as the single source of truth using the paracell-implement skill, "+
+		"verify its acceptance criteria, commit, push, and create a PR referencing it with the provider's supported syntax.", request.Issue)
+	session := []string{"--session-id", request.SessionID}
+	if request.Attempt > 1 {
+		session = []string{"--resume", request.SessionID}
+	}
+	args := append(append([]string{"-p", prompt}, session...), modelArgs(request.Model)...)
+	if _, err := a.Runner.Output(ctx, command.Command{Dir: request.Workdir, Name: "claude", Args: args}); err != nil {
+		return fmt.Errorf("implementation agent for issue %s: %w", request.Issue, err)
+	}
+	return nil
+}
+
+func (a Adapter) Resume(ctx context.Context, request port.ResumeRequest) error {
+	args := append([]string{"-p", resumePrompt(request), "--resume", request.SessionID}, modelArgs(request.Model)...)
+	if _, err := a.Runner.Output(ctx, command.Command{Dir: request.Workdir, Name: "claude", Args: args}); err != nil {
+		return fmt.Errorf("resumed agent for issue %s: %w", request.Issue, err)
+	}
+	return nil
+}
+
+func resumePrompt(request port.ResumeRequest) string {
+	var prompt strings.Builder
+	fmt.Fprintf(&prompt, "Continue development ticket %s.", request.Issue)
+	if len(request.Instructions) > 0 {
+		prompt.WriteString("\n\nInstructions from a person:\n")
+		for _, instruction := range request.Instructions {
+			fmt.Fprintf(&prompt, "- %s\n", instruction)
+		}
+	}
+	prompt.WriteString("\nAddress them, verify, commit, and push to the pull request.")
+	return prompt.String()
+}
+
+func modelArgs(model string) []string {
+	if model == "" {
+		return nil
+	}
+	return []string{"--model", model}
+}

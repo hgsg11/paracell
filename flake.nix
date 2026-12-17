@@ -23,7 +23,8 @@
             inherit version;
 
             src = self;
-            vendorHash = "sha256-cTo6YjWKea6H//iNNA9PjZ6iPNogdKP+vp5HLkenZCw=";
+            vendorHash = "sha256-/j3S9Ocnkmne8FB3W80QdsxDmttj1XuFlFXHrdMl4Oc=";
+            excludedPackages = [ "factory" ];
 
             ldflags = [
               "-s"
@@ -44,9 +45,30 @@
               mainProgram = "paracell";
             };
           };
+          paracell-factory = pkgs.buildGoModule {
+            pname = "paracell-factory";
+            inherit version;
+
+            src = self;
+            modRoot = "factory";
+            subPackages = [ "cmd/paracell-factory" ];
+            vendorHash = "sha256-etyiPn0hDolwzPoTQx1l8iTQ/24KK/XWOyLJ6VLbpVU=";
+
+            ldflags = [
+              "-s"
+              "-w"
+            ];
+
+            meta = {
+              description = "Run the paracell software factory as a Temporal worker";
+              homepage = "https://github.com/hgsg11/paracell";
+              license = pkgs.lib.licenses.mit;
+              mainProgram = "paracell-factory";
+            };
+          };
         in
         {
-          inherit paracell;
+          inherit paracell paracell-factory;
           default = paracell;
         });
 

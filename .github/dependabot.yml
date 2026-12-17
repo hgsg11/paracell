@@ -13,6 +13,19 @@ updates:
         update-types:
           - version-update:semver-minor
 
+  - package-ecosystem: gomod
+    directory: /factory
+    schedule:
+      interval: weekly
+    groups:
+      gomod-minor:
+        patterns:
+          - "*"
+    allow:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-minor
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
