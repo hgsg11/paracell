@@ -1,7 +1,6 @@
 package engine_test
 
 import (
-	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -15,9 +14,9 @@ import (
 const (
 	internalImportPath = "github.com/hgsg11/paracell/internal/"
 	appImportPath      = internalImportPath + "app"
-	factoryImportPath  = internalImportPath + "factory"
 	engineImportPath   = internalImportPath + "engine"
 	temporalImportPath = "go.temporal.io"
+	moduleRoot         = "../.."
 )
 
 func importsUnder(imported string, packagePath string) bool {
@@ -54,7 +53,7 @@ func goFileImports(t *testing.T, dir string) map[string][]string {
 	return imports
 }
 
-func TestEngine_AC3_engine以下のパッケージはinternal_appもinternal_factoryもimportしない(t *testing.T) {
+func TestEngine_AC3_engine以下のパッケージはinternal_appをimportしない(t *testing.T) {
 	imports := goFileImports(t, ".")
 	engineImports := 0
 	for path, imported := range imports {
@@ -62,10 +61,8 @@ func TestEngine_AC3_engine以下のパッケージはinternal_appもinternal_fac
 			if importsUnder(packagePath, engineImportPath) {
 				engineImports++
 			}
-			for _, forbidden := range []string{appImportPath, factoryImportPath} {
-				if importsUnder(packagePath, forbidden) {
-					t.Errorf("%s imports %s; internal/engine must not depend on %s", path, packagePath, forbidden)
-				}
+			if importsUnder(packagePath, appImportPath) {
+				t.Errorf("%s imports %s; internal/engine must not depend on %s", path, packagePath, appImportPath)
 			}
 		}
 	}
@@ -77,103 +74,53 @@ func TestEngine_AC3_engine以下のパッケージはinternal_appもinternal_fac
 	}
 }
 
-func TestEngine_AC3_AC5_internal_factory以下のパッケージはinternal_engineもinternal_appもimportしない(t *testing.T) {
-	imports := goFileImports(t, filepath.Join("..", "factory"))
-	if len(imports) == 0 {
-		t.Fatal("no Go files were parsed under internal/factory")
-	}
-	for path, imported := range imports {
-		for _, packagePath := range imported {
-			for _, forbidden := range []string{engineImportPath, appImportPath} {
-				if importsUnder(packagePath, forbidden) {
-					t.Errorf("%s imports %s; internal/factory must not depend on %s", path, packagePath, forbidden)
-				}
-			}
-		}
-	}
-}
-
-func TestFactory_AC2_factoryのdomainの下はportパッケージだけ(t *testing.T) {
-	entries, err := os.ReadDir(filepath.Join("..", "factory", "domain"))
+func TestModule_AC2_パラセルのgo_modはTemporalをrequireしない(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join(moduleRoot, "go.mod"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	var names []string
-	for _, entry := range entries {
-		names = append(names, entry.Name())
-	}
-
-	if len(names) != 1 || names[0] != "port" {
-		t.Fatalf("internal/factory/domain holds %v, want only port", names)
+	if strings.Contains(string(content), temporalImportPath) {
+		t.Fatalf("go.mod of the paracell module requires %s", temporalImportPath)
 	}
 }
 
-func TestFactory_AC2_factoryのdomainは標準ライブラリだけをimportする(t *testing.T) {
-	imports := goFileImports(t, filepath.Join("..", "factory", "domain"))
-	if len(imports) == 0 {
-		t.Fatal("no Go files were parsed under internal/factory/domain")
-	}
-	for path, imported := range imports {
-		for _, packagePath := range imported {
-			if first, _, _ := strings.Cut(packagePath, "/"); strings.Contains(first, ".") {
-				t.Errorf("%s imports %s; the factory domain must import only the standard library", path, packagePath)
-			}
-		}
-	}
-}
-
-func TestFactory_AC3_状態を持つ型とSearch_Attributeとqueryがfactoryのコードにない(t *testing.T) {
-	removedTypes := map[string]bool{"Ticket": true, "TicketStatus": true, "BoardColumns": true, "Issues": true, "ImplementingSlots": true}
-	removedCalls := map[string]bool{"UpsertTypedSearchAttributes": true, "SetQueryHandler": true}
+func TestModule_AC2_パラセルのモジュールのGoファイルにファクトリーのパッケージと橋渡しが出てこない(t *testing.T) {
+	removed := []string{"internal/" + "factory", "Engine" + "Bridge"}
 	parsed := 0
-	err := filepath.WalkDir(filepath.Join("..", "factory"), func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
+	err := filepath.WalkDir(moduleRoot, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
 			return err
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if entry.IsDir() && path != moduleRoot && (strings.HasPrefix(entry.Name(), ".") || fileExists(filepath.Join(path, "go.mod"))) {
+			return filepath.SkipDir
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		content, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
 		parsed++
-		ast.Inspect(file, func(node ast.Node) bool {
-			switch n := node.(type) {
-			case *ast.TypeSpec:
-				if removedTypes[n.Name.Name] {
-					t.Errorf("%s declares type %s", path, n.Name.Name)
-				}
-			case *ast.Ident:
-				if removedCalls[n.Name] {
-					t.Errorf("%s uses %s", path, n.Name)
-				}
+		for _, name := range removed {
+			if strings.Contains(string(content), name) {
+				t.Errorf("%s mentions %s", path, name)
 			}
-			return true
-		})
+		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if parsed == 0 {
-		t.Fatal("no Go files were parsed under internal/factory")
-	}
-	for _, removed := range []string{filepath.Join("domain", "ticket"), "port"} {
-		if _, err := os.Stat(filepath.Join("..", "factory", removed)); !os.IsNotExist(err) {
-			t.Errorf("internal/factory/%s exists (stat error: %v)", removed, err)
-		}
+		t.Fatal("no Go files were read in the paracell module")
 	}
 }
 
-func TestFactory_AC5_internal_factoryはTemporalを使う(t *testing.T) {
-	imports := goFileImports(t, filepath.Join("..", "factory"))
-	for _, imported := range imports {
-		for _, packagePath := range imported {
-			if importsUnder(packagePath, temporalImportPath) {
-				return
-			}
-		}
-	}
-	t.Fatalf("no file under internal/factory imports %s", temporalImportPath)
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func TestEngine_AC3_importsUnderはパッケージとその配下だけを含める(t *testing.T) {
@@ -181,13 +128,12 @@ func TestEngine_AC3_importsUnderはパッケージとその配下だけを含め
 		appImportPath:                      true,
 		appImportPath + "/cli":             true,
 		appImportPath + "lication":         false,
-		factoryImportPath + "/worker":      true,
 		engineImportPath + "/usecase":      true,
 		internalImportPath + "engineering": false,
 		"github.com/other/internal/app":    false,
 	}
 	for imported, want := range cases {
-		if got := importsUnder(imported, appImportPath) || importsUnder(imported, factoryImportPath) || importsUnder(imported, engineImportPath); got != want {
+		if got := importsUnder(imported, appImportPath) || importsUnder(imported, engineImportPath); got != want {
 			t.Errorf("importsUnder(%q) = %v, want %v", imported, got, want)
 		}
 	}

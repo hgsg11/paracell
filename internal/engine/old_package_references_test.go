@@ -25,7 +25,7 @@ func TestEngine_AC2_リポジトリに移動前のパッケージパスへの参
 			return err
 		}
 		if entry.IsDir() {
-			if skipped[entry.Name()] {
+			if skipped[entry.Name()] || (path != root && fileExists(filepath.Join(path, "go.mod"))) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -43,7 +43,7 @@ func TestEngine_AC2_リポジトリに移動前のパッケージパスへの参
 		checkedFiles++
 		for number, line := range strings.Split(string(content), "\n") {
 			for _, match := range movedPackageReference.FindAllStringIndex(line, -1) {
-				if !strings.HasSuffix(line[:match[0]], "engine/") {
+				if before := line[:match[0]]; !strings.HasSuffix(before, "engine/") && !strings.HasSuffix(before, "factory/") {
 					t.Errorf("%s:%d refers to %s outside internal/engine", path, number+1, line[match[0]:match[1]])
 				}
 			}
