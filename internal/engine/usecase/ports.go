@@ -229,6 +229,10 @@ type WorkspacePort interface {
 	ExitWorkspace(context.Context) error
 }
 
+type CellCommandPort interface {
+	RunInCell(ctx context.Context, resource cell.WorkspaceResource, command []string) (exitCode int, started bool, err error)
+}
+
 type Notifier interface {
 	NotifyReady(ctx context.Context, resource cell.WorkspaceResource, message string) error
 }

@@ -53,6 +53,7 @@ const (
 	CommandPlanned CommandKind = "planned"
 	CommandDequeue CommandKind = "dequeue"
 	CommandStart   CommandKind = "start"
+	CommandEnter   CommandKind = "enter"
 	CommandDone    CommandKind = "done"
 	CommandAbandon CommandKind = "abandon"
 	CommandRoot    CommandKind = "root"
@@ -62,12 +63,15 @@ const (
 	CommandHelp    CommandKind = "help"
 )
 
-const usage = "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
+const usage = "usage: paracell [init|fork|queue|planned|dequeue|start|enter|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
 
 const (
 	forkUsage  = "usage: paracell fork <issue> --template <template> [--prefix <prefix>] [--command <command>]"
 	queueUsage = "usage: paracell queue <issue> --title <title> --template <template> [--prefix <prefix>] [--command <command>]"
+	enterUsage = "usage: paracell enter <issue> -- <command> [args...]"
 )
+
+const enterFailureExitCode = 125
 
 var (
 	Version   = "dev"
@@ -86,6 +90,7 @@ type Command struct {
 	Headless   bool
 	PathPrefix string
 	Title      *string
+	CellArgs   []string
 }
 
 func ParseCommand(args []string) (Command, error) {
@@ -171,6 +176,11 @@ func ParseCommand(args []string) (Command, error) {
 			return Command{}, errors.New("usage: paracell start <issue> [--headless]")
 		}
 		return Command{Kind: CommandStart, Issue: args[1], Headless: len(args) == 3}, nil
+	case "enter":
+		if len(args) < 4 || args[1] == "" || args[2] != "--" || args[3] == "" {
+			return Command{}, errors.New(enterUsage)
+		}
+		return Command{Kind: CommandEnter, Issue: args[1], CellArgs: append([]string(nil), args[3:]...)}, nil
 	case "clean":
 		if len(args) != 2 && !(len(args) == 3 && args[2] == "--force") {
 			return Command{}, errors.New("usage: paracell clean <cell> [--force]")
@@ -258,42 +268,69 @@ func Run(ctx context.Context, args []string) int {
 	workdir, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return failureExitCode(args)
 	}
-	if err := run(ctx, args, workdir); err != nil {
+	exitCode, err := run(ctx, args, workdir)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		return 1
 	}
-	return 0
+	return exitCode
 }
 
-func run(ctx context.Context, args []string, workdir string) (runErr error) {
+func failureExitCode(args []string) int {
+	if len(args) > 0 && args[0] == string(CommandEnter) {
+		return enterFailureExitCode
+	}
+	return 1
+}
+
+func run(ctx context.Context, args []string, workdir string) (exitCode int, runErr error) {
 	invocationWorkdir := workdir
 	workdir = projectRootForWorkdir(workdir)
 	logPath := filepath.Join(workdir, ".paracell", "logs", "paracell.log")
 	cmd, err := ParseCommand(args)
 	if err != nil {
 		logger := logging.NewFile(logPath)
-		return errors.Join(err, logger.Write(logging.LevelError, "paracell", "command parse failed: "+err.Error()))
+		return failureExitCode(args), errors.Join(err, logger.Write(logging.LevelError, "paracell", "command parse failed: "+err.Error()))
 	}
 	logger := logging.NewFile(logPath)
 	if cmd.Kind == CommandView {
 		logger = logging.New(logPath)
 	}
 	if err := logger.Write(logging.LevelInfo, "paracell", "command "+string(cmd.Kind)+" started"); err != nil {
-		return err
+		return failureExitCode(args), err
 	}
+	cellCommandStarted := false
 	defer func() {
 		if runErr != nil {
 			runErr = errors.Join(runErr, logger.Write(logging.LevelError, "paracell", "command "+string(cmd.Kind)+" failed: "+runErr.Error()))
 			return
 		}
-		runErr = logger.Write(logging.LevelInfo, "paracell", "command "+string(cmd.Kind)+" completed")
+		if err := logger.Write(logging.LevelInfo, "paracell", "command "+string(cmd.Kind)+" completed"); err != nil {
+			runErr = err
+			if !cellCommandStarted {
+				exitCode = failureExitCode(args)
+			}
+		}
 	}()
 	runner := system.LoggingRunner{Dir: workdir, Logger: logger, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
-	quietRunner := system.LoggingRunner{Dir: workdir, Logger: logger}
 	engine := NewEngine(workdir, runner)
+	if cmd.Kind == CommandEnter {
+		output, err := engine.RunTicketCommand.Execute(ctx, usecase.RunTicketCommandInput{Issue: cmd.Issue, Command: cmd.CellArgs})
+		cellCommandStarted = output.Started
+		if !cellCommandStarted {
+			return failureExitCode(args), err
+		}
+		return output.ExitCode, err
+	}
+	if err := dispatchCommand(ctx, cmd, engine, logger, workdir, invocationWorkdir); err != nil {
+		return failureExitCode(args), err
+	}
+	return 0, nil
+}
 
+func dispatchCommand(ctx context.Context, cmd Command, engine Engine, logger *logging.Logger, workdir string, invocationWorkdir string) error {
+	quietRunner := system.LoggingRunner{Dir: workdir, Logger: logger}
 	switch cmd.Kind {
 	case CommandVersion:
 		return writeCLIOutput(logger, formatVersion())
@@ -404,7 +441,7 @@ func run(ctx context.Context, args []string, workdir string) (runErr error) {
 		}
 		return nil
 	case CommandFork:
-		_, err = engine.Fork.Execute(ctx, usecase.ForkCellInput{Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command})
+		_, err := engine.Fork.Execute(ctx, usecase.ForkCellInput{Issue: cmd.Issue, Template: cmd.Template, Prefix: cmd.Prefix, Command: cmd.Command})
 		return err
 	case CommandClean:
 		return engine.Clean.Execute(ctx, usecase.CleanCellInput{Cell: cmd.Cell})
