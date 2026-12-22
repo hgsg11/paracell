@@ -401,13 +401,14 @@ func TestRunはHelpでUsageを出力する(t *testing.T) {
 	dir := t.TempDir()
 
 	output, err := captureStdout(func() error {
-		return run(context.Background(), []string{"--help"}, dir)
+		_, err := run(context.Background(), []string{"--help"}, dir)
+		return err
 	})
 
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
-	want := "usage: paracell [init|fork|queue|planned|dequeue|start|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
+	want := "usage: paracell [init|fork|queue|planned|dequeue|start|enter|done|abandon|ls|view|clean|pending|ready|exit|version|help]\n"
 	if output != want {
 		t.Fatalf("output = %q, want %q", output, want)
 	}
@@ -417,7 +418,8 @@ func TestRun_AC10_helpの一覧にfactoryがない(t *testing.T) {
 	dir := t.TempDir()
 
 	output, err := captureStdout(func() error {
-		return run(context.Background(), []string{"help"}, dir)
+		_, err := run(context.Background(), []string{"help"}, dir)
+		return err
 	})
 
 	if err != nil {
@@ -451,7 +453,8 @@ func TestRunはVersionを出力する(t *testing.T) {
 	BuildDate = "2026-06-08T12:34:56Z"
 
 	output, err := captureStdout(func() error {
-		return run(context.Background(), []string{"version"}, dir)
+		_, err := run(context.Background(), []string{"version"}, dir)
+		return err
 	})
 
 	if err != nil {
@@ -468,7 +471,8 @@ func TestRunはVersionの開始Stdout完了をProjectログへ保存する(t *te
 	dir := t.TempDir()
 
 	_, err := captureStdout(func() error {
-		return run(context.Background(), []string{"version"}, dir)
+		_, err := run(context.Background(), []string{"version"}, dir)
+		return err
 	})
 	if err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
@@ -495,7 +499,7 @@ func TestRunはCLI解析エラーもProjectログへ保存する(t *testing.T) {
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
 
-	err := run(context.Background(), []string{"unsupported"}, dir)
+	_, err := run(context.Background(), []string{"unsupported"}, dir)
 	if err == nil {
 		t.Fatal("unsupported commandでエラーが返らなかった")
 	}
@@ -523,7 +527,8 @@ func TestRunはLs_AC8_でPROGRESSとPRを出さずチケットのタイトルと
 	}
 
 	output, err := captureStdout(func() error {
-		return run(context.Background(), []string{"ls"}, dir)
+		_, err := run(context.Background(), []string{"ls"}, dir)
+		return err
 	})
 
 	if err != nil {
@@ -540,7 +545,8 @@ func TestRunはLsでStateがなくてもヘッダーだけ出力する(t *testin
 	dir := t.TempDir()
 
 	output, err := captureStdout(func() error {
-		return run(context.Background(), []string{"ls"}, dir)
+		_, err := run(context.Background(), []string{"ls"}, dir)
+		return err
 	})
 
 	if err != nil {
@@ -568,7 +574,8 @@ func TestRunはCellSource内からLsしてもProjectRootのStateを読む(t *tes
 	}
 
 	output, err := captureStdout(func() error {
-		return run(context.Background(), []string{"ls"}, cellSource)
+		_, err := run(context.Background(), []string{"ls"}, cellSource)
+		return err
 	})
 
 	if err != nil {
@@ -590,7 +597,8 @@ func TestRunはPARACELLROOTがあればProject外からLsしてもProjectRootの
 
 	other := t.TempDir()
 	output, err := captureStdout(func() error {
-		return run(context.Background(), []string{"ls"}, other)
+		_, err := run(context.Background(), []string{"ls"}, other)
+		return err
 	})
 
 	if err != nil {
@@ -607,7 +615,8 @@ func TestRunはLsでPdevYmlがなくても成功する(t *testing.T) {
 	dir := t.TempDir()
 
 	output, err := captureStdout(func() error {
-		return run(context.Background(), []string{"ls"}, dir)
+		_, err := run(context.Background(), []string{"ls"}, dir)
+		return err
 	})
 
 	if err != nil {
@@ -657,7 +666,7 @@ func TestRunはView_AC1_AC5_で待機中のチケットとチケットのないC
 		return nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	want := []query.TicketView{
@@ -674,7 +683,7 @@ func TestRunはView開始前のParacellエラーもProjectログへ保存する(
 	t.Setenv("PARACELL_ROOT", "")
 	dir := t.TempDir()
 
-	err := run(context.Background(), []string{"view"}, dir)
+	_, err := run(context.Background(), []string{"view"}, dir)
 	if err == nil {
 		t.Fatal("paracell.yamlがないのにエラーが返らなかった")
 	}
@@ -730,7 +739,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !reflect.DeepEqual(gotTemplates, []string{"default", "planning"}) {
@@ -776,7 +785,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if gotCurrentCell != "456" {
@@ -841,7 +850,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !called {
@@ -916,7 +925,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 }
@@ -976,7 +985,7 @@ templates: {}
 		return viewadapter.Result{}, nil
 	}
 
-	if err := run(context.Background(), nil, dir); err != nil {
+	if _, err := run(context.Background(), nil, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !called {
@@ -1018,7 +1027,7 @@ templates: {}
 		return nil
 	}
 
-	if err := run(context.Background(), []string{"exit"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"exit"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !called {
@@ -1074,7 +1083,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !called {
@@ -1139,7 +1148,7 @@ templates: {}
 		return nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if entered != "123" {
@@ -1192,7 +1201,7 @@ templates: {}
 		return nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if deleted != "123" {
@@ -1221,7 +1230,7 @@ func TestRunはView_AC1_のdoneと中止をissueでStateに保存する(t *testi
 		return viewadapter.Result{Action: viewadapter.ActionQuit}, nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	for _, err := range errs {
@@ -1283,7 +1292,7 @@ templates:
 		return viewadapter.Result{Action: viewadapter.ActionGoRoot}, nil
 	}
 
-	if err := run(context.Background(), []string{"view"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"view"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 	if !goRootCalled {
@@ -1308,7 +1317,7 @@ templates:
 		t.Fatalf("設定を書けなかった: %v", err)
 	}
 
-	err := run(context.Background(), []string{"fork", "123", "--template", "default"}, dir)
+	_, err := run(context.Background(), []string{"fork", "123", "--template", "default"}, dir)
 
 	if err == nil {
 		t.Fatal("providersがないのにエラーが返らなかった")
@@ -1342,7 +1351,7 @@ templates:
 		t.Fatalf("設定を書けなかった: %v", err)
 	}
 
-	err := run(context.Background(), []string{"fork", "123", "--template", "default"}, dir)
+	_, err := run(context.Background(), []string{"fork", "123", "--template", "default"}, dir)
 
 	if err == nil {
 		t.Fatal("git/tmuxが実行できない環境なのにエラーが返らなかった")
@@ -1370,7 +1379,7 @@ templates: {}
 		t.Fatalf("state保存でエラーが返った: %v", err)
 	}
 
-	err := run(context.Background(), []string{"clean", "123"}, dir)
+	_, err := run(context.Background(), []string{"clean", "123"}, dir)
 
 	if err == nil {
 		t.Fatal("tmux/gitが実行できない環境なのにエラーが返らなかった")
@@ -1403,7 +1412,7 @@ templates:
 		t.Fatalf("state保存でエラーが返った: %v", err)
 	}
 
-	if err := run(context.Background(), []string{"ready"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"ready"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 
@@ -1425,7 +1434,7 @@ func TestRunはPendingでPARACELL_CELLのStatusを更新する(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := run(context.Background(), []string{"pending"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"pending"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 
@@ -1437,7 +1446,7 @@ func TestRunはPendingでPARACELL_CELLのStatusを更新する(t *testing.T) {
 		t.Fatalf("cells = %#v", cells.Commanders)
 	}
 	t.Setenv("PARACELL_CELL", "missing")
-	if err := run(context.Background(), []string{"pending"}, dir); err == nil || !strings.Contains(err.Error(), `cell "missing" not found`) {
+	if _, err := run(context.Background(), []string{"pending"}, dir); err == nil || !strings.Contains(err.Error(), `cell "missing" not found`) {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -1450,8 +1459,8 @@ func TestRun_AC1_doneとabandonをCellの外からissueで実行しdoneはCell�
 	store := state.SQLiteCellAdapter{Path: filepath.Join(dir, ".paracell", "state.db")}
 	saveTicketedAppCells(t, store, appTestCell("cell-1", "123", "default"), appTestCell("cell-2", "456", "webapp"))
 
-	doneErr := run(context.Background(), []string{"done", "123"}, dir)
-	abandonErr := run(context.Background(), []string{"abandon", "456"}, dir)
+	_, doneErr := run(context.Background(), []string{"done", "123"}, dir)
+	_, abandonErr := run(context.Background(), []string{"abandon", "456"}, dir)
 
 	if doneErr != nil || abandonErr != nil {
 		t.Fatalf("done = %v, abandon = %v", doneErr, abandonErr)
@@ -1464,7 +1473,7 @@ func TestRun_AC1_doneとabandonをCellの外からissueで実行しdoneはCell�
 		t.Fatalf("cells = %#v", cells)
 	}
 	for _, args := range [][]string{{"done", "123"}, {"abandon", "456"}, {"dequeue", "missing"}} {
-		if err := run(context.Background(), args, dir); err != nil {
+		if _, err := run(context.Background(), args, dir); err != nil {
 			t.Fatalf("%v: error = %v", args, err)
 		}
 	}
@@ -1474,7 +1483,7 @@ func TestRunはPendingでPARACELL_CELLがないと失敗する(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PARACELL_CELL", "")
 
-	err := run(context.Background(), []string{"pending"}, dir)
+	_, err := run(context.Background(), []string{"pending"}, dir)
 
 	if err == nil {
 		t.Fatal("PARACELL_CELLがないのにエラーが返らなかった")
@@ -1522,7 +1531,7 @@ func TestRunはEnvがなくてもCellの作業DirectoryからPendingとReadyを�
 		t.Fatal(err)
 	}
 	for _, command := range []string{"pending", "ready"} {
-		if err := run(context.Background(), []string{command}, workdir); err != nil {
+		if _, err := run(context.Background(), []string{command}, workdir); err != nil {
 			t.Fatalf("%s: %v", command, err)
 		}
 		cells, err := store.LoadCells(context.Background())
@@ -1539,7 +1548,8 @@ func TestInitは新しいProjectで設定とClaudeのHookを作り何も表示�
 	dir := t.TempDir()
 
 	out, err := captureStdout(func() error {
-		return run(context.Background(), []string{"init"}, dir)
+		_, err := run(context.Background(), []string{"init"}, dir)
+		return err
 	})
 
 	if err != nil {
@@ -1561,7 +1571,7 @@ func TestInitは既存のParacellYamlを書き換えずにClaudeのHookを入れ
 		t.Fatal(err)
 	}
 
-	if err := run(context.Background(), []string{"init"}, dir); err != nil {
+	if _, err := run(context.Background(), []string{"init"}, dir); err != nil {
 		t.Fatalf("Runでエラーが返った: %v", err)
 	}
 
@@ -1586,7 +1596,7 @@ func TestInitは壊れたClaudeSettingsをエラーにして変えない(t *test
 		t.Fatal(err)
 	}
 
-	err := run(context.Background(), []string{"init"}, dir)
+	_, err := run(context.Background(), []string{"init"}, dir)
 
 	if err == nil {
 		t.Fatal("壊れたsettings.jsonなのにエラーが返らなかった")
