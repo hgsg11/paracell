@@ -129,7 +129,25 @@ paracell start 202              # 202 を開始する
 - キューにないチケットはエラーになります
 - Cell を `clean` したチケットは、もう一度 `start` すると開始し直します
 - PR は見ず、Cell を片付けません。片付けは `done` か `clean` で行います
-- `--headless` を付けると、tmux のセッションとそのウィンドウを作らず、worktree・Cell のディレクトリ・コンテナだけを用意します。端末なしで動く agent（`claude -p` など）向けです。そうした Cell でも `ls`・`done`・`abandon`・`clean` は動きますが、`view` では入れず、workspace がないことをエラーで伝えます（`cell <cell> has no workspace because its workspace driver is headless`）。付けなければ今までどおりセッションを作ります
+- `--headless` を付けると、tmux のセッションとそのウィンドウを作らず、worktree・Cell のディレクトリ・コンテナだけを用意します。端末なしで動く agent（`claude -p` など）向けです。そうした Cell でも `ls`・`done`・`abandon`・`clean` は動きますが、`view` では入れず、workspace がないことをエラーで伝えます（`cell <cell> has no workspace because its workspace driver is headless`）。付けなければ今までどおりセッションを作ります。agent は `paracell enter <issue> -- <command>` で Cell の中で動かせます
+
+#### `paracell enter <issue> -- <command>`
+
+`paracell enter <issue> -- <command> [args...]` は、開始済みのチケットの Cell で `<command>` を動かします。呼ぶ側は Cell のディレクトリを知る必要がなく、`paracell start <issue> --headless` の後に `paracell enter <issue> -- claude -p "..."` のように使えます。
+
+| 項目 | 内容 |
+| --- | --- |
+| `<issue>` | `start` と同じく、開始済みのチケットの ID |
+| カレントディレクトリ | そのチケットの CommanderCell の作業ディレクトリ（tmux の Cell で window を開くのと同じディレクトリ） |
+| 起動 | `--` の後ろをそのままコマンドと引数にして動かす。シェルは通さない |
+| 環境変数 | 呼び出し元の環境変数に、tmux の Cell と同じ `PARACELL_CELL=<cell>` と `PARACELL_ROOT=<root>` を足す |
+| 標準入出力 | 標準入力・標準出力・標準エラーはそのままつなぐ |
+| 終了コード | `<command>` の終了コード。シグナルで終わったときは 128 にシグナル番号を足した値。`<command>` が始まった後の paracell のエラー（シグナルを渡せないなど）は標準エラーに書き、終了コードは `<command>` のものにする。`<command>` の終わり方を受け取れなかったときは、終了コード 0 にせず標準エラーに理由を書き 125 で終わる |
+| シグナル | 実行中に受けた SIGINT・SIGTERM は `<command>` に渡し、`<command>` が終わるまで待つ |
+| workspace driver | headless の Cell でも tmux の Cell でも動く。tmux の session と window には触らない |
+| paracell の失敗 | チケットがない、開始していない、Cell が `failed`（作成中も含む）、`--` やコマンドがない、コマンドを起動できないときは、`<command>` を動かさず標準エラーに理由を書き、終了コード 125 で終わる（`<command>` の終了コード 1 と見分けるため） |
+
+- `paracell enter <issue>`（コマンドなし）は使い方のエラーになります。tmux の session に入るのは `paracell view` の `l` です
 
 ## インストール
 
@@ -397,6 +415,7 @@ paracell queue <issue> --title <title> --template <template> [--prefix <prefix>]
 paracell planned [prefix]
 paracell dequeue <issue>
 paracell start <issue> [--headless]
+paracell enter <issue> -- <command> [args...]
 paracell view
 paracell ls
 paracell clean <cell> [--force]
@@ -415,6 +434,7 @@ paracell --version
 - `planned`: 登録されているチケットの Plan が宣言しているパスを `KIND`・`PATH`・`ISSUE`・`TITLE` で一覧する。`prefix` を渡すとパスの前方一致で絞り込む
 - `dequeue`: 開始前のチケットと Plan と Queue entry を消す。開始済みのチケットや、後ろの Plan が依存しているチケットにはエラーになる（依存している issue を表示する）。チケットがなければ何もせず成功する
 - `start`: 指定した issue のチケットを、前にぶつかる Plan がなければ開始する（[`paracell start <issue>`](#paracell-start-issue)）。キューのチケットを開始するのはこのコマンドだけ。開始済みなら何もせず成功する。`--headless` を付けると tmux のセッションを作らずに worktree・Cell のディレクトリ・コンテナだけを用意し、その Cell でも `ls`・`done`・`abandon`・`clean` は動くが `view` では入れない
+- `enter`: 指定した issue の開始済みのチケットの Cell で `<command>` を動かす（[`paracell enter <issue> -- <command>`](#paracell-enter-issue----command)）。Cell のディレクトリを知らなくても、チケット ID だけで Cell の中のコマンドを動かせる。headless の Cell でも tmux の Cell でも動き、tmux の session には触らない
 - `done`: 指定した issue のチケットの Cell を `clean` と同じく片付け、チケットを消し、Plan を外す（待ちが解けたチケットは `start` で開始できる）。Cell の外から使う。チケットがなければ何もせず成功する。戻せない
 - `abandon`: 指定した issue の開始済みのチケットを消し、Plan を外す。Cell は残すので、人が確認して `paracell clean` する。後ろの Plan が依存していると拒否して依存している issue を表示する。チケットがなければ何もせず成功する
 - `view`: TUI で cell を操作する

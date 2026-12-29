@@ -56,11 +56,11 @@ func TestPlannedとDequeueとStartコマンドを解析でき_AC3_AC4_startはhe
 		t.Fatalf("dequeue = %#v, %v", dequeue, err)
 	}
 	start, err := ParseCommand([]string{"start", "174"})
-	if err != nil || start != (Command{Kind: CommandStart, Issue: "174"}) {
+	if err != nil || !reflect.DeepEqual(start, Command{Kind: CommandStart, Issue: "174"}) {
 		t.Fatalf("start = %#v, %v", start, err)
 	}
 	headless, err := ParseCommand([]string{"start", "174", "--headless"})
-	if err != nil || headless != (Command{Kind: CommandStart, Issue: "174", Headless: true}) {
+	if err != nil || !reflect.DeepEqual(headless, Command{Kind: CommandStart, Issue: "174", Headless: true}) {
 		t.Fatalf("headless = %#v, %v", headless, err)
 	}
 	for _, args := range [][]string{{"planned", "a", "b"}, {"dequeue"}, {"dequeue", ""}, {"dequeue", "1", "2"}, {"start"}, {"start", ""}, {"start", "1", "2"}, {"start", "1", "--force"}, {"start", "1", "--headless", "--headless"}, {"sync"}} {
@@ -103,7 +103,8 @@ func (p queueCLIProject) queue(t *testing.T, issue string, title string, declara
 func (p queueCLIProject) run(t *testing.T, args ...string) string {
 	t.Helper()
 	output, err := captureStdout(func() error {
-		return run(context.Background(), args, p.dir)
+		_, err := run(context.Background(), args, p.dir)
+		return err
 	})
 	if err != nil {
 		t.Fatalf("%v: %v", args, err)
@@ -139,8 +140,8 @@ func TestRunはQueueで待ちを作りPlannedとLsでタイトルと待つ相手
 	project.startFirstTicket(t)
 
 	waitingOutput := project.queue(t, "2", "second", "# #2\n\nmodify a.go\ncreate  b.go\n")
-	planned, plannedErr := captureStdout(func() error { return run(context.Background(), []string{"planned", "b"}, project.dir) })
-	list, listErr := captureStdout(func() error { return run(context.Background(), []string{"ls"}, project.dir) })
+	planned, plannedErr := captureStdout(func() error { _, err := run(context.Background(), []string{"planned", "b"}, project.dir); return err })
+	list, listErr := captureStdout(func() error { _, err := run(context.Background(), []string{"ls"}, project.dir); return err })
 
 	if readyOutput != "ready 1 (paracell start 1 starts it)\n" || waitingOutput != "waiting 2 for 1\n" {
 		t.Fatalf("queue outputs = %q, %q", readyOutput, waitingOutput)
@@ -162,9 +163,9 @@ func TestRunはDequeueで開始前のチケットを消し開始済みのチケ�
 	project.startFirstTicket(t)
 	project.queue(t, "2", "second", "modify a.go\ncreate b.go\n")
 
-	runningErr := run(context.Background(), []string{"dequeue", "1"}, project.dir)
-	waitingErr := run(context.Background(), []string{"dequeue", "2"}, project.dir)
-	startOutput, startErr := captureStdout(func() error { return run(context.Background(), []string{"start", "1"}, project.dir) })
+	_, runningErr := run(context.Background(), []string{"dequeue", "1"}, project.dir)
+	_, waitingErr := run(context.Background(), []string{"dequeue", "2"}, project.dir)
+	startOutput, startErr := captureStdout(func() error { _, err := run(context.Background(), []string{"start", "1"}, project.dir); return err })
 
 	if runningErr == nil || !strings.Contains(runningErr.Error(), "paracell done") {
 		t.Fatalf("dequeue running error = %v", runningErr)
@@ -186,7 +187,7 @@ func TestRunはDequeue_AC4_で依存している後続があれば拒否しissue
 	project.queue(t, "1", "t1", "create new.go\n")
 	project.queue(t, "2", "t2", "modify new.go\n")
 
-	err := run(context.Background(), []string{"dequeue", "1"}, project.dir)
+	_, err := run(context.Background(), []string{"dequeue", "1"}, project.dir)
 
 	if err == nil || !strings.Contains(err.Error(), "issues 2") {
 		t.Fatalf("error = %v", err)
@@ -203,7 +204,7 @@ func TestRunはAbandon_AC4_で依存している後続があれば拒否しissue
 	project.startFirstTicket(t)
 	project.queue(t, "2", "t2", "modify new.go\n")
 
-	err := run(context.Background(), []string{"abandon", "1"}, project.dir)
+	_, err := run(context.Background(), []string{"abandon", "1"}, project.dir)
 
 	if err == nil || !strings.Contains(err.Error(), "issues 2") {
 		t.Fatalf("error = %v", err)
@@ -221,8 +222,8 @@ func TestRunはDone_AC2_でCellとチケットとPlanを消し待っていたチ
 	project.startFirstTicket(t)
 	project.queue(t, "2", "second", "modify a.go\n")
 
-	doneErr := run(context.Background(), []string{"done", "1"}, project.dir)
-	startOutput, startErr := captureStdout(func() error { return run(context.Background(), []string{"start", "2"}, project.dir) })
+	_, doneErr := run(context.Background(), []string{"done", "1"}, project.dir)
+	startOutput, startErr := captureStdout(func() error { _, err := run(context.Background(), []string{"start", "2"}, project.dir); return err })
 
 	if doneErr != nil || startErr != nil || startOutput != "started 2\n" {
 		t.Fatalf("done = %v, start = %q, %v", doneErr, startOutput, startErr)

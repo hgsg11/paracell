@@ -1,12 +1,14 @@
 package app
 
 import (
+	"os"
 	"path/filepath"
 
 	"github.com/hgsg11/paracell/internal/engine/adapter/agent"
 	"github.com/hgsg11/paracell/internal/engine/adapter/celldir"
 	"github.com/hgsg11/paracell/internal/engine/adapter/config"
 	"github.com/hgsg11/paracell/internal/engine/adapter/id"
+	"github.com/hgsg11/paracell/internal/engine/adapter/process"
 	"github.com/hgsg11/paracell/internal/engine/adapter/provider"
 	"github.com/hgsg11/paracell/internal/engine/adapter/state"
 	"github.com/hgsg11/paracell/internal/engine/adapter/system"
@@ -16,23 +18,24 @@ import (
 )
 
 type Engine struct {
-	Config      usecase.ConfigPort
-	CellViews   query.CellViewQuery
-	QueueViews  query.QueueViewQuery
-	TicketViews query.TicketViewQuery
-	Init        usecase.InitProjectUseCase
-	Enqueue     usecase.EnqueueCellUseCase
-	Dequeue     usecase.DequeueCellUseCase
-	Start       usecase.StartTicketUseCase
-	Fork        usecase.ForkCellUseCase
-	Clean       usecase.CleanCellUseCase
-	Done        usecase.DoneTicketUseCase
-	Abandon     usecase.AbandonTicketUseCase
-	MarkPending usecase.MarkCellPendingUseCase
-	MarkReady   usecase.MarkCellReadyUseCase
-	EnterCell   usecase.EnterCellUseCase
-	EnterRoot   usecase.EnterRootWorkspaceUseCase
-	Exit        usecase.ExitWorkspaceUseCase
+	Config           usecase.ConfigPort
+	CellViews        query.CellViewQuery
+	QueueViews       query.QueueViewQuery
+	TicketViews      query.TicketViewQuery
+	Init             usecase.InitProjectUseCase
+	Enqueue          usecase.EnqueueCellUseCase
+	Dequeue          usecase.DequeueCellUseCase
+	Start            usecase.StartTicketUseCase
+	Fork             usecase.ForkCellUseCase
+	Clean            usecase.CleanCellUseCase
+	Done             usecase.DoneTicketUseCase
+	Abandon          usecase.AbandonTicketUseCase
+	MarkPending      usecase.MarkCellPendingUseCase
+	MarkReady        usecase.MarkCellReadyUseCase
+	EnterCell        usecase.EnterCellUseCase
+	EnterRoot        usecase.EnterRootWorkspaceUseCase
+	Exit             usecase.ExitWorkspaceUseCase
+	RunTicketCommand usecase.RunTicketCommandUseCase
 }
 
 func NewEngine(root string, runner system.Runner) Engine {
@@ -83,5 +86,9 @@ func NewEngine(root string, runner system.Runner) Engine {
 		EnterCell:   usecase.EnterCellUseCase{Cells: cells, WorkspaceFactory: providers},
 		EnterRoot:   usecase.EnterRootWorkspaceUseCase{Config: configAdapter, WorkspaceFactory: providers},
 		Exit:        usecase.ExitWorkspaceUseCase{Config: configAdapter, WorkspaceFactory: providers},
+		RunTicketCommand: usecase.RunTicketCommandUseCase{
+			Cells:    cells,
+			Commands: process.NewCellCommandAdapter(root, os.Stdin, os.Stdout, os.Stderr),
+		},
 	}
 }

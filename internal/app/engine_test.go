@@ -11,6 +11,7 @@ import (
 	"github.com/hgsg11/paracell/internal/engine/adapter/celldir"
 	"github.com/hgsg11/paracell/internal/engine/adapter/config"
 	"github.com/hgsg11/paracell/internal/engine/adapter/id"
+	"github.com/hgsg11/paracell/internal/engine/adapter/process"
 	"github.com/hgsg11/paracell/internal/engine/adapter/provider"
 	"github.com/hgsg11/paracell/internal/engine/adapter/state"
 	"github.com/hgsg11/paracell/internal/engine/adapter/system"
@@ -55,6 +56,7 @@ func TestNewEngine_AC4_プロジェクトのルートからCLIが使うuse_case�
 		"Start.Fork": engine.Start.Fork.Cells, "Fork": engine.Fork.Cells, "Clean": engine.Clean.Cells,
 		"Done": engine.Done.Cells, "Done.Clean": engine.Done.Clean.Cells, "Abandon": engine.Abandon.Cells,
 		"MarkPending": engine.MarkPending.Cells, "MarkReady": engine.MarkReady.Cells, "EnterCell": engine.EnterCell.Cells,
+		"RunTicketCommand": engine.RunTicketCommand.Cells,
 	}
 	for name, cells := range cellPorts {
 		if cells != wantCells {
@@ -63,6 +65,9 @@ func TestNewEngine_AC4_プロジェクトのルートからCLIが使うuse_case�
 	}
 	if engine.Init.Cells != wantCells {
 		t.Errorf("Init cells = %#v, want %#v", engine.Init.Cells, wantCells)
+	}
+	if want := process.NewCellCommandAdapter(root, os.Stdin, os.Stdout, os.Stderr); engine.RunTicketCommand.Commands != want {
+		t.Errorf("RunTicketCommand commands = %#v, want %#v", engine.RunTicketCommand.Commands, want)
 	}
 	providerPorts := map[string]any{
 		"Fork.Source": engine.Fork.SourceFactory, "Fork.Container": engine.Fork.ContainerFactory, "Fork.Workspace": engine.Fork.WorkspaceFactory,
